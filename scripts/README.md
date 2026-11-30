@@ -38,10 +38,10 @@ node scripts/seed.mjs --only MIKES-FRIENDS
 
 ### Default scenarios
 
-| Group | Password |
-|---|---|
-| `MIKES-FRIENDS` | `abc12345` |
-| `SECOND-GROUP` | `xyz98765` |
+| Group | Password | Admin passphrase | Members |
+|---|---|---|---|
+| `MIKES-FRIENDS` | `abc12345` | `mike-admin-1` | Mike, Sarah, Tom |
+| `SECOND-GROUP` | `xyz98765` | `second-admin-2` | Alex, Jordan |
 
 ### Options and environment
 
@@ -57,9 +57,10 @@ Run `node scripts/seed.mjs --help` for every flag. Common ones:
 | `--db-password` | `PGPASSWORD` | `secret` |
 | `--schema` | `CONVOKE_DB_SCHEMA` | `convoke_db` |
 
-`--sql` mode uses the `passwordHash` in `seed-data.json`; API mode hashes the plaintext `password`
-at runtime. If you change a password, either update its hash (cost-10 BCrypt) or just use the
-default API mode.
+`--sql` mode uses the `passwordHash` and `adminPassphraseHash` in `seed-data.json`; API mode hashes
+the plaintext `password` and `adminPassphrase` at runtime. If you change a secret, either update its
+hash (cost-10 BCrypt) or just use the default API mode. Every group needs a non-empty `members`
+array whose names are unique ignoring case.
 
 ### Adding a scenario
 
@@ -67,10 +68,13 @@ Append an entry to `groups` in `seed-data.json`:
 
 ```json
 {
-  "name": "EMPTY-GROUP",
+  "name": "NEW-GROUP",
   "password": "pass1234",
-  "passwordHash": "$2a$10$..."
+  "passwordHash": "$2a$10$...",
+  "adminPassphrase": "admin1234",
+  "adminPassphraseHash": "$2b$10$...",
+  "members": ["Ana", "Ben"]
 }
 ```
 
-Then re-run `node scripts/seed.mjs` (API mode ignores `passwordHash`).
+Then re-run `node scripts/seed.mjs` (API mode ignores the hash fields).

@@ -96,9 +96,38 @@ if (groups.length === 0) {
   fail('seed-data.json defines no groups');
 }
 
+function validateScenarios() {
+  const problems = [];
+  for (const group of groups) {
+    if (!group.adminPassphrase) {
+      problems.push(`${group.name} (no adminPassphrase)`);
+    }
+    if (!Array.isArray(group.members) || group.members.length === 0) {
+      problems.push(`${group.name} (no members)`);
+      continue;
+    }
+    const seen = new Set();
+    for (const name of group.members) {
+      const key = String(name ?? '').trim().toLowerCase();
+      if (!key) {
+        problems.push(`${group.name} (blank member name)`);
+      } else if (seen.has(key)) {
+        problems.push(`${group.name} (duplicate member "${name}")`);
+      } else {
+        seen.add(key);
+      }
+    }
+  }
+  if (problems.length > 0) {
+    fail(`seed-data.json is invalid: ${problems.join(', ')}`);
+  }
+}
+
+validateScenarios();
+
 if (hasFlag('list')) {
   for (const group of groups) {
-    console.log(`${group.name}\t${group.password}`);
+    console.log(`${group.name}\t${group.password}\t${group.adminPassphrase}`);
   }
   process.exit(0);
 }
@@ -138,7 +167,12 @@ async function apiSeed() {
     const response = await apiRequest('/api/groups/create', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({name: group.name, password: group.password}),
+      body: JSON.stringify({
+        name: group.name,
+        password: group.password,
+        adminPassphrase: group.adminPassphrase,
+        memberNames: group.members,
+      }),
     });
     const body = await response.text();
 
@@ -157,7 +191,7 @@ async function apiSeed() {
   }
 
   info(`done: ${created} created, ${skipped} already present`);
-  console.log(`\nTest credentials:\n${groups.map((g) => `  ${g.name} / ${g.password}`).join('\n')}\n`);
+  console.log(`\nTest credentials:\n${groups.map((g) => `  ${g.name} / ${g.password}  (admin: ${g.adminPassphrase})`).join('\n')}\n`);
 }
 
 // ---------------------------------------------------------------------------
@@ -205,17 +239,31 @@ function quote(value) {
 
 function sqlSeed(psql) {
   const names = groups.map((group) => group.name.toLowerCase());
-  const missingHashes = groups.filter((group) => !group.passwordHash).map((group) => group.name);
+  const missingHashes = groups
+    .filter((group) => !group.passwordHash || !group.adminPassphraseHash)
+    .map((group) => group.name);
   if (missingHashes.length > 0) {
-    fail(`--sql mode needs passwordHash for: ${missingHashes.join(', ')}`);
+    fail(`--sql mode needs passwordHash and adminPassphraseHash for: ${missingHashes.join(', ')}`);
   }
+
+  const memberRows = groups.flatMap((group) =>
+    (group.members || []).map((name) => `  (${quote(group.name)}, ${quote(name)})`));
 
   const statements = [
     `set search_path to "${db.schema.replace(/"/g, '""')}";`,
     'begin;',
     `delete from groups where lower(name) in (${names.map(quote).join(', ')});`,
-    'insert into groups (name, password_hash) values',
-    groups.map((group) => `  (${quote(group.name)}, ${quote(group.passwordHash)})`).join(',\n') + ';',
+    'insert into groups (name, password_hash, admin_passphrase_hash) values',
+    groups.map((group) =>
+      `  (${quote(group.name)}, ${quote(group.passwordHash)}, ${quote(group.adminPassphraseHash)})`).join(',\n') + ';',
+    ...(memberRows.length > 0 ? [
+      'insert into members (group_id, display_name, avatar)',
+      'select g.id, v.display_name, \'default\'',
+      'from (values',
+      memberRows.join(',\n'),
+      ') as v(group_name, display_name)',
+      'join groups g on lower(g.name) = lower(v.group_name);',
+    ] : []),
     'commit;',
     '',
   ];
@@ -251,7 +299,7 @@ function sqlSeed(psql) {
   }
 
   info(`done: reset ${groups.length} group(s)`);
-  console.log(`\nTest credentials:\n${groups.map((g) => `  ${g.name} / ${g.password}`).join('\n')}\n`);
+  console.log(`\nTest credentials:\n${groups.map((g) => `  ${g.name} / ${g.password}  (admin: ${g.adminPassphrase})`).join('\n')}\n`);
 }
 
 async function main() {

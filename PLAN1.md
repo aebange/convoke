@@ -119,7 +119,7 @@
 
 ---
 
-## Phase 3: Tooling, docs and manual verification
+## Phase 3: Tooling, docs and manual verification — DONE
 **Goal:** keep the seed tooling and test docs working with the new contract, and record the manual rollback check.
 
 **Files**
@@ -135,6 +135,12 @@
 **Tests:** no new automated tests. Run `mvn -pl backend -am test`, then run the seed script against a freshly migrated local DB.
 
 **Done when:** the seed script runs cleanly against V9, the docs match the contract, and the manual rollback and no-leak checks are recorded as passing.
+
+**Notes**
+- Corrections applied: (1) fixed the ambiguous member-insert SQL in `TESTING_CON-16.md` (`groups g` alias); (2) updated `scripts/README.md` table, hash paragraph and scenario example for `adminPassphrase`/`adminPassphraseHash`/`members`; (3) recorded the verification result in the CON-17 section; (4) documented the expected HTTP 500 for the rollback check; (5) added up-front scenario validation in `seed.mjs` (non-empty members, case-insensitive uniqueness, `adminPassphrase` present) for both modes; (6) credentials output now includes the admin passphrase.
+- Corrections rejected: none.
+- Verified against the live dev DB: V9 applied via Flyway (`9|t`), `node scripts/seed.mjs --sql` reset 2 groups with members, create returned 201 with members and `$2a$` admin hash, forced member-insert failure rolled back to 0 group/0 member rows, and the app log contained no test secrets.
+- Result: 49 backend tests pass.
 
 ---
 
