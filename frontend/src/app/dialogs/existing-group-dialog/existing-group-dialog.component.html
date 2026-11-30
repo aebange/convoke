@@ -27,7 +27,7 @@
       <form autocomplete="off" class="flex flex-col w-full" [formGroup]="this.groupForm">
 
         <!-- Group Name Field -->
-        <div class="relative">
+        <div class="relative" [class.mb-4]="showInlineErrors">
           <mat-form-field appearance="outline" floatLabel="always" class="w-full">
             <mat-label class="!font-bold">Group Name</mat-label>
             <input matInput formControlName="groupName" placeholder="e.g. MIKES-FRIENDS" [errorStateMatcher]="errorStateMatcher">
@@ -50,6 +50,7 @@
 
                 <button *ngIf="groupNameStatus === 'valid'"
                         type="button"
+                        tabindex="-1"
                         data-status-popover
                         class="flex items-center bg-transparent border-0 p-0 m-0 text-secondary text-lg cursor-help"
                         [attr.aria-label]="groupNameStatusMessage"
@@ -63,6 +64,7 @@
 
                 <button *ngIf="groupNameStatus === 'invalid'"
                         type="button"
+                        tabindex="-1"
                         data-status-popover
                         class="flex items-center bg-transparent border-0 p-0 m-0 text-red-500 text-lg cursor-pointer"
                         [attr.aria-label]="groupNameStatusMessage"
@@ -93,7 +95,7 @@
 
 
         <!-- Password Field -->
-        <div class="relative">
+        <div class="relative" [class.mb-4]="showInlineErrors">
           <mat-form-field appearance="outline" floatLabel="always" class="w-full">
             <mat-label class="!font-bold">Group Password</mat-label>
             <input matInput type="password" formControlName="groupPassword" placeholder="••••••••" [errorStateMatcher]="errorStateMatcher">
@@ -104,6 +106,7 @@
               <span class="flex items-center pr-4">
                 <button *ngIf="passwordStatus === 'valid'"
                         type="button"
+                        tabindex="-1"
                         data-status-popover
                         class="flex items-center bg-transparent border-0 p-0 m-0 text-secondary text-lg cursor-help"
                         [attr.aria-label]="passwordStatusMessage"
@@ -117,6 +120,7 @@
 
                 <button *ngIf="passwordStatus === 'invalid'"
                         type="button"
+                        tabindex="-1"
                         data-status-popover
                         class="flex items-center bg-transparent border-0 p-0 m-0 text-red-500 text-lg cursor-pointer"
                         [attr.aria-label]="passwordStatusMessage"
