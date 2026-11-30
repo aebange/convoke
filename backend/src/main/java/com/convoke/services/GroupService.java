@@ -1,12 +1,16 @@
 package com.convoke.services;
 
 import com.convoke.models.groups.*;
+import com.convoke.models.members.GetMemberDTO;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.support.rowset.SqlRowSet;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
@@ -28,6 +32,10 @@ public class GroupService {
     private static final int MEMBER_NAME_MAX_LENGTH = 50;
     private static final int MEMBER_MAX_COUNT = 50;
 
+    // Avatars are not collected at creation; CON-20 owns avatar selection.
+    // "default" is a reserved sentinel meaning "no avatar chosen"; CON-20 must special-case it.
+    private static final String DEFAULT_AVATAR = "default";
+
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final BCryptPasswordEncoder passwordEncoder;
 
@@ -37,31 +45,48 @@ public class GroupService {
         this.passwordEncoder = passwordEncoder;
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public GetGroupDTO createGroup(CreateGroupDTO createGroupDTO) throws Exception {
         validateCreateGroupDTO(createGroupDTO);
 
         String name = createGroupDTO.getName().trim();
-        String passwordHash = passwordEncoder.encode(createGroupDTO.getPassword());
+        List<String> memberNames = normalizeMemberNames(createGroupDTO.getMemberNames());
 
         assertGroupNameAvailable(name);
 
+        String passwordHash = passwordEncoder.encode(createGroupDTO.getPassword());
+        String adminPassphraseHash = passwordEncoder.encode(createGroupDTO.getAdminPassphrase());
+
         String sql = """
-                INSERT INTO groups (name, password_hash)
-                VALUES (:name, :passwordHash)
+                INSERT INTO groups (name, password_hash, admin_passphrase_hash)
+                VALUES (:name, :passwordHash, :adminPassphraseHash)
                 RETURNING id, name, created_at
                 """;
 
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("name", name)
-                .addValue("passwordHash", passwordHash);
+                .addValue("passwordHash", passwordHash)
+                .addValue("adminPassphraseHash", adminPassphraseHash);
 
-        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet(sql, params);
+        SqlRowSet rs;
+        try {
+            rs = namedParameterJdbcTemplate.queryForRowSet(sql, params);
+        } catch (DuplicateKeyException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A group with that name already exists");
+        } catch (DataIntegrityViolationException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unable to create group");
+        }
 
         if (!rs.next()) {
             throw new RuntimeException("Group insert returned no row");
         }
 
-        return mapRowToGetGroupDTO(rs);
+        GetGroupDTO group = mapRowToGetGroupDTO(rs);
+        group.setMembers(insertMembers(group.getId(), memberNames));
+
+        // CON-23: record group-created history entry here
+
+        return group;
     }
 
     public List<GetGroupDTO> getGroups() throws Exception {
@@ -174,7 +199,6 @@ public class GroupService {
 
     private void validateCreateGroupDTO(CreateGroupDTO dto) throws Exception {
         String name = dto.getName() != null ? dto.getName().trim() : "";
-        String password = dto.getPassword() != null ? dto.getPassword().trim() : "";
 
         if (name.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Group name is required");
@@ -185,9 +209,11 @@ public class GroupService {
         if (!NAME_PATTERN.matcher(name).matches()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Group name may only contain letters, numbers, hyphens, and underscores");
         }
-        if (password.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password is required");
-        }
+
+        validateSecret(dto.getPassword(), "Group password");
+        validateSecret(dto.getAdminPassphrase(), "Admin passphrase");
+        validateSecretsDiffer(dto.getPassword(), dto.getAdminPassphrase());
+        normalizeMemberNames(dto.getMemberNames());
     }
 
     private void assertGroupNameAvailable(String name) throws Exception {
@@ -207,6 +233,47 @@ public class GroupService {
         GetGroupDTO dto = new GetGroupDTO();
         dto.setId(rs.getInt("id"));
         dto.setName(rs.getString("name"));
+        dto.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());
+        return dto;
+    }
+
+    private List<GetMemberDTO> insertMembers(int groupId, List<String> memberNames) {
+        String sql = """
+                INSERT INTO members (group_id, display_name, avatar)
+                VALUES (:groupId, :displayName, :avatar)
+                RETURNING id, group_id, display_name, avatar, created_at
+                """;
+
+        List<GetMemberDTO> members = new ArrayList<>();
+        for (String memberName : memberNames) {
+            MapSqlParameterSource params = new MapSqlParameterSource()
+                    .addValue("groupId", groupId)
+                    .addValue("displayName", memberName)
+                    .addValue("avatar", DEFAULT_AVATAR);
+
+            SqlRowSet rs;
+            try {
+                rs = namedParameterJdbcTemplate.queryForRowSet(sql, params);
+            } catch (DuplicateKeyException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Member names must be unique");
+            } catch (DataIntegrityViolationException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unable to create group");
+            }
+
+            if (!rs.next()) {
+                throw new RuntimeException("Member insert returned no row");
+            }
+            members.add(mapRowToGetMemberDTO(rs));
+        }
+        return members;
+    }
+
+    private GetMemberDTO mapRowToGetMemberDTO(SqlRowSet rs) {
+        GetMemberDTO dto = new GetMemberDTO();
+        dto.setId(rs.getInt("id"));
+        dto.setGroupId(rs.getInt("group_id"));
+        dto.setDisplayName(rs.getString("display_name"));
+        dto.setAvatar(rs.getString("avatar"));
         dto.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());
         return dto;
     }
@@ -238,7 +305,7 @@ public class GroupService {
     }
 
     private List<Integer> fetchMemberIds(int groupId) {
-        String sql = "SELECT id FROM members WHERE group_id = :groupId ORDER BY created_at ASC";
+        String sql = "SELECT id FROM members WHERE group_id = :groupId ORDER BY created_at ASC, id ASC";
 
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("groupId", groupId);

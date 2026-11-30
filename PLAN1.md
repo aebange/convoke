@@ -59,7 +59,7 @@
 
 ---
 
-## Phase 2: Schema, transactional creation and response (the core of the issue)
+## Phase 2: Schema, transactional creation and response (the core of the issue) — DONE
 **Goal:** creating a group requires all four inputs, stores both hashes, and inserts the group and its members in one transaction.
 
 **Files**
@@ -110,6 +110,12 @@
 - AC2: only the BCrypt hash is stored. No DTO has a passphrase field except the request DTO, which has a safe `toString`. No log line or exception message includes it.
 - AC3: member rows are persisted. They are returned in the create response, and their ids appear in `GET /api/groups/{name}` `memberIds`.
 - All backend tests pass.
+
+**Notes**
+- Corrections applied: (1) both BCrypt hashes now run after the name-availability check, closing the unauthenticated CPU-amplification vector; (2) `fetchMemberIds` orders by `created_at ASC, id ASC` for deterministic order; (3) `DEFAULT_AVATAR` documented as a reserved sentinel CON-20 must special-case; (4) `@Transactional(rollbackFor = Exception.class)`; (5) happy-path test now sweeps every captured insert parameter for raw secrets; (6) CRLF normalized to LF in `GetGroupDTO`/`CreateGroupDTO`.
+- Corrections rejected: none.
+- Transaction manager confirmed auto-configured (`DataSourceTransactionManagerAutoConfiguration` with the single user `DataSource`), so no explicit bean added to `DataSourceConfig`.
+- Result: 49 backend tests pass.
 
 ---
 

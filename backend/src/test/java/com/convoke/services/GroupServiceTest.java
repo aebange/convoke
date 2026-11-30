@@ -1,15 +1,26 @@
 package com.convoke.services;
 
 import com.convoke.models.groups.CreateGroupDTO;
+import com.convoke.models.groups.GetGroupDTO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
+import org.springframework.jdbc.support.rowset.SqlRowSet;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.lang.reflect.Method;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -17,8 +28,16 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class GroupServiceTest {
@@ -202,5 +221,182 @@ class GroupServiceTest {
         assertTrue(rendered.contains("memberCount=2"));
         assertFalse(rendered.contains("secret123"));
         assertFalse(rendered.contains("admin456"));
+    }
+
+    // -------------------------------------------------------- group creation
+
+    @Test
+    void createGroupHashesSecretsAndPersistsMembers() throws Exception {
+        CreateGroupDTO dto = buildValidDto();
+
+        when(passwordEncoder.encode("secret123")).thenReturn("$2a$passwordHash");
+        when(passwordEncoder.encode("admin456")).thenReturn("$2a$adminHash");
+
+        SqlRowSet availability = emptyRowSet();
+        SqlRowSet group = groupRow(9, "MyGroup");
+        SqlRowSet alice = memberRow(101, 9, "Alice");
+        SqlRowSet bob = memberRow(102, 9, "Bob");
+
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("SELECT id FROM groups"), any(SqlParameterSource.class)))
+                .thenReturn(availability);
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("INSERT INTO groups"), any(SqlParameterSource.class)))
+                .thenReturn(group);
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("INSERT INTO members"), any(SqlParameterSource.class)))
+                .thenReturn(alice, bob);
+
+        GetGroupDTO result = groupService.createGroup(dto);
+
+        assertEquals(9, result.getId());
+        assertEquals("MyGroup", result.getName());
+        assertEquals(2, result.getMembers().size());
+        assertEquals("Alice", result.getMembers().get(0).getDisplayName());
+        assertEquals("Bob", result.getMembers().get(1).getDisplayName());
+        assertEquals(9, result.getMembers().get(0).getGroupId());
+
+        verify(passwordEncoder).encode("secret123");
+        verify(passwordEncoder).encode("admin456");
+
+        ArgumentCaptor<SqlParameterSource> groupParams = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(namedParameterJdbcTemplate).queryForRowSet(contains("INSERT INTO groups"), groupParams.capture());
+        assertEquals("$2a$passwordHash", groupParams.getValue().getValue("passwordHash"));
+        assertEquals("$2a$adminHash", groupParams.getValue().getValue("adminPassphraseHash"));
+        assertNoRawSecretInParams(groupParams.getValue());
+
+        ArgumentCaptor<SqlParameterSource> memberParams = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(namedParameterJdbcTemplate, times(2)).queryForRowSet(contains("INSERT INTO members"), memberParams.capture());
+        for (SqlParameterSource params : memberParams.getAllValues()) {
+            assertEquals("default", params.getValue("avatar"));
+            assertNoRawSecretInParams(params);
+        }
+        assertEquals(List.of("Alice", "Bob"),
+                memberParams.getAllValues().stream().map(p -> p.getValue("displayName")).toList());
+    }
+
+    @Test
+    void createGroupRejectsMissingPassphraseBeforeAnyInsert() {
+        CreateGroupDTO dto = buildValidDto();
+        dto.setAdminPassphrase(null);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> groupService.createGroup(dto));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verifyNoInteractions(namedParameterJdbcTemplate, passwordEncoder);
+    }
+
+    @Test
+    void createGroupRejectsEmptyRosterBeforeAnyInsert() {
+        CreateGroupDTO dto = buildValidDto();
+        dto.setMemberNames(List.of());
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> groupService.createGroup(dto));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verifyNoInteractions(namedParameterJdbcTemplate, passwordEncoder);
+    }
+
+    @Test
+    void createGroupRejectsDuplicateMemberNamesBeforeAnyInsert() {
+        CreateGroupDTO dto = buildValidDto();
+        dto.setMemberNames(List.of("Bob", " bob "));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> groupService.createGroup(dto));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verifyNoInteractions(namedParameterJdbcTemplate, passwordEncoder);
+    }
+
+    @Test
+    void createGroupPropagatesFailureFromSecondMemberInsert() throws Exception {
+        CreateGroupDTO dto = buildValidDto();
+
+        when(passwordEncoder.encode("secret123")).thenReturn("$2a$passwordHash");
+        when(passwordEncoder.encode("admin456")).thenReturn("$2a$adminHash");
+
+        SqlRowSet availability = emptyRowSet();
+        SqlRowSet group = groupRow(9, "MyGroup");
+        SqlRowSet alice = memberRow(101, 9, "Alice");
+
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("SELECT id FROM groups"), any(SqlParameterSource.class)))
+                .thenReturn(availability);
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("INSERT INTO groups"), any(SqlParameterSource.class)))
+                .thenReturn(group);
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("INSERT INTO members"), any(SqlParameterSource.class)))
+                .thenReturn(alice)
+                .thenThrow(new DuplicateKeyException("duplicate"));
+
+        assertThrows(ResponseStatusException.class, () -> groupService.createGroup(dto));
+    }
+
+    @Test
+    void createGroupIsTransactional() throws Exception {
+        Method method = GroupService.class.getMethod("createGroup", CreateGroupDTO.class);
+
+        assertNotNull(method.getAnnotation(Transactional.class));
+    }
+
+    @Test
+    void createGroupReturns409WhenNameInsertHitsUniqueConstraint() {
+        CreateGroupDTO dto = buildValidDto();
+
+        when(passwordEncoder.encode("secret123")).thenReturn("$2a$passwordHash");
+        when(passwordEncoder.encode("admin456")).thenReturn("$2a$adminHash");
+
+        SqlRowSet availability = emptyRowSet();
+
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("SELECT id FROM groups"), any(SqlParameterSource.class)))
+                .thenReturn(availability);
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("INSERT INTO groups"), any(SqlParameterSource.class)))
+                .thenThrow(new DuplicateKeyException("duplicate key"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> groupService.createGroup(dto));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertFalse(ex.getReason() != null && ex.getReason().contains("admin456"));
+        assertFalse(ex.getReason() != null && ex.getReason().contains("$2a$adminHash"));
+    }
+
+    // -------------------------------------------------------------- fixtures
+
+    private void assertNoRawSecretInParams(SqlParameterSource params) {
+        MapSqlParameterSource map = (MapSqlParameterSource) params;
+        for (Object value : map.getValues().values()) {
+            assertFalse("secret123".equals(value));
+            assertFalse("admin456".equals(value));
+        }
+    }
+
+    private CreateGroupDTO buildValidDto() {
+        CreateGroupDTO dto = new CreateGroupDTO();
+        dto.setName("MyGroup");
+        dto.setPassword("secret123");
+        dto.setAdminPassphrase("admin456");
+        dto.setMemberNames(Arrays.asList("Alice", "Bob"));
+        return dto;
+    }
+
+    private SqlRowSet emptyRowSet() {
+        SqlRowSet rs = mock(SqlRowSet.class);
+        when(rs.next()).thenReturn(false);
+        return rs;
+    }
+
+    private SqlRowSet groupRow(int id, String name) {
+        SqlRowSet rs = mock(SqlRowSet.class);
+        when(rs.next()).thenReturn(true);
+        when(rs.getInt("id")).thenReturn(id);
+        when(rs.getString("name")).thenReturn(name);
+        when(rs.getTimestamp("created_at")).thenReturn(Timestamp.valueOf(LocalDateTime.of(2026, 1, 1, 12, 0)));
+        return rs;
+    }
+
+    private SqlRowSet memberRow(int id, int groupId, String displayName) {
+        SqlRowSet rs = mock(SqlRowSet.class);
+        when(rs.next()).thenReturn(true);
+        when(rs.getInt("id")).thenReturn(id);
+        when(rs.getInt("group_id")).thenReturn(groupId);
+        when(rs.getString("display_name")).thenReturn(displayName);
+        when(rs.getString("avatar")).thenReturn("default");
+        when(rs.getTimestamp("created_at")).thenReturn(Timestamp.valueOf(LocalDateTime.of(2026, 1, 1, 12, 0)));
+        return rs;
     }
 }
