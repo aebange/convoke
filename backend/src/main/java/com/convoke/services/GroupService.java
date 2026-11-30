@@ -9,8 +9,12 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 @Service
@@ -18,6 +22,11 @@ public class GroupService {
 
     private static final int NAME_MAX_LENGTH = 50;
     private static final Pattern NAME_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]+$");
+
+    private static final int SECRET_MIN_LENGTH = 8;
+    private static final int SECRET_MAX_BYTES = 72;
+    private static final int MEMBER_NAME_MAX_LENGTH = 50;
+    private static final int MEMBER_MAX_COUNT = 50;
 
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final BCryptPasswordEncoder passwordEncoder;
@@ -98,6 +107,70 @@ public class GroupService {
     // ------------------------------------------------------------------
     // Private helpers
     // ------------------------------------------------------------------
+
+    void validateSecret(String value, String label) {
+        if (value == null || value.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + " is required");
+        }
+        if (value.length() < SECRET_MIN_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    label + " must be at least " + SECRET_MIN_LENGTH + " characters");
+        }
+        if (value.getBytes(StandardCharsets.UTF_8).length > SECRET_MAX_BYTES) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    label + " must be " + SECRET_MAX_BYTES + " bytes or fewer");
+        }
+
+        boolean hasLetter = false;
+        boolean hasDigit = false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+                hasLetter = true;
+            } else if (c >= '0' && c <= '9') {
+                hasDigit = true;
+            }
+        }
+        if (!hasLetter || !hasDigit) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    label + " must contain at least one letter and one number");
+        }
+    }
+
+    void validateSecretsDiffer(String password, String adminPassphrase) {
+        if (password != null && password.equals(adminPassphrase)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Admin passphrase must be different from the group password");
+        }
+    }
+
+    List<String> normalizeMemberNames(List<String> memberNames) {
+        if (memberNames == null || memberNames.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one member name is required");
+        }
+        if (memberNames.size() > MEMBER_MAX_COUNT) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "A group may have at most " + MEMBER_MAX_COUNT + " members");
+        }
+
+        List<String> normalized = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String rawName : memberNames) {
+            String name = rawName != null ? rawName.trim() : "";
+            if (name.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Member name is required");
+            }
+            if (name.length() > MEMBER_NAME_MAX_LENGTH) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Member name must be " + MEMBER_NAME_MAX_LENGTH + " characters or fewer");
+            }
+            if (!seen.add(name.toLowerCase(Locale.ROOT))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Member names must be unique");
+            }
+            normalized.add(name);
+        }
+        return normalized;
+    }
 
     private void validateCreateGroupDTO(CreateGroupDTO dto) throws Exception {
         String name = dto.getName() != null ? dto.getName().trim() : "";
