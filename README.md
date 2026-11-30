@@ -1,177 +1,125 @@
-# Convoke
+# Product overview: Convoke
 
-Convoke is an open-source group event coordination tool built for friend groups who are tired of
-juggling texts across five different apps to plan a single hangout. No accounts, no logins — just
-a shared group board behind a password where everyone can propose events, vote on dates, and RSVP.
+> Stable product context for humans and AI agents. Describes what the product is and why,
+> not how it is built. Current work lives in Linear; implementation lives in the code.
+> Last reviewed: 2026-11-29
 
----
+Convoke is an open-source group event coordination tool built for friend groups who are tired of juggling texts across five different apps to plan a single hangout. No accounts, no logins: just a shared group board behind a password where everyone can propose events, vote on dates, and RSVP.
 
-## Features
+## Purpose
+Convoke provides a highly accessible platform for quickly coordinating schedules. Nobody has time to manage login credentials and 2FA, and nobody wants to make a new account. With Convoke, all you need is a group name and a password. This is a deliberate tradeoff of identity security for ease of use.
 
-- **Password-gated group boards** — share a URL and password with your group, no accounts required
-- **Trust-based identity** — pick your name from the group roster or add yourself; no auth overhead
-- **Event proposals** — anyone can propose an event with a description and candidate dates
-- **Date voting** — members vote on proposed dates; the app surfaces who is free and who isn't
-- **RSVP tracking** — once an event is confirmed, track who's coming, who can't make it, and who hasn't responded
-- **Comments** — flat comment threads on each event for coordination chatter
-- **Persistent sessions** — your group and identity are remembered per device via local storage
+## Users
+- **Group members**: friends coordinating hangouts, often on mobile. Everyone has the same role. Assume they are busy and lazy: every feature must work with minimal input, using sensible defaults.
+- **Group creator**: the person who sets up the group and chooses its passwords. After creation they have no special status as a person.
+- **Proposer**: whichever member proposes an event. They configure that event's settings, but have no other special rights.
 
----
+Admin capability is not a user role. It is a separate admin passphrase chosen at group creation, used only to modify the group itself (name, members, passwords, deletion). It is never needed for events. Never build per-user roles or permissions.
 
-## Tech Stack
+## Core concepts
 
-| Layer       | Technology                        |
-|-------------|-----------------------------------|
-| Frontend    | Angular 16.2, Tailwind CSS, ag-Grid |
-| Backend     | Spring Boot (Java 17)             |
-| Database    | PostgreSQL, Flyway migrations     |
-| Build       | Maven (single executable JAR)     |
+| Term | Meaning |
+|---|---|
+| Group | A collection of members with a group password and an admin passphrase, containing events, availability, and history |
+| Member | A name in a group's member list. Anyone in the group can act as any member (see Honor system) |
+| Admin passphrase | A second password, chosen at group creation, that unlocks group management only. Not tied to any member |
+| Group history | A log of every action taken in the group, attributed to the member name the user selected. Everything is logged |
+| Ease of access | No complex logins, 2FA, email, or contact requirements: just a group name and password to enter |
+| Honor system | Users can act as any member. If you lie or deface the group, you only hurt your friends; the history shows what happened |
+| Availability | When a member is free or busy. Members choose their own detail level: whole days, time blocks, or recurring weekly patterns. Always visible to the whole group |
+| Event | A proposed or scheduled hangout with a title, description, location, and a time (specific start/end, or all-day) |
+| Candidate date | One of the date options offered for an event. An event with a single candidate date skips voting |
+| Date vote | Members' responses on each candidate date. Default responses are Yes / No; the proposer can configure the response options |
+| Voting cutoff | The deadline for date votes. Required when an event has more than one candidate date |
+| Resolution settings | Per-event rules the proposer sets for how voting ends: automatic or manual, what counts as consensus, and how ties break. Defaults: automatic, most votes at cutoff wins, ends early if every member can make the same date, earliest date breaks ties |
+| RSVP | A member's response to a scheduled event: Going / Maybe / Not going, plus a count of extra guests |
 
----
+## Key workflows
 
-## Prerequisites
+### Group creation
+1. Click "Create new group" on the welcome page
+2. Provide a unique, case-insensitive group name
+3. Provide a group password that is easy to remember but hard to guess
+4. Provide an admin passphrase that is easy to remember but hard to guess
+5. Provide the names of the people expected to use the group, including your own
 
-| Tool        | Version      |
-|-------------|--------------|
-| Java JDK    | 17           |
-| Maven       | 3.6.3+       |
-| Node        | 18.17.0      |
-| npm         | 9.6.7        |
-| Angular CLI | 16.2.2       |
-| PostgreSQL  | 14+          |
+### Accessing an existing group
+1. Click "Join existing group" on the welcome page
+2. Provide the group name (case-insensitive; checked for availability as you type)
+3. Provide the correct group password
+4. Select an existing member name or add your own. Everything you do afterwards is recorded in the group history under that name
 
-### Install Node via NVM
+### Entering availability
+1. Select your member name and open your availability calendar
+2. Mark availability at whatever detail you like: whole days, time blocks, or a recurring weekly pattern
+3. Your availability is visible to the whole group and shown to proposers when they pick candidate dates
 
-```bash
-nvm install 18.17.0
-nvm use 18.17.0
-nvm alias default 18.17.0
-```
+### Proposing an event
+1. Create an event with a title, description, location, and time (specific or all-day)
+2. Pick one or more candidate dates, using a calendar view of members' known availability
+3. If there is more than one candidate date: set a voting cutoff, and optionally change the resolution settings, the vote response options, and whether other members can add candidate dates (allowed by default)
+4. With a single candidate date, the event is scheduled immediately and opens for RSVPs
 
-### Install Angular CLI
+### Voting on dates
+1. Members respond to each candidate date (Yes / No by default)
+2. If allowed, members can add more candidate dates while voting is open
+3. Voting resolves according to the event's resolution settings: automatically at consensus or the cutoff, or manually by the proposer
+4. Once resolved, the event is scheduled on the winning date and opens for RSVPs
 
-```bash
-npm uninstall -g @angular/cli
-npm install -g @angular/cli@16.2.2
-ng version  # verify
-```
+### RSVPing to an event
+1. Open a scheduled event
+2. Respond Going, Maybe, or Not going, and optionally add a number of extra guests
 
----
+### Editing or cancelling an event
+1. Any member can edit or cancel any event (honor system)
+2. Every change is recorded in the group history
 
-## Environment Configuration
+### Viewing the group calendar
+1. A calendar view shows all upcoming events and members' availability together
 
-Convoke is configured via environment variables. Create a local `.env` file or export these in
-your shell before running. Do not commit real credentials to the repository.
+### Modifying an existing group
+1. Navigate to the Admin page in your group
+2. Provide the admin passphrase
+3. Change the group name, add or remove members, change the group password or admin passphrase, or delete the group
 
-| Variable                  | Description                        | Example                                      |
-|---------------------------|------------------------------------|----------------------------------------------|
-| `DB_URL`                  | JDBC connection URL                | `jdbc:postgresql://localhost:5432/convoke_db` |
-| `DB_USERNAME`             | Database username                  | `convoke_user`                                |
-| `DB_PASSWORD`             | Database password                  | `secret`                                      |
-| `SERVER_PORT`             | Port the app listens on            | `8080`                                       |
-| `CONVOKE_CONTEXT_PATH`    | App context path                   | `/convoke`                                   |
+### Contact information and notifications
+1. Select your member name and open Settings
+2. Optionally provide a phone number and/or email
+3. Choose which notifications you get. Default: upcoming-event reminders and event confirmations (date locked) only
 
----
+## Principles and constraints
+- All access follows the ease-of-access rule: a group name and password is all anyone needs to get in
+- Members are flat. There are no admin users; the admin passphrase gates group modification only
+- Every action in a group is logged to the group history
+- Design for lazy users: everything configurable must have a sensible default, and nothing should require configuration to work
+- Proposers configure their own events (resolution rules, vote options, whether others can add dates); members configure their own notifications
+- Availability is always visible to the whole group. Some information is better than none
+- Contact information is always optional. No feature may require it
+- The UI must be responsive and follow best practices; many users connect from mobile devices
+- The platform must not be capable of hosting illegal material
 
-## Database Setup
+## Non-goals
+- User accounts, logins, OAuth, SSO, federated identity, or 2FA
+- Per-user roles or permissions
+- File or media uploads
+- Public group discovery (browsing or searching for groups)
+- Payments or cost splitting
+- Any service that incurs ongoing upkeep or maintenance cost for the platform
 
-**1. Open a psql session as the postgres superuser:**
+## Quality bar
+- Members are ephemeral, but security still matters. Predictable IDs, weak security surfaces, and brute-forceable passwords are not acceptable
+- Users must never be able to access a group without its name and password
+- The UI must be consistent and easy to read on all common devices and screen sizes
 
-Windows:
-```cmd
-psql -U postgres
-```
+## External systems
+- None decided. Notifications need email and SMS delivery; see Open questions.
 
-Unix:
-```bash
-sudo -u postgres psql
-```
+## Open questions
+- Notifications vs the no-upkeep-cost non-goal: SMS (and most email delivery) costs money per message. Email only, free tiers only, or an accepted exception?
+- Can members RSVP before a date is locked, or only once the event is scheduled?
+- If a member provides both phone and email, which channel is used, or do they choose?
 
-**2. Create the database and user:**
-
-```sql
-CREATE DATABASE convoke_db;
-CREATE USER convoke_user WITH PASSWORD 'secret';
-GRANT ALL PRIVILEGES ON DATABASE convoke_db TO convoke_user;
-\c convoke_db
-GRANT ALL ON SCHEMA public TO convoke_user;
-\q
-```
-
-**3. Verify the connection:**
-
-```bash
-psql -U convoke_user -d convoke_db -h localhost
-```
-
-You should get a `convoke_db=>` prompt. Type `\q` to exit.
-
-Flyway migrations run automatically on startup and will build the full schema. No manual table creation required.
-
----
-
-## Build
-
-```bash
-git clone https://github.com/your-org/convoke.git
-cd convoke
-mvn clean package -Pprod
-```
-
-The build compiles the Angular frontend and packages it inside the Spring Boot JAR. The output
-is a single self-contained executable at `backend/target/backend-1.0-SNAPSHOT-exec.jar`.
-
----
-
-## Run
-
-```bash
-java -jar backend/target/backend-1.0-SNAPSHOT-exec.jar
-```
-
-Then open your browser to `http://localhost:8080/convoke`.
-
-To override config at runtime:
-
-```bash
-java -jar backend/target/backend-1.0-SNAPSHOT-exec.jar \
-  --DB_URL=jdbc:postgresql://localhost:5432/convoke_db \
-  --DB_USERNAME=convoke_user \
-  --DB_PASSWORD=secret
-```
-
----
-
-## Deployment
-
-Convoke is designed to run on a single cheap VPS behind an nginx reverse proxy with SSL.
-
-A basic systemd service and nginx config are provided in `docs/deployment/`. See
-`docs/deployment/README.md` for the full walkthrough including SSL setup via Certbot.
-
----
-
-## Project Structure
-
-```
-convoke/
-├── backend/          # Spring Boot application (REST API, Flyway, embedded frontend)
-├── frontend/         # Angular 16.2 application
-├── docs/             # Architecture notes, deployment guides, DB setup
-├── LICENSE
-└── README.md
-```
-
----
-
-## Contributing
-
-Convoke is open source under the MIT license. Issues and pull requests are welcome.
-There are no formal contribution requirements at this time — just keep it clean and document
-what you changed.
-
----
-
-## License
-
-MIT — see [LICENSE](LICENSE) for details.
+## Where to find more
+- Roadmap and current work: Linear
+- Build and run instructions: README.md
+- Agent conventions and commands: AGENTS.md
