@@ -6,6 +6,7 @@ import com.convoke.models.groups.CreateGroupDTO;
 import com.convoke.models.groups.GetGroupDTO;
 import com.convoke.models.groups.GetGroupDetailDTO;
 import com.convoke.models.groups.GetGroupNameAvailabilityDTO;
+import com.convoke.models.members.CreateMemberDTO;
 import com.convoke.models.members.GetMemberDTO;
 import com.convoke.security.GroupPrincipal;
 import com.convoke.security.JwtService;
@@ -36,6 +37,8 @@ import java.util.List;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -166,6 +169,53 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.token").doesNotExist());
 
         verify(groupService).getGroup("MyGroup", 7);
+    }
+
+    @Test
+    void addMemberUsesTheTokenGroupIdAndReturnsCreatedMember() throws Exception {
+        GetMemberDTO created = new GetMemberDTO();
+        created.setId(202);
+        created.setGroupId(7);
+        created.setDisplayName("Dana");
+        created.setAvatar("default");
+
+        when(groupService.addMember(eq("MyGroup"), eq(7), argThat(dto -> "Dana".equals(dto.getDisplayName()))))
+                .thenReturn(created);
+
+        mockMvc.perform(post("/api/groups/MyGroup/members")
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"Dana\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(202))
+                .andExpect(jsonPath("$.groupId").value(7))
+                .andExpect(jsonPath("$.displayName").value("Dana"))
+                .andExpect(jsonPath("$.avatar").value("default"))
+                .andExpect(jsonPath("$.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.adminPassphraseHash").doesNotExist())
+                .andExpect(jsonPath("$.token").doesNotExist());
+    }
+
+    @Test
+    void addMemberReturns401WithoutToken() throws Exception {
+        mockMvc.perform(post("/api/groups/MyGroup/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"Dana\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void addMemberRejectsAnotherGroupsNameWithGeneric404() throws Exception {
+        when(groupService.addMember(eq("OtherGroup"), eq(7), any(CreateMemberDTO.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
+
+        mockMvc.perform(post("/api/groups/OtherGroup/members")
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"Dana\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Group not found"))
+                .andExpect(content().string(not(containsString("OtherGroup"))));
     }
 
     @Test

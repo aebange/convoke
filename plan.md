@@ -114,6 +114,8 @@ Implement authenticated, name-only member creation with the same validation rule
 - No existing Flyway migration is modified and no new migration is needed.
 - Backend unit/controller tests and `GroupMembersLocalPostgresTest` pass.
 
+**Status: DONE.** Corrections applied: pinned the `FOR UPDATE` group-lock SQL in a service test, and strengthened the transaction test to assert `rollbackFor = Exception.class`. Correction rejected: moving name validation before the group lock was declined because the current order guarantees cross-group requests receive the generic 404 before any input-specific response; the lock is confined to the caller's own group.
+
 ## Phase 3 — Add frontend roster and creation API clients
 
 ### Goal

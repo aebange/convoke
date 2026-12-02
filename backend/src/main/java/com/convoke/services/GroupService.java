@@ -1,6 +1,8 @@
 package com.convoke.services;
 
 import com.convoke.models.groups.*;
+import com.convoke.models.history.GroupHistoryAction;
+import com.convoke.models.members.CreateMemberDTO;
 import com.convoke.models.members.GetMemberDTO;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
@@ -38,11 +40,14 @@ public class GroupService {
 
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final BCryptPasswordEncoder passwordEncoder;
+    private final GroupHistoryService groupHistoryService;
 
     public GroupService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
-                        BCryptPasswordEncoder passwordEncoder) {
+                        BCryptPasswordEncoder passwordEncoder,
+                        GroupHistoryService groupHistoryService) {
         this.namedParameterJdbcTemplate = namedParameterJdbcTemplate;
         this.passwordEncoder = passwordEncoder;
+        this.groupHistoryService = groupHistoryService;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -166,20 +171,25 @@ public class GroupService {
         List<String> normalized = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (String rawName : memberNames) {
-            String name = rawName != null ? rawName.trim() : "";
-            if (name.isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Member name is required");
-            }
-            if (name.length() > MEMBER_NAME_MAX_LENGTH) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Member name must be " + MEMBER_NAME_MAX_LENGTH + " characters or fewer");
-            }
+            String name = normalizeMemberName(rawName);
             if (!seen.add(name.toLowerCase(Locale.ROOT))) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Member names must be unique");
             }
             normalized.add(name);
         }
         return normalized;
+    }
+
+    String normalizeMemberName(String rawName) {
+        String name = rawName != null ? rawName.trim() : "";
+        if (name.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Member name is required");
+        }
+        if (name.length() > MEMBER_NAME_MAX_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Member name must be " + MEMBER_NAME_MAX_LENGTH + " characters or fewer");
+        }
+        return name;
     }
 
     private void validateCreateGroupDTO(CreateGroupDTO dto) throws Exception {
@@ -270,13 +280,64 @@ public class GroupService {
         return group;
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    public GetMemberDTO addMember(String name, int authenticatedGroupId, CreateMemberDTO createMemberDTO) {
+        GetGroupDetailDTO group = fetchGroupForUpdate(name, authenticatedGroupId);
+        String displayName = normalizeMemberName(createMemberDTO != null ? createMemberDTO.getDisplayName() : null);
+
+        if (fetchMemberCount(group.getId()) >= MEMBER_MAX_COUNT) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "A group may have at most " + MEMBER_MAX_COUNT + " members");
+        }
+
+        String sql = """
+                INSERT INTO members (group_id, display_name, avatar)
+                VALUES (:groupId, :displayName, :avatar)
+                RETURNING id, group_id, display_name, avatar, created_at
+                """;
+
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("groupId", group.getId())
+                .addValue("displayName", displayName)
+                .addValue("avatar", DEFAULT_AVATAR);
+
+        SqlRowSet rs;
+        try {
+            rs = namedParameterJdbcTemplate.queryForRowSet(sql, params);
+        } catch (DuplicateKeyException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Member names must be unique");
+        } catch (DataIntegrityViolationException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unable to add member");
+        }
+
+        if (!rs.next()) {
+            throw new RuntimeException("Member insert returned no row");
+        }
+
+        GetMemberDTO member = mapRowToGetMemberDTO(rs);
+        groupHistoryService.record(
+                group.getId(),
+                member.getId(),
+                GroupHistoryAction.MEMBER_ADDED,
+                "Added " + member.getDisplayName());
+        return member;
+    }
+
     private GetGroupDetailDTO fetchGroup(String name, int authenticatedGroupId) throws Exception {
+        return fetchGroup(name, authenticatedGroupId, false);
+    }
+
+    private GetGroupDetailDTO fetchGroupForUpdate(String name, int authenticatedGroupId) {
+        return fetchGroup(name, authenticatedGroupId, true);
+    }
+
+    private GetGroupDetailDTO fetchGroup(String name, int authenticatedGroupId, boolean forUpdate) {
         String sql = """
                 SELECT id, name, created_at
                 FROM groups
                 WHERE id = :groupId
                   AND lower(name) = lower(:name)
-                """;
+                """ + (forUpdate ? " FOR UPDATE" : "");
 
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("groupId", authenticatedGroupId)
@@ -293,6 +354,14 @@ public class GroupService {
         dto.setName(rs.getString("name"));
         dto.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());
         return dto;
+    }
+
+    private int fetchMemberCount(int groupId) {
+        Integer count = namedParameterJdbcTemplate.queryForObject(
+                "SELECT count(*) FROM members WHERE group_id = :groupId",
+                new MapSqlParameterSource("groupId", groupId),
+                Integer.class);
+        return count != null ? count : 0;
     }
 
     private List<GetMemberDTO> fetchMembers(int groupId) {
