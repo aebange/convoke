@@ -137,12 +137,22 @@
 
       </form>
 
+      <!-- Inline Create Error -->
+      <div *ngIf="this.createError"
+           role="alert"
+           data-testid="create-group-error"
+           class="w-full rounded-md border border-red-500 bg-red-500/20 text-white text-sm px-3 py-2 mb-3">
+        {{ this.createError }}
+      </div>
+
       <!-- Continue Button -->
       <button class="flex transition-all duration-300 bg-secondary text-primary w-full flex-shrink-0 h-[56px]
           self-center rounded-md items-center justify-center
-         gap-3 disabled:bg-secondary/25" data-testid="create-group-submit" (click)="this.continueClicked()" [disabled]="!this.groupForm.valid">
-        <span class="font-bold">Create NEW Group</span>
-        <i class="fa-solid fa-add"></i>
+         gap-3 disabled:bg-secondary/25" data-testid="create-group-submit" (click)="this.continueClicked()"
+              [disabled]="!this.groupForm.valid || this.submitting || this.createdGroup">
+        <mat-spinner *ngIf="this.submitting" diameter="20"></mat-spinner>
+        <span *ngIf="!this.submitting" class="font-bold">Create NEW Group</span>
+        <i *ngIf="!this.submitting" class="fa-solid fa-add"></i>
       </button>
 
     </div>

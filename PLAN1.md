@@ -151,6 +151,15 @@ Added to `create-group-dialog.component.spec.ts`. Use the real `GroupService` an
 - `npm run test:ci`, `npm run build` and `mvn -Pprod clean package` pass.
 - The manual procedure in `docs/TESTING_CON-18.md` has been run against a local database: create, then land on select-user, and a duplicate name shows an inline error.
 
+**Status: DONE.** Tests: frontend 24/24 passing; `npm run build` and `mvn -Pprod clean package` (49 backend tests) pass. The manual UI/DB procedure is documented for a human; it was not executed here (no database/browser session).
+- Corrections applied:
+  - Minor: sign-in failure copy now points at the real button label "Enter Group Name" (was "Join existing group"); spec assertion updated.
+  - Minor: added V9 destructive-migration warning to `docs/TESTING_CON-18.md` prerequisites.
+  - Minor: added the missing "secrets are not logged" row to the traceability table.
+  - Minor: added a console-spy test for the failure flow (409) in addition to the happy path; doc test count updated to 24.
+- Corrections rejected:
+  - The group-name trim cannot be exercised through the form (the pattern validator rejects whitespace, so `trimmedValue('groupName')` is defensive only). Kept the trim as defense-in-depth per the plan wording rather than dropping it; no uncleared coverage gap remains that is reachable by a user.
+
 ---
 
 ## Assumptions
