@@ -209,3 +209,26 @@ Follow-up review corrections applied:
 - After a create `409`, re-run the group-name availability check (without emitting value changes) so the field icon agrees with the inline conflict message.
 - Dropped a no-op `self-start` class on the passphrase-mismatch error.
 - Corrected `docs/TESTING_CON-18.md`: a taken name is now caught by the live check (submit disabled); the `409` inline path is documented as a race, and the weak-password step no longer references a server-only name failure.
+
+## Addendum 2 (PLAN2: spinner parity and multi-step dialog)
+
+Two UX corrections were applied after CON-18 shipped:
+
+1. **Field spinner color parity.** The create dialog's SCSS was missing the join dialog's
+   `.group-name-status-spinner { --mdc-circular-progress-active-indicator-color: currentColor; }`
+   rule, so its pending spinner rendered in the default theme color. The rule was copied over, and
+   the spec now asserts the spinner appears while the name check is pending.
+2. **Multi-step dialog.** The single crowded form became a 3-step wizard (name → secrets → your
+   name) with Back/Continue, per-step gating, and the Create button only on the last step, so each
+   step fits on a phone. Rejected alternatives: 4 single-field steps (too many taps), a 2-step split
+   (awkward grouping), desktop-only single-page + mobile stepper (two layouts), and the Material
+   stepper (its MDC chrome would need restyling that belongs to CON-37).
+   - Custom step flow with `<ng-container *ngIf>` step containers; values persist because the
+     controls stay in the form group.
+   - Because Angular's `FormGroupDirective.addControl` re-runs a re-created control's async
+     validator, `backClicked()` (1 → 0) and the create `409` handler start the name check before the
+     step renders so the control is already pending during that render.
+   - Step dots use `bg-secondary` + `opacity-25` for inactive dots (Tailwind class names with `/`
+     cannot be used in `[class.x/y]` bindings).
+
+Frontend tests are now 33; backend unchanged.

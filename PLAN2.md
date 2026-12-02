@@ -163,6 +163,13 @@ the last step. All existing validation, icon, popover, submit, and error behavio
 - All commands from Phase 2 still green; PR body verified to show the stepper steps; `git status`
   clean; local and remote in sync.
 
+**Status: DONE.** `docs/TESTING_CON-18.md` rewritten for the 3-step wizard (including a 375px
+mobile check and the spinner-parity check), `PLAN1.md` addendum 2 added, PR #11 description updated
+and branch pushed. Frontend 33/33 tests and `npm run build` re-run green (Phase 3 is docs/PR only;
+backend untouched since the last green `mvn -Pprod clean package`).
+- Corrections applied: none (docs/PR phase).
+- Corrections rejected: none.
+
 ---
 
 ## Assumptions
