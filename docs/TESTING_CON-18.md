@@ -72,9 +72,9 @@ mvn -pl backend -am test            # 49 tests
 ## 4. UI procedure
 
 The dialog is a 4-step wizard. Each step has a **Continue** button (disabled until that step is
-valid) and, from step 2 on, a **Back** button; the final step has the **Create NEW Group** button.
-The inline server-error box is visible on every step. The step indicator shows "Step N of 4" with
-four dots.
+valid) and, from step 2 on, a **Back** button; the final step has the **Create NEW Group** button
+(shown as **Create** below 640px width). The inline server-error box is visible on every step. The
+step indicator shows "Step N of 4" with four dots.
 
 ### TC-CREATE-UI-01 — Happy path enters the group
 
@@ -86,7 +86,7 @@ four dots.
 4. **Step 3 of 4 (confirm):** re-enter `secret123` and `admin4567`. Both show green checks;
    **Continue** enables.
 5. **Step 4 of 4 (your name):** enter your name (`Mike`). Open DevTools → Network, then click
-   **Create NEW Group**.
+   **Create NEW Group** (shown as **Create** below 640px width).
 6. Expect:
    - One `POST /api/groups/create` with the body
      `{"name":"QA-CON18-01","password":"secret123","adminPassphrase":"admin4567","memberNames":["Mike"]}`.
