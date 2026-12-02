@@ -342,7 +342,10 @@
               <mat-label class="!font-bold">Your Name</mat-label>
               <input matInput formControlName="yourName" placeholder="e.g. Mike" [errorStateMatcher]="errorStateMatcher">
 
-              <mat-hint>You can add the rest of the group on the next screen.</mat-hint>
+              <mat-hint>
+                <span class="sm:hidden">Add the rest on the next screen.</span>
+                <span class="hidden sm:inline">You can add the rest of the group on the next screen.</span>
+              </mat-hint>
               <mat-error *ngIf="showInlineErrors && yourNameControl.invalid">{{ yourNameStatusMessage }}</mat-error>
 
               <span matSuffix class="flex items-center">
@@ -430,7 +433,8 @@
                 data-testid="create-group-submit" (click)="this.continueClicked()"
                 [disabled]="!this.canSubmit">
           <mat-spinner *ngIf="this.submitting" diameter="20"></mat-spinner>
-          <span *ngIf="!this.submitting" class="font-bold">Create NEW Group</span>
+          <span *ngIf="!this.submitting" class="font-bold sm:hidden">Create</span>
+          <span *ngIf="!this.submitting" class="font-bold hidden sm:inline">Create NEW Group</span>
           <i *ngIf="!this.submitting" class="fa-solid fa-add"></i>
         </button>
       </div>
