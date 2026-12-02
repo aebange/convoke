@@ -134,11 +134,26 @@ describe('CreateGroupDialogComponent', () => {
     expect(submitButton().disabled).toBeFalse();
   }));
 
-  it('checks group-name availability as you type', fakeAsync(() => {
-    setGroupName('MIKES-FRIENDS');
+  it('checks group-name availability as you type and shows the pending spinner', fakeAsync(() => {
+    component.groupNameControl.setValue('MIKES-FRIENDS');
+    tick(NAME_CHECK_DEBOUNCE_MS);
+    fixture.detectChanges();
+
+    expect(component.groupNameStatus).toBe('pending');
+    expect(fixture.debugElement.query(By.css('.group-name-status-spinner'))).toBeTruthy();
+
+    httpMock.match(req => req.url === checkNameUrl).forEach(req => req.flush({
+      name: 'MIKES-FRIENDS',
+      exists: false,
+      available: true,
+      message: 'Available'
+    }));
+    tick();
+    fixture.detectChanges();
 
     expect(component.groupNameStatus).toBe('valid');
     expect(component.groupNameStatusMessage).toBe('Group name is available');
+    expect(fixture.debugElement.query(By.css('.group-name-status-spinner'))).toBeNull();
   }));
 
   it('is invalid when the group name is already taken', fakeAsync(() => {
