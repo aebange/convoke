@@ -6,9 +6,30 @@
   </div>
 
   <!-- App Menu -->
-  <div class="flex">
-    <button>
+  <div class="relative" data-testid="mobile-topnav-menu">
+    <button type="button"
+            data-testid="mobile-menu-button"
+            [attr.aria-label]="menuOpen ? 'Close app menu' : 'Open app menu'"
+            aria-haspopup="menu"
+            aria-controls="mobile-app-menu"
+            [attr.aria-expanded]="menuOpen"
+            (click)="toggleMenu()">
       <i class="fa-solid fa-bars text-lg text-primary"></i>
     </button>
+
+    <div *ngIf="menuOpen"
+         id="mobile-app-menu"
+         role="menu"
+         data-testid="mobile-app-menu"
+         class="absolute right-0 top-10 z-20 w-48 overflow-hidden rounded-lg border border-border-primary bg-white shadow-lg">
+      <button type="button"
+              role="menuitem"
+              data-testid="mobile-logout"
+              (click)="logout()"
+              class="flex w-full items-center gap-3 px-4 py-3 text-left font-semibold text-primary transition-colors hover:bg-primary hover:text-white">
+        <i class="fa-solid fa-arrow-right-from-bracket"></i>
+        <span>Log out</span>
+      </button>
+    </div>
   </div>
 </div>
