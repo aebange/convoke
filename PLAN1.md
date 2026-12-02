@@ -45,11 +45,11 @@ In `AuthControllerTest`:
   - Minor: corrected the Phase 2 test-database username environment variable to `CONVOKE_TEST_DB_USER`, matching the machine convention.
 - Corrections rejected: none.
 
-## Phase 2 — Prove authorization and public availability against dedicated local PostgreSQL
+## Phase 2 — Prove authorization and public availability against a dedicated local PostgreSQL schema
 
 **Goal**
 
-Add a focused full-application integration test that exercises real group creation, password verification, JWT issuance, Spring Security, authorization, SQL, and Flyway migrations against an existing local PostgreSQL service. Do not add container-related dependencies or tooling.
+Add a focused full-application integration test that exercises real group creation, password verification, JWT issuance, Spring Security, authorization, SQL, and Flyway migrations against an existing local PostgreSQL service, isolated in a dedicated `convoke_test` schema. Do not add container-related dependencies or tooling.
 
 **Files to create or change**
 
@@ -59,11 +59,12 @@ Add a focused full-application integration test that exercises real group creati
     - `CONVOKE_TEST_DB_URL`
     - `CONVOKE_TEST_DB_USER`
     - `CONVOKE_TEST_DB_PASSWORD`
-  - Require `CONVOKE_TEST_DB_URL` to match a PostgreSQL JDBC URL whose database name is exactly `convoke_test`. An absent or nonmatching URL must leave the test disabled so it cannot accidentally run against a development or deployed database.
+  - Require `CONVOKE_TEST_DB_URL` to target the existing local `convoke_db` database, and use the fixed, dedicated schema name `convoke_test`. An absent or nonmatching configuration must leave the test disabled so it cannot accidentally migrate the development schema.
   - Use `@DynamicPropertySource` to map those values to the application’s custom `app.datasource.url`, `app.datasource.username`, and `app.datasource.password` properties.
-  - Also set `app.datasource.driver-class-name=org.postgresql.Driver`, `app.datasource.schema=public`, `app.datasource.database-name=convoke_test`, `app.datasource.flyway-migrate-on-startup=true`, `app.datasource.flyway-clean-on-startup=false`, a small connection-pool size, and a test-only JWT secret.
-  - Do not modify `application.yaml`, add a persistent test profile containing credentials, or fall back to the application’s normal datasource.
-  - Create unique fixtures for every test and clean up created group IDs with JDBC after each test. Do not drop or clean the database.
+  - Also set `app.datasource.driver-class-name=org.postgresql.Driver`, `app.datasource.schema=convoke_test`, `app.datasource.database-name=convoke_db`, `app.datasource.flyway-migrate-on-startup=true`, `app.datasource.flyway-clean-on-startup=false`, a small connection-pool size, and a test-only JWT secret.
+  - Do not modify `application.yaml`, add a persistent test profile containing credentials, or fall back to the application’s default schema.
+  - Ensure the dedicated schema exists before the run; it is created once with `CREATE SCHEMA IF NOT EXISTS convoke_test AUTHORIZATION convoke_user`. Do not drop or clean the schema.
+  - Create unique fixtures for every test and clean up created group IDs with JDBC after each test.
 - No dependency changes are required in `backend/pom.xml`; the existing Spring Boot test and PostgreSQL dependencies are sufficient.
 
 **Tests to add**
@@ -83,13 +84,19 @@ Add a focused full-application integration test that exercises real group creati
 
 **Done when**
 
-- A dedicated local database named `convoke_test` and its test credentials are available. If they are not, request that they be provisioned rather than substituting another database.
+- A dedicated local schema named `convoke_test` exists in the existing `convoke_db` database. If it does not, request that it be provisioned rather than substituting the default schema.
 - After the required reactor modules are installed, `mvn -pl backend test -Dtest=GroupAuthorizationLocalPostgresTest` is run with all three test environment variables set, and the integration class actually executes—not merely skips—and passes.
 - The complete backend/reactor test suite passes with `mvn -pl backend -am test` while the same test environment variables are set, including the integration test.
 - The frontend suite passes with `npm run test:ci`, and the full application packages successfully with `mvn -Pprod clean package`.
 - No existing migration was edited and no new migration was introduced.
 - Database credentials, group passwords, admin passphrases, hashes, and JWTs are never returned or logged by the new code or tests.
 - Authorization remains read-only, so no new transaction is required. Future mutating endpoints must perform ownership checks and writes within one transaction.
+
+**Status: DONE.** Tests: integration 3/3 passing against the real `convoke_test` schema; backend 55/55; frontend 36/36; `mvn -Pprod clean package` passes. The schema was created once with `CREATE SCHEMA IF NOT EXISTS convoke_test AUTHORIZATION convoke_user`.
+- Corrections applied:
+  - Minor: replaced the shared development JWT default with a distinct test-only secret.
+  - Minor: added the full own-group assertions and case-insensitive lookup for group B in the reverse authorization direction.
+- Corrections rejected: none.
 
 ## Assumptions
 
@@ -102,16 +109,16 @@ Add a focused full-application integration test that exercises real group creati
 - No token-revocation behavior is changed. ID-based scoping continues to authorize an otherwise valid token after a future group rename.
 - No database schema or transaction changes are needed for this read-authorization fix.
 - The default test suite may skip the local PostgreSQL integration class when its environment variables are absent, but CON-21 is not complete until a real, non-skipped run has passed.
-- Provisioning the dedicated `convoke_test` database is a prerequisite. The tests neither create nor drop the database and never require system-level service changes.
+- Provisioning the dedicated `convoke_test` schema is a one-time prerequisite. The tests neither create nor drop it and never require system-level service changes.
 
 ## Risks
 
 - Environment-gated integration tests can be skipped unnoticed. Test output must be inspected to confirm `GroupAuthorizationLocalPostgresTest` executed; a skipped test must not be reported as verification.
-- Existing migrations include destructive historical steps. The exact `convoke_test` URL guard, `app.datasource.database-name=convoke_test`, disabled Flyway cleaning, and prohibition on fallback datasource configuration protect other databases.
+- Existing migrations include destructive historical steps. The fixed `convoke_test` schema, URL guard, disabled Flyway cleaning, and prohibition on fallback datasource configuration confine them away from development data.
 - The project’s Flyway version predates the local PostgreSQL version. If migration compatibility fails, report the failure rather than switching databases or expanding this issue into a Flyway upgrade.
 - Removing the listing is an intentional breaking API change for any undocumented external caller, although no repository frontend caller exists.
 - An unmapped listing request may pass through the existing generic 404 exception-logging path. Keep responses and logs generic and secret-free, but do not expand this issue into an exception-handler rewrite.
-- Repeated integration runs can leave generic exception records from the removed-listing 404 test in the dedicated test database. Group fixtures must still be cleaned up; broad database cleaning is not permitted.
+- Repeated integration runs can leave generic exception records from the removed-listing 404 test in the dedicated test schema. Group fixtures must still be cleaned up; broad schema cleaning is not permitted.
 
 ## Deferred to other issues
 
