@@ -1,4 +1,4 @@
-import {AbstractControl, AsyncValidatorFn, FormArray, ValidationErrors, ValidatorFn} from '@angular/forms';
+import {AbstractControl, AsyncValidatorFn, ValidationErrors, ValidatorFn} from '@angular/forms';
 import {HttpClient} from '@angular/common/http';
 import {catchError, map, Observable, of, switchMap, timer} from 'rxjs';
 import {environment} from '../../environments/environment';
@@ -89,34 +89,6 @@ export function passphraseDiffersFrom(passwordControlName = 'groupPassword'): Va
     }
 
     return password === passphrase ? {passphraseMatchesPassword: true} : null;
-  };
-}
-
-/**
- * Group-level validator: member names must be unique, compared case-insensitively after trimming.
- */
-export function uniqueMemberNames(memberArrayName = 'memberNames'): ValidatorFn {
-  return (group: AbstractControl): ValidationErrors | null => {
-    const array = group.get(memberArrayName);
-
-    if (!(array instanceof FormArray)) {
-      return null;
-    }
-
-    const seen = new Set<string>();
-
-    for (const control of array.controls) {
-      const name = typeof control.value === 'string' ? control.value.trim().toLowerCase() : '';
-      if (name.length === 0) {
-        continue;
-      }
-      if (seen.has(name)) {
-        return {duplicateMemberNames: true};
-      }
-      seen.add(name);
-    }
-
-    return null;
   };
 }
 

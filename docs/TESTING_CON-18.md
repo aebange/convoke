@@ -83,17 +83,20 @@ mvn -pl backend -am test            # 49 tests
    - The app navigates to `/page/select-user/<groupId>`; `localStorage["convoke.jwt"]` is set.
    - The passphrase appears nowhere in `localStorage`.
 
-### TC-CREATE-UI-02 — Duplicate name shows the inline error
+### TC-CREATE-UI-02 — Duplicate name is caught before submit
 
-1. Repeat the flow with an existing group name (e.g. create it once, then try again).
-2. Expect `409`. The dialog stays open and shows **"A group with that name already exists"** in the
-   inline red box. No global error dialog appears. No login request is sent.
+1. Type an existing group name (create a group once, then reopen the dialog and type the same name).
+2. Expect the live availability check to show the red x and **"That group name is already taken"**,
+   and the Create button to stay disabled, so a taken name cannot be submitted. No global error
+   dialog appears and no login request is sent.
+3. The `409` inline message ("A group with that name already exists") is still handled for the race
+   where the name is taken between the check and submit; that path is covered by the automated spec
+   (`create-group-dialog.component.spec.ts`, 409 test).
 
 ### TC-CREATE-UI-03 — Weak password
 
 1. Enter a password shorter than 8 characters (or without a letter or number).
-2. Expect the field error to appear and the submit button to stay disabled. If the server is forced
-   to reject (e.g. a name that only fails server-side), the inline box shows the server message.
+2. Expect the red status icon and field error to appear and the submit button to stay disabled.
 
 ### TC-CREATE-UI-04 — Secrets are not logged
 

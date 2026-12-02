@@ -203,3 +203,9 @@ After review, two UX issues were corrected:
    original Phase 2 wording, which called for the full roster in the dialog.
 
 Frontend tests updated to 27 (fakeAsync for the debounced availability check). Backend untouched.
+
+Follow-up review corrections applied:
+- Removed the now-unused `uniqueMemberNames` validator.
+- After a create `409`, re-run the group-name availability check (without emitting value changes) so the field icon agrees with the inline conflict message.
+- Dropped a no-op `self-start` class on the passphrase-mismatch error.
+- Corrected `docs/TESTING_CON-18.md`: a taken name is now caught by the live check (submit disabled); the `409` inline path is documented as a race, and the weak-password step no longer references a server-only name failure.

@@ -416,6 +416,12 @@ export class CreateGroupDialogComponent implements OnInit {
           && error.error.trim().length > 0
           ? error.error
           : 'Something went wrong. Please try again.';
+
+        if (error.status === 409) {
+          // The name was taken between the availability check and submit; re-check so the
+          // field's status icon agrees with the inline conflict message.
+          this.groupNameControl.updateValueAndValidity({emitEvent: false});
+        }
       }
     });
   }

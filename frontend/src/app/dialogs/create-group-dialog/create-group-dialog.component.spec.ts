@@ -85,6 +85,18 @@ describe('CreateGroupDialogComponent', () => {
     fixture.detectChanges();
   }
 
+  function flushNameRecheck(exists: boolean): void {
+    tick(NAME_CHECK_DEBOUNCE_MS);
+    httpMock.match(req => req.url === checkNameUrl).forEach(req => req.flush({
+      name: 'MIKES-FRIENDS',
+      exists,
+      available: !exists,
+      message: exists ? 'Taken' : 'Available'
+    }));
+    tick();
+    fixture.detectChanges();
+  }
+
   function fillValidForm(): void {
     setGroupName('MIKES-FRIENDS');
     component.groupPasswordControl.setValue('password1');
@@ -258,9 +270,11 @@ describe('CreateGroupDialogComponent', () => {
       {status: 409, statusText: 'Conflict'}
     );
     httpMock.expectNone(loginUrl);
-    fixture.detectChanges();
+    flushNameRecheck(true);
 
     expect(component.createError).toBe('A group with that name already exists');
+    expect(component.groupNameControl.hasError('groupNameTaken')).toBeTrue();
+    expect(component.groupNameStatus).toBe('invalid');
     expect(component.createdGroup).toBeNull();
     const errorEl = fixture.debugElement.query(By.css('[data-testid="create-group-error"]'));
     expect(errorEl).toBeTruthy();
@@ -345,7 +359,7 @@ describe('CreateGroupDialogComponent', () => {
       'A group with that name already exists',
       {status: 409, statusText: 'Conflict'}
     );
-    fixture.detectChanges();
+    flushNameRecheck(true);
 
     const logged = [...logSpy.calls.allArgs(), ...errorSpy.calls.allArgs()]
       .map(args => args.map(arg => String(arg)).join(' '))
