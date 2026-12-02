@@ -11,7 +11,7 @@ Manual test procedure for the group-level authentication login flow.
 
 - Java 17, Maven 3.6+, Node 18 (only if you build the frontend yourself), PostgreSQL running.
 - Database/user from the README: `convoke_db` / `convoke_user` / `secret`.
-  Flyway migrates on startup automatically (applies V7 and V8).
+  Flyway migrates on startup automatically (applies V1-V9).
 - The default JWT secret lives in `application.yaml`; for a "real" run export
   `CONVOKE_JWT_SECRET` (Base64, at least 256-bit).
 
@@ -51,10 +51,12 @@ node scripts/seed.mjs --sql    # through psql (backend can be stopped; auto-loca
 
 This creates the scenarios in `scripts/seed-data.json` and is safe to re-run:
 
-| Group | Password |
-|---|---|
-| `MIKES-FRIENDS` | `abc12345` |
-| `SECOND-GROUP` | `xyz98765` |
+| Group | Password | Admin passphrase | Members |
+|---|---|---|---|
+| `MIKES-FRIENDS` | `abc12345` | `mike-admin-1` | Mike, Sarah, Tom |
+| `SECOND-GROUP` | `xyz98765` | `second-admin-2` | Alex, Jordan |
+
+The admin passphrase uses the same rules as the group password and must differ from it.
 
 See [`scripts/README.md`](../scripts/README.md) for all options and how to add scenarios.
 
@@ -64,14 +66,18 @@ Manual alternatives:
 # via the (permitAll) create endpoint
 curl -i -X POST http://localhost:8080/api/groups/create \
   -H 'Content-Type: application/json' \
-  -d '{"name":"MIKES-FRIENDS","password":"abc12345"}'
-# expect 201 with {"id":...}
+  -d '{"name":"MIKES-FRIENDS","password":"abc12345","adminPassphrase":"mike-admin-1","memberNames":["Mike","Sarah","Tom"]}'
+# expect 201 with {"id":...,"members":[...]}; no passphrase or hash in the body
 
 # via SQL (requires psql on PATH)
 psql -U convoke_user -d convoke_db -h localhost <<'SQL'
 create extension if not exists pgcrypto;
-insert into groups (name, password_hash)
-values ('MIKES-FRIENDS', crypt('abc12345', gen_salt('bf')));
+insert into groups (name, password_hash, admin_passphrase_hash)
+values ('MIKES-FRIENDS', crypt('abc12345', gen_salt('bf')), crypt('mike-admin-1', gen_salt('bf')));
+insert into members (group_id, display_name, avatar)
+select g.id, m.name, 'default' from groups g,
+  (values ('Mike'), ('Sarah'), ('Tom')) as m(name)
+where lower(g.name) = 'mikes-friends';
 SQL
 ```
 
@@ -148,13 +154,19 @@ curl -i $B/                                                   # 200 text/html
 
 ```bash
 psql -U convoke_user -d convoke_db -h localhost -c \
-  "select version, description, success from flyway_schema_history order by installed_rank desc limit 2;"  # 8,7 success
+  "select version, description, success from flyway_schema_history order by installed_rank desc limit 3;"  # 9,8,7 success
 
 psql -U convoke_user -d convoke_db -h localhost -c \
   "select to_regclass('sessions');"                              # NULL (dropped)
 
 psql -U convoke_user -d convoke_db -h localhost -c \
   "select indexname from pg_indexes where tablename='groups';"   # includes uq_groups_name_lower
+
+psql -U convoke_user -d convoke_db -h localhost -c \
+  "select column_name from information_schema.columns where table_name='groups' and column_name='admin_passphrase_hash';"  # one row
+
+psql -U convoke_user -d convoke_db -h localhost -c \
+  "select indexname from pg_indexes where tablename='members';" # includes uq_members_group_name_lower
 ```
 
 ## 8. Cleanup
@@ -168,6 +180,54 @@ On Windows without `psql` on `PATH`, use the full path or run the delete from pg
 
 In the browser: DevTools → Application → Local Storage → remove `convoke.jwt`.
 Stop the jar with Ctrl-C.
+
+## 9. CON-17 manual checks (group creation)
+
+These need a running PostgreSQL and the backend. The automated suite only proves the
+`@Transactional` annotation is present and that failures propagate; the checks below prove the
+rollback against a real database.
+
+**Rollback (group row plus members are one transaction).** Force the second member insert to fail
+with a temporary trigger, then confirm nothing was committed:
+
+```bash
+psql -U convoke_user -d convoke_db -h localhost <<'SQL'
+create or replace function fail_named_member() returns trigger as $$
+begin
+  if new.display_name = 'FAILTRIGGER' then
+    raise exception 'forced failure';
+  end if;
+  return new;
+end; $$ language plpgsql;
+create trigger trg_fail_named_member before insert on members
+for each row execute function fail_named_member();
+SQL
+
+curl -i -X POST http://localhost:8080/api/groups/create -H 'Content-Type: application/json' \
+  -d '{"name":"ROLLBACK-GROUP","password":"abc12345","adminPassphrase":"admin-rollback-1","memberNames":["Alice","FAILTRIGGER"]}'
+# expect 500 (the trigger's RAISE is not a duplicate-key error); what matters is the counts below
+
+psql -U convoke_user -d convoke_db -h localhost -c \
+  "select count(*) from groups where name='ROLLBACK-GROUP';"          # 0
+psql -U convoke_user -d convoke_db -h localhost -c \
+  "select count(*) from members where display_name in ('Alice','FAILTRIGGER');"  # 0
+
+psql -U convoke_user -d convoke_db -h localhost -c \
+  "drop trigger trg_fail_named_member on members; drop function fail_named_member();"
+```
+
+**Admin passphrase stored hashed.** After a successful create:
+
+```bash
+psql -U convoke_user -d convoke_db -h localhost -c \
+  "select left(admin_passphrase_hash, 4) from groups where name='MIKES-FRIENDS';"  # \$2a\$ or \$2b\$
+```
+
+**No leaks.** Grep the backend log for the passphrase used in the request; there should be no match,
+and the create response body must contain neither `adminPassphrase` nor any hash field.
+
+**Result (2026-11-29, V9):** rollback left 0 `groups` and 0 `members` rows (HTTP 500 as expected);
+the stored `admin_passphrase_hash` began `$2a$`; grepping the log for both test secrets returned nothing.
 
 ## Expected results summary
 

@@ -1,15 +1,21 @@
 {
-  "_comment": "Test seed data for local/dev databases. Add scenarios here and re-run scripts/seed.mjs. The API mode hashes `password` at runtime; `passwordHash` is only used by --sql mode, so keep them in sync if you change a password (or just use the default API mode).",
+  "_comment": "Test seed data for local/dev databases. Add scenarios here and re-run scripts/seed.mjs. The API mode hashes `password` and `adminPassphrase` at runtime; `passwordHash` and `adminPassphraseHash` are only used by --sql mode, so keep them in sync if you change a secret (or just use the default API mode). Member names must be unique ignoring case within a group.",
   "groups": [
     {
       "name": "MIKES-FRIENDS",
       "password": "abc12345",
-      "passwordHash": "$2a$10$HnxaJhgmBn43Bu3DYyOOG.2hm1jJyFWLAY6.mXml440CFbeZ9Ri5O"
+      "passwordHash": "$2a$10$HnxaJhgmBn43Bu3DYyOOG.2hm1jJyFWLAY6.mXml440CFbeZ9Ri5O",
+      "adminPassphrase": "mike-admin-1",
+      "adminPassphraseHash": "$2b$10$pTA33ToWr2BrF.xVmr2vK.gkjxY7FPQfwCXMo4.B238NrgMuAbGQe",
+      "members": ["Mike", "Sarah", "Tom"]
     },
     {
       "name": "SECOND-GROUP",
       "password": "xyz98765",
-      "passwordHash": "$2a$10$XK6rXuBtIPuw8lVVpz7ik.jkpqhpLxfCaquiVZRlMBfX2VubmSCj2"
+      "passwordHash": "$2a$10$XK6rXuBtIPuw8lVVpz7ik.jkpqhpLxfCaquiVZRlMBfX2VubmSCj2",
+      "adminPassphrase": "second-admin-2",
+      "adminPassphraseHash": "$2b$10$4xA8UXNG4Yjg2x0GW8eVp.DafWdoAYmbaYxjZaS7.o.lHV/dnJeHq",
+      "members": ["Alex", "Jordan"]
     }
   ]
 }

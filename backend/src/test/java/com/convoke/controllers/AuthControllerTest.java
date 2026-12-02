@@ -5,6 +5,7 @@ import com.convoke.config.SecurityConfig;
 import com.convoke.models.groups.CreateGroupDTO;
 import com.convoke.models.groups.GetGroupDTO;
 import com.convoke.models.groups.GetGroupNameAvailabilityDTO;
+import com.convoke.models.members.GetMemberDTO;
 import com.convoke.security.GroupPrincipal;
 import com.convoke.security.JwtService;
 import com.convoke.services.AuthService;
@@ -156,17 +157,28 @@ class AuthControllerTest {
 
     @Test
     void createGroupIsReachableWithoutToken() throws Exception {
+        GetMemberDTO member = new GetMemberDTO();
+        member.setId(101);
+        member.setGroupId(9);
+        member.setDisplayName("Alice");
+
         GetGroupDTO created = new GetGroupDTO();
         created.setId(9);
         created.setName("NewGroup");
+        created.setMembers(List.of(member));
         when(groupService.createGroup(any(CreateGroupDTO.class))).thenReturn(created);
 
         mockMvc.perform(post("/api/groups/create")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"NewGroup\",\"password\":\"secret123\"}"))
+                        .content("{\"name\":\"NewGroup\",\"password\":\"secret123\","
+                                + "\"adminPassphrase\":\"admin456\",\"memberNames\":[\"Alice\"]}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(9))
-                .andExpect(jsonPath("$.name").value("NewGroup"));
+                .andExpect(jsonPath("$.name").value("NewGroup"))
+                .andExpect(jsonPath("$.members[0].displayName").value("Alice"))
+                .andExpect(jsonPath("$.adminPassphrase").doesNotExist())
+                .andExpect(jsonPath("$.adminPassphraseHash").doesNotExist())
+                .andExpect(jsonPath("$.passwordHash").doesNotExist());
     }
 
     private String expiredToken() {
