@@ -72,9 +72,7 @@ describe('CreateGroupDialogComponent', () => {
     localStorage.removeItem('convoke.jwt');
   });
 
-  function setGroupName(value: string, exists = false): void {
-    component.groupNameControl.setValue(value);
-    tick(NAME_CHECK_DEBOUNCE_MS);
+  function flushNameCheck(value: string, exists: boolean): void {
     httpMock.match(req => req.url === checkNameUrl).forEach(req => req.flush({
       name: value,
       exists,
@@ -85,16 +83,17 @@ describe('CreateGroupDialogComponent', () => {
     fixture.detectChanges();
   }
 
-  function flushNameRecheck(exists: boolean): void {
-    tick(NAME_CHECK_DEBOUNCE_MS);
-    httpMock.match(req => req.url === checkNameUrl).forEach(req => req.flush({
-      name: 'MIKES-FRIENDS',
-      exists,
-      available: !exists,
-      message: exists ? 'Taken' : 'Available'
-    }));
-    tick();
+  function resolveNameRecheck(): void {
+    // Render the name step while the re-check is pending, then resolve it.
     fixture.detectChanges();
+    tick(NAME_CHECK_DEBOUNCE_MS);
+    flushNameCheck('MIKES-FRIENDS', true);
+  }
+
+  function setGroupName(value: string, exists = false): void {
+    component.groupNameControl.setValue(value);
+    tick(NAME_CHECK_DEBOUNCE_MS);
+    flushNameCheck(value, exists);
   }
 
   function fillValidForm(): void {
@@ -105,17 +104,63 @@ describe('CreateGroupDialogComponent', () => {
     fixture.detectChanges();
   }
 
-  function submitButton(): HTMLButtonElement {
-    return fixture.debugElement
-      .query(By.css('[data-testid="create-group-submit"]'))
-      .nativeElement as HTMLButtonElement;
+  function element(selector: string): HTMLElement | null {
+    const debugElement = fixture.debugElement.query(By.css(selector));
+    return debugElement ? debugElement.nativeElement as HTMLElement : null;
   }
 
-  // ---- Form collection and validation ----
+  function submitButton(): HTMLButtonElement {
+    return element('[data-testid="create-group-submit"]') as HTMLButtonElement;
+  }
 
-  it('is invalid with the submit button disabled initially', fakeAsync(() => {
-    expect(component.groupForm.valid).toBeFalse();
-    expect(submitButton().disabled).toBeTrue();
+  function nextButton(): HTMLButtonElement {
+    return element('[data-testid="create-group-next"]') as HTMLButtonElement;
+  }
+
+  function indicatorText(): string {
+    return element('[data-testid="create-group-step-indicator"]')?.textContent ?? '';
+  }
+
+  // ---- Wizard navigation and gating ----
+
+  it('starts on the name step with only the name field and a disabled Continue button', fakeAsync(() => {
+    expect(component.currentStep).toBe(0);
+    expect(element('input[formControlName="groupName"]')).toBeTruthy();
+    expect(element('input[formControlName="groupPassword"]')).toBeNull();
+    expect(element('input[formControlName="adminPassphrase"]')).toBeNull();
+    expect(element('input[formControlName="yourName"]')).toBeNull();
+    expect(element('[data-testid="create-group-submit"]')).toBeNull();
+    expect(element('[data-testid="create-group-back"]')).toBeNull();
+    expect(nextButton().disabled).toBeTrue();
+    expect(indicatorText()).toContain('Step 1 of 3');
+  }));
+
+  it('blocks advancing until the group name is valid and available', fakeAsync(() => {
+    expect(component.canAdvance).toBeFalse();
+
+    component.groupNameControl.setValue('bad name');
+    fixture.detectChanges();
+    expect(component.canAdvance).toBeFalse();
+
+    component.groupNameControl.setValue('MIKES-FRIENDS');
+    tick(NAME_CHECK_DEBOUNCE_MS);
+    fixture.detectChanges();
+    expect(component.groupNameStatus).toBe('pending');
+    expect(component.canAdvance).toBeFalse();
+
+    flushNameCheck('MIKES-FRIENDS', true);
+    expect(component.canAdvance).toBeFalse();
+
+    component.groupNameControl.setValue('ANOTHER-NAME');
+    tick(NAME_CHECK_DEBOUNCE_MS);
+    flushNameCheck('ANOTHER-NAME', false);
+    expect(component.canAdvance).toBeTrue();
+
+    component.nextClicked();
+    fixture.detectChanges();
+    expect(component.currentStep).toBe(1);
+    expect(element('input[formControlName="groupPassword"]')).toBeTruthy();
+    expect(element('input[formControlName="adminPassphrase"]')).toBeTruthy();
   }));
 
   it('stays invalid until the name, password, passphrase and your name are filled', fakeAsync(() => {
@@ -125,24 +170,68 @@ describe('CreateGroupDialogComponent', () => {
     fixture.detectChanges();
 
     expect(component.groupForm.valid).toBeFalse();
-    expect(submitButton().disabled).toBeTrue();
 
     component.yourNameControl.setValue('Mike');
     fixture.detectChanges();
 
     expect(component.groupForm.valid).toBeTrue();
+
+    component.currentStep = 2;
+    fixture.detectChanges();
     expect(submitButton().disabled).toBeFalse();
   }));
 
-  it('checks group-name availability as you type and shows the pending spinner', fakeAsync(() => {
-    component.groupNameControl.setValue('MIKES-FRIENDS');
-    tick(NAME_CHECK_DEBOUNCE_MS);
+  it('blocks advancing from the secrets step until both secrets are valid and different', fakeAsync(() => {
+    component.currentStep = 1;
     fixture.detectChanges();
 
-    expect(component.groupNameStatus).toBe('pending');
-    expect(fixture.debugElement.query(By.css('.group-name-status-spinner'))).toBeTruthy();
+    component.groupPasswordControl.setValue('password1');
+    component.adminPassphraseControl.setValue('password1');
+    fixture.detectChanges();
+    expect(component.canAdvance).toBeFalse();
 
-    httpMock.match(req => req.url === checkNameUrl).forEach(req => req.flush({
+    component.adminPassphraseControl.setValue('adminpass1');
+    fixture.detectChanges();
+    expect(component.canAdvance).toBeTrue();
+
+    component.nextClicked();
+    fixture.detectChanges();
+    expect(component.currentStep).toBe(2);
+    expect(element('input[formControlName="yourName"]')).toBeTruthy();
+  }));
+
+  it('navigates back and is a no-op on the first step', fakeAsync(() => {
+    component.backClicked();
+    expect(component.currentStep).toBe(0);
+
+    component.currentStep = 2;
+    fixture.detectChanges();
+    expect(indicatorText()).toContain('Step 3 of 3');
+    expect(element('[data-testid="create-group-back"]')).toBeTruthy();
+
+    component.backClicked();
+    fixture.detectChanges();
+
+    expect(component.currentStep).toBe(1);
+    expect(indicatorText()).toContain('Step 2 of 3');
+  }));
+
+  it('re-checks the name when navigating back to the name step', fakeAsync(() => {
+    setGroupName('MIKES-FRIENDS');
+    component.nextClicked();
+    fixture.detectChanges();
+    expect(component.currentStep).toBe(1);
+
+    component.backClicked();
+    fixture.detectChanges();
+    expect(component.currentStep).toBe(0);
+    expect(component.groupNameStatus).toBe('pending');
+    expect(element('input[formControlName="groupName"]')).toBeTruthy();
+
+    tick(NAME_CHECK_DEBOUNCE_MS);
+    const requests = httpMock.match(req => req.url === checkNameUrl);
+    expect(requests.length).toBe(1);
+    requests.forEach(req => req.flush({
       name: 'MIKES-FRIENDS',
       exists: false,
       available: true,
@@ -152,8 +241,63 @@ describe('CreateGroupDialogComponent', () => {
     fixture.detectChanges();
 
     expect(component.groupNameStatus).toBe('valid');
+    expect(component.canAdvance).toBeTrue();
+  }));
+
+  it('renders the Create button only on the last step and enables it when valid', fakeAsync(() => {
+    fillValidForm();
+
+    component.currentStep = 2;
+    fixture.detectChanges();
+
+    expect(element('[data-testid="create-group-next"]')).toBeNull();
+    expect(submitButton().disabled).toBeFalse();
+    expect(component.canSubmit).toBeTrue();
+  }));
+
+  it('drives the wizard through to a successful create', fakeAsync(() => {
+    setGroupName('MIKES-FRIENDS');
+    expect(component.canAdvance).toBeTrue();
+    component.nextClicked();
+    fixture.detectChanges();
+    expect(component.currentStep).toBe(1);
+
+    component.groupPasswordControl.setValue('password1');
+    component.adminPassphraseControl.setValue('adminpass1');
+    fixture.detectChanges();
+    expect(component.canAdvance).toBeTrue();
+    component.nextClicked();
+    fixture.detectChanges();
+    expect(component.currentStep).toBe(2);
+
+    component.yourNameControl.setValue('Mike');
+    fixture.detectChanges();
+    expect(component.canSubmit).toBeTrue();
+
+    submitButton().click();
+
+    httpMock.expectOne(createUrl).flush(createdGroup());
+    httpMock.expectOne(loginUrl).flush(loginResponse());
+
+    expect(router.navigate).toHaveBeenCalledWith(['page/select-user', 42]);
+    expect(dialogRef.close).toHaveBeenCalled();
+  }));
+
+  // ---- Field validation and status ----
+
+  it('checks group-name availability as you type and shows the pending spinner', fakeAsync(() => {
+    component.groupNameControl.setValue('MIKES-FRIENDS');
+    tick(NAME_CHECK_DEBOUNCE_MS);
+    fixture.detectChanges();
+
+    expect(component.groupNameStatus).toBe('pending');
+    expect(element('.group-name-status-spinner')).toBeTruthy();
+
+    flushNameCheck('MIKES-FRIENDS', false);
+
+    expect(component.groupNameStatus).toBe('valid');
     expect(component.groupNameStatusMessage).toBe('Group name is available');
-    expect(fixture.debugElement.query(By.css('.group-name-status-spinner'))).toBeNull();
+    expect(element('.group-name-status-spinner')).toBeNull();
   }));
 
   it('is invalid when the group name is already taken', fakeAsync(() => {
@@ -206,16 +350,17 @@ describe('CreateGroupDialogComponent', () => {
 
     expect(component.groupForm.valid).toBeTrue();
     expect(component.canSubmit).toBeTrue();
-    expect(submitButton().disabled).toBeFalse();
     expect(component.passwordStatus).toBe('valid');
     expect(component.passphraseStatus).toBe('valid');
     expect(component.yourNameStatus).toBe('valid');
+
+    component.currentStep = 2;
+    fixture.detectChanges();
+    expect(submitButton().disabled).toBeFalse();
   }));
 
   it('closes the dialog when Cancel is clicked', fakeAsync(() => {
-    const cancel = fixture.debugElement.query(By.css('[data-testid="create-group-cancel"]'));
-
-    cancel.triggerEventHandler('click', null);
+    element('[data-testid="create-group-cancel"]')?.click();
 
     expect(dialogRef.close).toHaveBeenCalled();
   }));
@@ -276,8 +421,10 @@ describe('CreateGroupDialogComponent', () => {
     expect(router.navigate).toHaveBeenCalledWith(['page/select-user', 42]);
   }));
 
-  it('shows the server message on a duplicate group name (409) and does not log in', fakeAsync(() => {
+  it('shows the server message on a duplicate group name (409) and returns to the name step', fakeAsync(() => {
     fillValidForm();
+    component.currentStep = 2;
+    fixture.detectChanges();
 
     component.continueClicked();
     httpMock.expectOne(createUrl).flush(
@@ -285,15 +432,16 @@ describe('CreateGroupDialogComponent', () => {
       {status: 409, statusText: 'Conflict'}
     );
     httpMock.expectNone(loginUrl);
-    flushNameRecheck(true);
+    resolveNameRecheck();
 
+    expect(component.currentStep).toBe(0);
     expect(component.createError).toBe('A group with that name already exists');
     expect(component.groupNameControl.hasError('groupNameTaken')).toBeTrue();
     expect(component.groupNameStatus).toBe('invalid');
     expect(component.createdGroup).toBeNull();
-    const errorEl = fixture.debugElement.query(By.css('[data-testid="create-group-error"]'));
+    const errorEl = element('[data-testid="create-group-error"]');
     expect(errorEl).toBeTruthy();
-    expect(errorEl.nativeElement.textContent).toContain('A group with that name already exists');
+    expect(errorEl?.textContent).toContain('A group with that name already exists');
     expect(dialogRef.close).not.toHaveBeenCalled();
     expect(router.navigate).not.toHaveBeenCalled();
   }));
@@ -333,6 +481,8 @@ describe('CreateGroupDialogComponent', () => {
 
   it('explains a successful create with a failed sign-in and disables resubmission', fakeAsync(() => {
     fillValidForm();
+    component.currentStep = 2;
+    fixture.detectChanges();
 
     component.continueClicked();
     httpMock.expectOne(createUrl).flush(createdGroup());
@@ -342,6 +492,7 @@ describe('CreateGroupDialogComponent', () => {
     expect(component.createError).toContain('Your group was created');
     expect(component.createError).toContain('Enter Group Name');
     expect(component.createdGroup).not.toBeNull();
+    expect(component.canSubmit).toBeFalse();
     expect(submitButton().disabled).toBeTrue();
     expect(dialogRef.close).not.toHaveBeenCalled();
     expect(router.navigate).not.toHaveBeenCalled();
@@ -374,7 +525,7 @@ describe('CreateGroupDialogComponent', () => {
       'A group with that name already exists',
       {status: 409, statusText: 'Conflict'}
     );
-    flushNameRecheck(true);
+    resolveNameRecheck();
 
     const logged = [...logSpy.calls.allArgs(), ...errorSpy.calls.allArgs()]
       .map(args => args.map(arg => String(arg)).join(' '))

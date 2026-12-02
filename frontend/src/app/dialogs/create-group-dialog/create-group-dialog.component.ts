@@ -37,6 +37,8 @@ class ShowOnDirtyErrorStateMatcher implements ErrorStateMatcher {
 })
 export class CreateGroupDialogComponent implements OnInit {
 
+  public readonly stepCount = 3;
+  public currentStep = 0;
   public groupForm: FormGroup;
   public submitting = false;
   public createError: string | null = null;
@@ -148,6 +150,43 @@ export class CreateGroupDialogComponent implements OnInit {
 
   public get canSubmit(): boolean {
     return !this.submitting && this.groupForm.valid && this.createdGroup === null;
+  }
+
+  public get canAdvance(): boolean {
+    switch (this.currentStep) {
+      case 0:
+        return this.groupNameControl.valid;
+      case 1:
+        return this.groupPasswordControl.valid
+          && this.adminPassphraseControl.valid
+          && !this.groupForm.hasError('passphraseMatchesPassword');
+      case 2:
+        return this.canSubmit;
+      default:
+        return false;
+    }
+  }
+
+  public nextClicked(): void {
+    if (!this.canAdvance || this.currentStep >= this.stepCount - 1) {
+      return;
+    }
+    this.openPopover = null;
+    this.currentStep += 1;
+  }
+
+  public backClicked(): void {
+    if (this.currentStep <= 0) {
+      return;
+    }
+    this.openPopover = null;
+    this.currentStep -= 1;
+
+    if (this.currentStep === 0) {
+      // The name input is re-created on this step; start the availability check now so the
+      // control is already pending when the step renders (avoids a mid-render status flip).
+      this.groupNameControl.updateValueAndValidity({emitEvent: false});
+    }
   }
 
   public get groupNameStatus(): FieldStatus {
@@ -418,8 +457,10 @@ export class CreateGroupDialogComponent implements OnInit {
           : 'Something went wrong. Please try again.';
 
         if (error.status === 409) {
-          // The name was taken between the availability check and submit; re-check so the
-          // field's status icon agrees with the inline conflict message.
+          // The name was taken between the availability check and submit. Return to the name step
+          // and re-check so the field's status icon agrees with the inline conflict message. Start
+          // the check before the step renders so the control is pending during that render.
+          this.currentStep = 0;
           this.groupNameControl.updateValueAndValidity({emitEvent: false});
         }
       }

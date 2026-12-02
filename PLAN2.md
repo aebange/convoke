@@ -118,6 +118,28 @@ the last step. All existing validation, icon, popover, submit, and error behavio
 - `CHROME_BIN=<chromium> npm run test:ci` passes with the reorganized suite (no test deleted —
   moved or extended); `npm run build` passes; `mvn -Pprod clean package` passes (49 backend tests).
 
+**Status: DONE.** Frontend 33/33 tests pass; `npm run build` and `mvn -Pprod clean package`
+(49 backend tests) pass.
+- Corrections applied:
+  - Major: added a test that navigates 1 → 0 with `backClicked()` and asserts the name re-check is
+    pending during the re-render, then resolves to valid with exactly one check-name request. This
+    exercises the `backClicked()` pre-call branch that previously had no coverage.
+  - Minor: removed the never-true `[class.opacity-25]="currentStep < 0"` binding on the first step
+    dot (dot 0 is always filled).
+- Corrections rejected:
+  - Minor "set `currentStep = 2` before `continueClicked()` in every remaining submit test": not
+    applied — those tests do not assert footer state, so it has no functional effect.
+- Deviations:
+  - Step containers use `<ng-container *ngIf>` (no extra layout node); field markup inside is
+    unchanged.
+  - Inactive dots use `bg-secondary` + `opacity-25` because Tailwind class names containing `/`
+    cannot be used in `[class.x/y]` bindings.
+  - Because Angular's `FormGroupDirective.addControl` re-runs a re-created control's async validator
+    mid-change-detection, `backClicked()` (1 → 0) and the create 409 handler start the name check
+    before the step renders (`updateValueAndValidity({emitEvent:false})`) so the control is already
+    pending during that render. Reviewer verified this against Angular 16.2.11 and confirmed it
+    issues no duplicate request and does not wipe the 409 message.
+
 ---
 
 ## Phase 3: Docs, PR, and bookkeeping
