@@ -89,19 +89,6 @@ public class GroupService {
         return group;
     }
 
-    public List<GetGroupDTO> getGroups() throws Exception {
-        String sql = "SELECT id, name, created_at FROM groups ORDER BY created_at DESC";
-
-        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet(sql, new MapSqlParameterSource());
-
-        List<GetGroupDTO> groups = new ArrayList<>();
-        while (rs.next()) {
-            groups.add(mapRowToGetGroupDTO(rs));
-        }
-
-        return groups;
-    }
-
     public GetGroupNameAvailabilityDTO checkGroupName(String name) throws Exception {
         String trimmed = name != null ? name.trim() : "";
 
@@ -278,17 +265,23 @@ public class GroupService {
         return dto;
     }
 
-    public GetGroupDetailDTO getGroup(String name) throws Exception {
-        GetGroupDetailDTO group = fetchGroup(name);
+    public GetGroupDetailDTO getGroup(String name, int authenticatedGroupId) throws Exception {
+        GetGroupDetailDTO group = fetchGroup(name, authenticatedGroupId);
         group.setMemberIds(fetchMemberIds(group.getId()));
         group.setEvents(fetchEvents(group.getId()));
         return group;
     }
 
-    private GetGroupDetailDTO fetchGroup(String name) throws Exception {
-        String sql = "SELECT id, name, created_at FROM groups WHERE lower(name) = lower(:name)";
+    private GetGroupDetailDTO fetchGroup(String name, int authenticatedGroupId) throws Exception {
+        String sql = """
+                SELECT id, name, created_at
+                FROM groups
+                WHERE id = :groupId
+                  AND lower(name) = lower(:name)
+                """;
 
         MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("groupId", authenticatedGroupId)
                 .addValue("name", name);
 
         SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet(sql, params);
