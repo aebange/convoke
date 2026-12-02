@@ -1,15 +1,24 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
-import {RouterTestingModule} from '@angular/router/testing';
+import {Event as RouterEvent, NavigationEnd, Router} from '@angular/router';
+import {Subject} from 'rxjs';
 import {MobileFooterComponent} from './mobile-footer.component';
 
 describe('MobileFooterComponent', () => {
   let fixture: ComponentFixture<MobileFooterComponent>;
   let component: MobileFooterComponent;
+  let router: jasmine.SpyObj<Router>;
+  let routerEvents: Subject<RouterEvent>;
 
   beforeEach(() => {
+    routerEvents = new Subject<RouterEvent>();
+    router = jasmine.createSpyObj<Router>('Router', ['navigate'], {
+      events: routerEvents.asObservable(),
+      url: '/page/42/events'
+    });
+
     TestBed.configureTestingModule({
       declarations: [MobileFooterComponent],
-      imports: [RouterTestingModule]
+      providers: [{provide: Router, useValue: router}]
     });
 
     fixture = TestBed.createComponent(MobileFooterComponent);
@@ -20,5 +29,14 @@ describe('MobileFooterComponent', () => {
   it('includes a History navigation item', () => {
     expect(component.navItems.some(item => item.route === 'history')).toBeTrue();
     expect(fixture.nativeElement.textContent).toContain('History');
+  });
+
+  it('stops observing router events after destruction', () => {
+    const routeBeforeDestroy = component.activeRoute;
+
+    fixture.destroy();
+    routerEvents.next(new NavigationEnd(1, '/page/42/history', '/page/42/history'));
+
+    expect(component.activeRoute).toBe(routeBeforeDestroy);
   });
 });
