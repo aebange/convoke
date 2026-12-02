@@ -1,4 +1,5 @@
-import { Component } from '@angular/core';
+import {Component} from '@angular/core';
+import {AuthService} from '../../../services/auth.service';
 
 @Component({
   selector: 'app-pc-sidenav',
@@ -7,4 +8,6 @@ import { Component } from '@angular/core';
 })
 export class PcSidenavComponent {
 
+  public constructor(public authService: AuthService) {
+  }
 }

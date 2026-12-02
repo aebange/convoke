@@ -151,6 +151,14 @@ Provide a readable in-app activity feed for mobile and desktop users, using the 
 - `npm --prefix frontend run build` passes.
 - `mvn -pl backend -am test` and the real PostgreSQL history integration test still pass.
 
+**Status: DONE.** Tests: frontend 46/46 passing; backend 66/66 passing (1 skipped is the pre-existing CON-21 integration test gated to `convoke_db`); `GroupHistoryLocalPostgresTest` 7/7; `npm --prefix frontend run build` and the Maven reactor build pass. The history route is registered under the existing `authGuard` and linked from mobile and desktop navigation.
+- Corrections applied:
+  - Minor: `ErrorInterceptor` now treats group-history failures as inline-handled, avoiding a duplicate global error dialog.
+  - Minor: added an interceptor spec for the history endpoint.
+  - Minor: added a service spec proving group-name URL encoding.
+  - Minor: strengthened the timestamp assertion and added coverage for a token without a group name.
+- Corrections rejected: none.
+
 ## Security and consistency requirements
 
 - The group JWT is the only authorization boundary. Never trust a client-supplied group ID or member identity for authorization.
