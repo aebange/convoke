@@ -4,6 +4,7 @@ import com.convoke.config.AppConfig;
 import com.convoke.config.SecurityConfig;
 import com.convoke.models.groups.CreateGroupDTO;
 import com.convoke.models.groups.GetGroupDTO;
+import com.convoke.models.groups.GetGroupDetailDTO;
 import com.convoke.models.groups.GetGroupNameAvailabilityDTO;
 import com.convoke.models.members.GetMemberDTO;
 import com.convoke.security.GroupPrincipal;
@@ -18,19 +19,24 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
 
 import javax.crypto.SecretKey;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -117,29 +123,66 @@ class AuthControllerTest {
 
     @Test
     void protectedEndpointReturns401WithoutToken() throws Exception {
-        mockMvc.perform(get("/api/groups"))
+        mockMvc.perform(get("/api/groups/MyGroup"))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
     void protectedEndpointReturns401WithInvalidToken() throws Exception {
-        mockMvc.perform(get("/api/groups").header("Authorization", "Bearer not-a-real-token"))
+        mockMvc.perform(get("/api/groups/MyGroup").header("Authorization", "Bearer not-a-real-token"))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
     void protectedEndpointReturns401WithExpiredToken() throws Exception {
-        mockMvc.perform(get("/api/groups").header("Authorization", "Bearer " + expiredToken()))
+        mockMvc.perform(get("/api/groups/MyGroup").header("Authorization", "Bearer " + expiredToken()))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
-    void protectedEndpointReturns200WithValidToken() throws Exception {
-        when(groupService.getGroups()).thenReturn(List.of());
+    void groupDetailUsesTheTokenGroupId() throws Exception {
+        GetGroupDetailDTO detail = new GetGroupDetailDTO();
+        detail.setId(7);
+        detail.setName("MyGroup");
+        detail.setMemberIds(List.of(101));
+        detail.setEvents(List.of());
 
+        when(groupService.getGroup("MyGroup", 7)).thenReturn(detail);
+
+        mockMvc.perform(get("/api/groups/MyGroup")
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(7))
+                .andExpect(jsonPath("$.name").value("MyGroup"))
+                .andExpect(jsonPath("$.memberIds[0]").value(101))
+                .andExpect(jsonPath("$.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.adminPassphraseHash").doesNotExist())
+                .andExpect(jsonPath("$.token").doesNotExist());
+
+        verify(groupService).getGroup("MyGroup", 7);
+    }
+
+    @Test
+    void groupDetailReturnsNotFoundForAnotherGroupsName() throws Exception {
+        when(groupService.getGroup("OtherGroup", 7))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
+
+        mockMvc.perform(get("/api/groups/OtherGroup")
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup")))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Group not found"))
+                .andExpect(content().string(not(containsString("OtherGroup"))));
+
+        verify(groupService).getGroup("OtherGroup", 7);
+    }
+
+    @Test
+    void groupListingIsNoLongerAvailable() throws Exception {
         mockMvc.perform(get("/api/groups")
                         .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup")))
-                .andExpect(status().isOk());
+                .andExpect(status().isNotFound())
+                .andExpect(content().string(not(containsString("MyGroup"))))
+                .andExpect(content().string(not(containsString("7"))));
     }
 
     // ---------------------------------------------------------------- public
@@ -153,6 +196,17 @@ class AuthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.exists").value(true))
                 .andExpect(jsonPath("$.available").value(false));
+    }
+
+    @Test
+    void availableNameIsReachableWithoutToken() throws Exception {
+        when(groupService.checkGroupName("AvailableGroup"))
+                .thenReturn(new GetGroupNameAvailabilityDTO("AvailableGroup", false, true, "Name is available"));
+
+        mockMvc.perform(get("/api/groups/check-name").param("name", "AvailableGroup"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.exists").value(false))
+                .andExpect(jsonPath("$.available").value(true));
     }
 
     @Test
