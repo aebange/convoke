@@ -295,12 +295,11 @@ export class CreateGroupDialogComponent implements OnInit {
   }
 
   public get confirmPasswordStatusMessage(): string {
-    if (this.groupForm.hasError('passwordConfirmationMismatch')) {
+    if (this.groupForm.hasError('passwordConfirmationMismatch')
+      || !this.confirmGroupPasswordControl.valid) {
       return 'Passwords do not match';
     }
-    return this.confirmGroupPasswordControl.valid
-      ? 'Passwords match'
-      : 'Re-enter the group password';
+    return 'Passwords match';
   }
 
   public get confirmPassphraseStatus(): FieldStatus {
@@ -315,12 +314,11 @@ export class CreateGroupDialogComponent implements OnInit {
   }
 
   public get confirmPassphraseStatusMessage(): string {
-    if (this.groupForm.hasError('passphraseConfirmationMismatch')) {
+    if (this.groupForm.hasError('passphraseConfirmationMismatch')
+      || !this.confirmAdminPassphraseControl.valid) {
       return 'Admin passphrases do not match';
     }
-    return this.confirmAdminPassphraseControl.valid
-      ? 'Admin passphrases match'
-      : 'Re-enter the admin passphrase';
+    return 'Admin passphrases match';
   }
 
   public get yourNameStatus(): FieldStatus {

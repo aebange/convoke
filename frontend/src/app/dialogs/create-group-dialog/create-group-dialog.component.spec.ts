@@ -373,6 +373,37 @@ describe('CreateGroupDialogComponent', () => {
     expect(component.groupForm.valid).toBeFalse();
   }));
 
+  it('hides the passphrase hint on desktop while the mismatch error is shown', fakeAsync(() => {
+    setGroupName('MIKES-FRIENDS');
+    component.currentStep = 1;
+    component.showInlineErrors = true;
+    component.groupPasswordControl.setValue('password1');
+    component.adminPassphraseControl.setValue('password1');
+    fixture.detectChanges();
+
+    expect(component.showPassphraseHint).toBeFalse();
+    expect(element('mat-hint')).toBeNull();
+
+    component.adminPassphraseControl.setValue('adminpass1');
+    fixture.detectChanges();
+
+    expect(component.showPassphraseHint).toBeTrue();
+    expect(element('mat-hint')).toBeTruthy();
+  }));
+
+  it('keeps the mismatch visible via the popover on touch while the hint stays', fakeAsync(() => {
+    setGroupName('MIKES-FRIENDS');
+    component.currentStep = 1;
+    component.showInlineErrors = false;
+    component.isTouchOnly = true;
+    component.groupPasswordControl.setValue('password1');
+    component.adminPassphraseControl.setValue('password1');
+    fixture.detectChanges();
+
+    expect(component.showPassphraseHint).toBeTrue();
+    expect(element('#admin-passphrase-status-hint')).toBeTruthy();
+  }));
+
   it('is invalid when your name is only whitespace', fakeAsync(() => {
     setGroupName('MIKES-FRIENDS');
     component.groupPasswordControl.setValue('password1');

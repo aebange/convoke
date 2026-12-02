@@ -57,8 +57,8 @@ cd frontend
 CHROME_BIN=<path-to-chrome-or-chromium> npm run test:ci
 ```
 
-Expected: **34 tests, 0 failures.** The create-dialog spec covers the wizard navigation and gating
-(initial step, advancing, back-navigation with a re-check, confirmation matching, last-step submit), the live group-name
+Expected: **36 tests, 0 failures.** The create-dialog spec covers the wizard navigation and gating
+(initial step, advancing, back-navigation with a re-check, confirmation matching, hint visibility on desktop/touch, last-step submit), the live group-name
 availability states (available / taken / check failed), the passphrase-vs-password rule, the exact
 request body (your name as the single-member roster), the double-submit guard, the success path
 (login + token + navigation), and the 400/409/500/network/created-but-not-signed-in error messages.
@@ -133,7 +133,7 @@ four dots.
 
 ## 5. Exit criteria
 
-- `npm run test:ci` is green (34 tests); `mvn -pl backend -am test` is green (49 tests).
+- `npm run test:ci` is green (36 tests); `mvn -pl backend -am test` is green (49 tests).
 - `npm run build` and `mvn -Pprod clean package` succeed.
 - TC-CREATE-UI-01…05 behave as described.
 
