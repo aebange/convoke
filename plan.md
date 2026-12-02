@@ -147,6 +147,8 @@ Align frontend API models with the backend contract and provide typed methods fo
 - Service methods use the existing interceptor and observable conventions.
 - `npm --prefix frontend run test:ci` and `npm --prefix frontend run build` pass.
 
+**Status: DONE.** Corrections applied: added HTTP error-propagation tests for both roster retrieval and member creation. Corrections rejected: none.
+
 ## Phase 4 — Wire shared mobile and desktop member selection
 
 ### Goal
