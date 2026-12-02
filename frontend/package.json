@@ -8,7 +8,8 @@
     "build": "ng build --configuration=development --base-href /",
     "buildProd": "ng build --configuration=production  --base-href /",
     "watch": "ng build --configuration=development --watch ",
-    "test": "ng test"
+    "test": "ng test",
+    "test:ci": "ng test --watch=false --browsers=ChromeHeadlessNoSandbox"
   },
   "private": true,
   "dependencies": {
