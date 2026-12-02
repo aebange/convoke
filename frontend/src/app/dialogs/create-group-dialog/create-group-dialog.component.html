@@ -26,6 +26,7 @@
         <span class="h-2 w-2 rounded-full bg-secondary"></span>
         <span class="h-2 w-2 rounded-full bg-secondary" [class.opacity-25]="this.currentStep < 1"></span>
         <span class="h-2 w-2 rounded-full bg-secondary" [class.opacity-25]="this.currentStep < 2"></span>
+        <span class="h-2 w-2 rounded-full bg-secondary" [class.opacity-25]="this.currentStep < 3"></span>
       </div>
     </div>
 
@@ -33,7 +34,8 @@
     <span class="text-primary-100 text-center" data-testid="create-group-step-subtitle">
       <ng-container *ngIf="this.currentStep === 0">Pick a name your friends can remember. We'll check that it's available.</ng-container>
       <ng-container *ngIf="this.currentStep === 1">Choose a group password and a separate admin passphrase.</ng-container>
-      <ng-container *ngIf="this.currentStep === 2">Add your own name to finish creating the group.</ng-container>
+      <ng-container *ngIf="this.currentStep === 2">Re-enter both secrets to make sure they match.</ng-container>
+      <ng-container *ngIf="this.currentStep === 3">Add your own name to finish creating the group.</ng-container>
     </span>
 
     <!-- Form Fields -->
@@ -167,7 +169,7 @@
               <mat-label class="!font-bold">NEW Admin Passphrase</mat-label>
               <input matInput type="password" formControlName="adminPassphrase" placeholder="••••••••" [errorStateMatcher]="errorStateMatcher">
 
-              <mat-hint>Unlocks group settings only.</mat-hint>
+              <mat-hint *ngIf="showPassphraseHint">Unlocks group settings only.</mat-hint>
               <mat-error *ngIf="showInlineErrors && adminPassphraseControl.invalid">{{ passphraseStatusMessage }}</mat-error>
 
               <span matSuffix class="flex items-center">
@@ -220,6 +222,120 @@
         </ng-container>
 
         <ng-container *ngIf="this.currentStep === 2">
+          <!-- Confirm Group Password Field -->
+          <div class="relative" [class.mb-4]="showInlineErrors">
+            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+              <mat-label class="!font-bold">Re-enter Group Password</mat-label>
+              <input matInput type="password" formControlName="confirmGroupPassword" placeholder="••••••••" [errorStateMatcher]="errorStateMatcher">
+
+              <mat-error *ngIf="showInlineErrors && confirmGroupPasswordControl.invalid">Re-enter the group password</mat-error>
+
+              <span matSuffix class="flex items-center">
+                <span class="flex items-center pr-4">
+                  <button *ngIf="confirmPasswordStatus === 'valid'"
+                          type="button"
+                          tabindex="-1"
+                          data-status-popover
+                          class="flex items-center bg-transparent border-0 p-0 m-0 text-secondary text-lg cursor-help"
+                          [attr.aria-label]="confirmPasswordStatusMessage"
+                          [attr.aria-expanded]="isStatusPopoverVisible('confirmGroupPassword')"
+                          [attr.aria-describedby]="isStatusPopoverVisible('confirmGroupPassword') ? 'confirm-group-password-status-hint' : null"
+                          (pointerenter)="onStatusPointerEnter($event, 'confirmGroupPassword')"
+                          (pointerleave)="onStatusPointerLeave($event, 'confirmGroupPassword')"
+                          (pointerup)="onStatusPointerUp($event, 'confirmGroupPassword')">
+                    <i class="fa-solid fa-circle-check"></i>
+                  </button>
+
+                  <button *ngIf="confirmPasswordStatus === 'invalid'"
+                          type="button"
+                          tabindex="-1"
+                          data-status-popover
+                          class="flex items-center bg-transparent border-0 p-0 m-0 text-red-500 text-lg cursor-pointer"
+                          [attr.aria-label]="confirmPasswordStatusMessage"
+                          [attr.aria-expanded]="isStatusPopoverVisible('confirmGroupPassword')"
+                          [attr.aria-describedby]="isStatusPopoverVisible('confirmGroupPassword') ? 'confirm-group-password-status-hint' : null"
+                          (pointerenter)="onStatusPointerEnter($event, 'confirmGroupPassword')"
+                          (pointerleave)="onStatusPointerLeave($event, 'confirmGroupPassword')"
+                          (pointerup)="onStatusPointerUp($event, 'confirmGroupPassword')">
+                    <i class="fa-solid fa-circle-xmark"></i>
+                  </button>
+                </span>
+              </span>
+            </mat-form-field>
+
+            <mat-error *ngIf="showInlineErrors && groupForm.hasError('passwordConfirmationMismatch')"
+                       class="pl-4 -mt-2 mb-2">
+              Passwords do not match
+            </mat-error>
+
+            <div *ngIf="isStatusPopoverVisible('confirmGroupPassword')"
+                 id="confirm-group-password-status-hint"
+                 data-status-popover
+                 (pointerenter)="onPopoverPointerEnter($event)"
+                 (pointerleave)="onPopoverPointerLeave($event, 'confirmGroupPassword')"
+                 class="absolute right-4 bottom-full z-20 mb-1 max-w-[260px] rounded-md bg-white px-2.5 py-1.5 text-xs font-semibold text-primary shadow-lg">
+              {{ confirmPasswordStatusMessage }}
+            </div>
+          </div>
+
+          <!-- Confirm Admin Passphrase Field -->
+          <div class="relative" [class.mb-4]="showInlineErrors">
+            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+              <mat-label class="!font-bold">Re-enter Admin Passphrase</mat-label>
+              <input matInput type="password" formControlName="confirmAdminPassphrase" placeholder="••••••••" [errorStateMatcher]="errorStateMatcher">
+
+              <mat-error *ngIf="showInlineErrors && confirmAdminPassphraseControl.invalid">Re-enter the admin passphrase</mat-error>
+
+              <span matSuffix class="flex items-center">
+                <span class="flex items-center pr-4">
+                  <button *ngIf="confirmPassphraseStatus === 'valid'"
+                          type="button"
+                          tabindex="-1"
+                          data-status-popover
+                          class="flex items-center bg-transparent border-0 p-0 m-0 text-secondary text-lg cursor-help"
+                          [attr.aria-label]="confirmPassphraseStatusMessage"
+                          [attr.aria-expanded]="isStatusPopoverVisible('confirmAdminPassphrase')"
+                          [attr.aria-describedby]="isStatusPopoverVisible('confirmAdminPassphrase') ? 'confirm-admin-passphrase-status-hint' : null"
+                          (pointerenter)="onStatusPointerEnter($event, 'confirmAdminPassphrase')"
+                          (pointerleave)="onStatusPointerLeave($event, 'confirmAdminPassphrase')"
+                          (pointerup)="onStatusPointerUp($event, 'confirmAdminPassphrase')">
+                    <i class="fa-solid fa-circle-check"></i>
+                  </button>
+
+                  <button *ngIf="confirmPassphraseStatus === 'invalid'"
+                          type="button"
+                          tabindex="-1"
+                          data-status-popover
+                          class="flex items-center bg-transparent border-0 p-0 m-0 text-red-500 text-lg cursor-pointer"
+                          [attr.aria-label]="confirmPassphraseStatusMessage"
+                          [attr.aria-expanded]="isStatusPopoverVisible('confirmAdminPassphrase')"
+                          [attr.aria-describedby]="isStatusPopoverVisible('confirmAdminPassphrase') ? 'confirm-admin-passphrase-status-hint' : null"
+                          (pointerenter)="onStatusPointerEnter($event, 'confirmAdminPassphrase')"
+                          (pointerleave)="onStatusPointerLeave($event, 'confirmAdminPassphrase')"
+                          (pointerup)="onStatusPointerUp($event, 'confirmAdminPassphrase')">
+                    <i class="fa-solid fa-circle-xmark"></i>
+                  </button>
+                </span>
+              </span>
+            </mat-form-field>
+
+            <mat-error *ngIf="showInlineErrors && groupForm.hasError('passphraseConfirmationMismatch')"
+                       class="pl-4 -mt-2 mb-2">
+              Admin passphrases do not match
+            </mat-error>
+
+            <div *ngIf="isStatusPopoverVisible('confirmAdminPassphrase')"
+                 id="confirm-admin-passphrase-status-hint"
+                 data-status-popover
+                 (pointerenter)="onPopoverPointerEnter($event)"
+                 (pointerleave)="onPopoverPointerLeave($event, 'confirmAdminPassphrase')"
+                 class="absolute right-4 bottom-full z-20 mb-1 max-w-[260px] rounded-md bg-white px-2.5 py-1.5 text-xs font-semibold text-primary shadow-lg">
+              {{ confirmPassphraseStatusMessage }}
+            </div>
+          </div>
+        </ng-container>
+
+        <ng-container *ngIf="this.currentStep === 3">
           <!-- Your Name Field -->
           <div class="relative" [class.mb-4]="showInlineErrors">
             <mat-form-field appearance="outline" floatLabel="always" class="w-full">
@@ -286,7 +402,7 @@
       </div>
 
       <!-- Step Navigation -->
-      <div class="flex gap-3 w-full">
+      <div class="flex gap-3 w-full mt-3">
         <button *ngIf="this.currentStep > 0"
                 type="button"
                 data-testid="create-group-back"

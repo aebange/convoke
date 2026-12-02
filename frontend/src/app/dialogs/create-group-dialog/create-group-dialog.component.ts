@@ -9,6 +9,7 @@ import {AuthService} from '../../services/auth.service';
 import {GroupService} from '../../services/group.service';
 import {GroupDetail} from '../../models/groups/group.models';
 import {
+  confirmationMatches,
   groupNameAvailable,
   maxBytes,
   nonBlank,
@@ -21,7 +22,8 @@ import {
 const GROUP_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
 const SECRET_MAX_BYTES = 72;
 
-type StatusField = 'groupName' | 'groupPassword' | 'adminPassphrase' | 'yourName';
+type StatusField = 'groupName' | 'groupPassword' | 'adminPassphrase'
+  | 'confirmGroupPassword' | 'confirmAdminPassphrase' | 'yourName';
 type FieldStatus = 'none' | 'pending' | 'valid' | 'invalid';
 
 class ShowOnDirtyErrorStateMatcher implements ErrorStateMatcher {
@@ -37,7 +39,7 @@ class ShowOnDirtyErrorStateMatcher implements ErrorStateMatcher {
 })
 export class CreateGroupDialogComponent implements OnInit {
 
-  public readonly stepCount = 3;
+  public readonly stepCount = 4;
   public currentStep = 0;
   public groupForm: FormGroup;
   public submitting = false;
@@ -89,12 +91,18 @@ export class CreateGroupDialogComponent implements OnInit {
           maxBytes(SECRET_MAX_BYTES)
         ]
       ],
+      confirmGroupPassword: [null, [Validators.required]],
+      confirmAdminPassphrase: [null, [Validators.required]],
       yourName: [
         null,
         [Validators.required, nonBlank(), Validators.maxLength(50)]
       ]
     }, {
-      validators: [passphraseDiffersFrom('groupPassword')]
+      validators: [
+        passphraseDiffersFrom('groupPassword'),
+        confirmationMatches('groupPassword', 'confirmGroupPassword', 'passwordConfirmationMismatch'),
+        confirmationMatches('adminPassphrase', 'confirmAdminPassphrase', 'passphraseConfirmationMismatch')
+      ]
     });
 
     this.groupForm.valueChanges
@@ -144,12 +152,24 @@ export class CreateGroupDialogComponent implements OnInit {
     return this.groupForm.get('adminPassphrase') as FormControl;
   }
 
+  public get confirmGroupPasswordControl(): FormControl {
+    return this.groupForm.get('confirmGroupPassword') as FormControl;
+  }
+
+  public get confirmAdminPassphraseControl(): FormControl {
+    return this.groupForm.get('confirmAdminPassphrase') as FormControl;
+  }
+
   public get yourNameControl(): FormControl {
     return this.groupForm.get('yourName') as FormControl;
   }
 
   public get canSubmit(): boolean {
     return !this.submitting && this.groupForm.valid && this.createdGroup === null;
+  }
+
+  public get showPassphraseHint(): boolean {
+    return !(this.showInlineErrors && this.groupForm.hasError('passphraseMatchesPassword'));
   }
 
   public get canAdvance(): boolean {
@@ -161,6 +181,11 @@ export class CreateGroupDialogComponent implements OnInit {
           && this.adminPassphraseControl.valid
           && !this.groupForm.hasError('passphraseMatchesPassword');
       case 2:
+        return this.confirmGroupPasswordControl.valid
+          && this.confirmAdminPassphraseControl.valid
+          && !this.groupForm.hasError('passwordConfirmationMismatch')
+          && !this.groupForm.hasError('passphraseConfirmationMismatch');
+      case 3:
         return this.canSubmit;
       default:
         return false;
@@ -258,6 +283,46 @@ export class CreateGroupDialogComponent implements OnInit {
       : this.fieldErrorMessage(this.adminPassphraseControl, 'Admin passphrase');
   }
 
+  public get confirmPasswordStatus(): FieldStatus {
+    const control = this.confirmGroupPasswordControl;
+    if (!this.hasValue(control)) {
+      return 'none';
+    }
+    if (this.groupForm.hasError('passwordConfirmationMismatch')) {
+      return 'invalid';
+    }
+    return control.valid ? 'valid' : 'invalid';
+  }
+
+  public get confirmPasswordStatusMessage(): string {
+    if (this.groupForm.hasError('passwordConfirmationMismatch')) {
+      return 'Passwords do not match';
+    }
+    return this.confirmGroupPasswordControl.valid
+      ? 'Passwords match'
+      : 'Re-enter the group password';
+  }
+
+  public get confirmPassphraseStatus(): FieldStatus {
+    const control = this.confirmAdminPassphraseControl;
+    if (!this.hasValue(control)) {
+      return 'none';
+    }
+    if (this.groupForm.hasError('passphraseConfirmationMismatch')) {
+      return 'invalid';
+    }
+    return control.valid ? 'valid' : 'invalid';
+  }
+
+  public get confirmPassphraseStatusMessage(): string {
+    if (this.groupForm.hasError('passphraseConfirmationMismatch')) {
+      return 'Admin passphrases do not match';
+    }
+    return this.confirmAdminPassphraseControl.valid
+      ? 'Admin passphrases match'
+      : 'Re-enter the admin passphrase';
+  }
+
   public get yourNameStatus(): FieldStatus {
     const control = this.yourNameControl;
     if (!this.hasValue(control)) {
@@ -300,6 +365,12 @@ export class CreateGroupDialogComponent implements OnInit {
     if (this.passphraseStatus === 'invalid') {
       return 'adminPassphrase';
     }
+    if (this.confirmPasswordStatus === 'invalid') {
+      return 'confirmGroupPassword';
+    }
+    if (this.confirmPassphraseStatus === 'invalid') {
+      return 'confirmAdminPassphrase';
+    }
     if (this.yourNameStatus === 'invalid') {
       return 'yourName';
     }
@@ -314,6 +385,10 @@ export class CreateGroupDialogComponent implements OnInit {
         return this.passwordStatusMessage;
       case 'adminPassphrase':
         return this.passphraseStatusMessage;
+      case 'confirmGroupPassword':
+        return this.confirmPasswordStatusMessage;
+      case 'confirmAdminPassphrase':
+        return this.confirmPassphraseStatusMessage;
       case 'yourName':
         return this.yourNameStatusMessage;
       default:

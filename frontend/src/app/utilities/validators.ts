@@ -93,6 +93,30 @@ export function passphraseDiffersFrom(passwordControlName = 'groupPassword'): Va
 }
 
 /**
+ * Group-level validator: a confirmation field must equal its original field. Empty confirmations
+ * are left to `Validators.required`.
+ */
+export function confirmationMatches(
+  originalControlName: string,
+  confirmationControlName: string,
+  errorKey: string
+): ValidatorFn {
+  return (group: AbstractControl): ValidationErrors | null => {
+    const original = group.get(originalControlName)?.value;
+    const confirmation = group.get(confirmationControlName)?.value;
+
+    if (typeof original !== 'string' || typeof confirmation !== 'string') {
+      return null;
+    }
+    if (confirmation.length === 0) {
+      return null;
+    }
+
+    return original === confirmation ? null : {[errorKey]: true};
+  };
+}
+
+/**
  * Verifies that the entered group name is still available (not taken) when creating a group.
  * The check-name endpoint treats the lookup case-insensitively.
  */

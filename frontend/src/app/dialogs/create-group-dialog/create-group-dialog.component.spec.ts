@@ -100,6 +100,8 @@ describe('CreateGroupDialogComponent', () => {
     setGroupName('MIKES-FRIENDS');
     component.groupPasswordControl.setValue('password1');
     component.adminPassphraseControl.setValue('adminpass1');
+    component.confirmGroupPasswordControl.setValue('password1');
+    component.confirmAdminPassphraseControl.setValue('adminpass1');
     component.yourNameControl.setValue('Mike');
     fixture.detectChanges();
   }
@@ -128,11 +130,13 @@ describe('CreateGroupDialogComponent', () => {
     expect(element('input[formControlName="groupName"]')).toBeTruthy();
     expect(element('input[formControlName="groupPassword"]')).toBeNull();
     expect(element('input[formControlName="adminPassphrase"]')).toBeNull();
+    expect(element('input[formControlName="confirmGroupPassword"]')).toBeNull();
+    expect(element('input[formControlName="confirmAdminPassphrase"]')).toBeNull();
     expect(element('input[formControlName="yourName"]')).toBeNull();
     expect(element('[data-testid="create-group-submit"]')).toBeNull();
     expect(element('[data-testid="create-group-back"]')).toBeNull();
     expect(nextButton().disabled).toBeTrue();
-    expect(indicatorText()).toContain('Step 1 of 3');
+    expect(indicatorText()).toContain('Step 1 of 4');
   }));
 
   it('blocks advancing until the group name is valid and available', fakeAsync(() => {
@@ -163,7 +167,7 @@ describe('CreateGroupDialogComponent', () => {
     expect(element('input[formControlName="adminPassphrase"]')).toBeTruthy();
   }));
 
-  it('stays invalid until the name, password, passphrase and your name are filled', fakeAsync(() => {
+  it('stays invalid until the name, secrets, confirmations and your name are filled', fakeAsync(() => {
     setGroupName('MIKES-FRIENDS');
     component.groupPasswordControl.setValue('password1');
     component.adminPassphraseControl.setValue('adminpass1');
@@ -171,12 +175,14 @@ describe('CreateGroupDialogComponent', () => {
 
     expect(component.groupForm.valid).toBeFalse();
 
+    component.confirmGroupPasswordControl.setValue('password1');
+    component.confirmAdminPassphraseControl.setValue('adminpass1');
     component.yourNameControl.setValue('Mike');
     fixture.detectChanges();
 
     expect(component.groupForm.valid).toBeTrue();
 
-    component.currentStep = 2;
+    component.currentStep = 3;
     fixture.detectChanges();
     expect(submitButton().disabled).toBeFalse();
   }));
@@ -197,6 +203,31 @@ describe('CreateGroupDialogComponent', () => {
     component.nextClicked();
     fixture.detectChanges();
     expect(component.currentStep).toBe(2);
+    expect(element('input[formControlName="confirmGroupPassword"]')).toBeTruthy();
+    expect(element('input[formControlName="confirmAdminPassphrase"]')).toBeTruthy();
+  }));
+
+  it('blocks advancing from the confirmation step until both secrets match', fakeAsync(() => {
+    component.currentStep = 2;
+    component.groupPasswordControl.setValue('password1');
+    component.adminPassphraseControl.setValue('adminpass1');
+    component.confirmGroupPasswordControl.setValue('wrong1');
+    component.confirmAdminPassphraseControl.setValue('adminpass1');
+    fixture.detectChanges();
+
+    expect(component.confirmPasswordStatus).toBe('invalid');
+    expect(component.confirmPasswordStatusMessage).toBe('Passwords do not match');
+    expect(component.canAdvance).toBeFalse();
+
+    component.confirmGroupPasswordControl.setValue('password1');
+    fixture.detectChanges();
+
+    expect(component.confirmPasswordStatus).toBe('valid');
+    expect(component.canAdvance).toBeTrue();
+
+    component.nextClicked();
+    fixture.detectChanges();
+    expect(component.currentStep).toBe(3);
     expect(element('input[formControlName="yourName"]')).toBeTruthy();
   }));
 
@@ -204,16 +235,16 @@ describe('CreateGroupDialogComponent', () => {
     component.backClicked();
     expect(component.currentStep).toBe(0);
 
-    component.currentStep = 2;
+    component.currentStep = 3;
     fixture.detectChanges();
-    expect(indicatorText()).toContain('Step 3 of 3');
+    expect(indicatorText()).toContain('Step 4 of 4');
     expect(element('[data-testid="create-group-back"]')).toBeTruthy();
 
     component.backClicked();
     fixture.detectChanges();
 
-    expect(component.currentStep).toBe(1);
-    expect(indicatorText()).toContain('Step 2 of 3');
+    expect(component.currentStep).toBe(2);
+    expect(indicatorText()).toContain('Step 3 of 4');
   }));
 
   it('re-checks the name when navigating back to the name step', fakeAsync(() => {
@@ -247,7 +278,7 @@ describe('CreateGroupDialogComponent', () => {
   it('renders the Create button only on the last step and enables it when valid', fakeAsync(() => {
     fillValidForm();
 
-    component.currentStep = 2;
+    component.currentStep = 3;
     fixture.detectChanges();
 
     expect(element('[data-testid="create-group-next"]')).toBeNull();
@@ -269,6 +300,14 @@ describe('CreateGroupDialogComponent', () => {
     component.nextClicked();
     fixture.detectChanges();
     expect(component.currentStep).toBe(2);
+
+    component.confirmGroupPasswordControl.setValue('password1');
+    component.confirmAdminPassphraseControl.setValue('adminpass1');
+    fixture.detectChanges();
+    expect(component.canAdvance).toBeTrue();
+    component.nextClicked();
+    fixture.detectChanges();
+    expect(component.currentStep).toBe(3);
 
     component.yourNameControl.setValue('Mike');
     fixture.detectChanges();
@@ -354,7 +393,7 @@ describe('CreateGroupDialogComponent', () => {
     expect(component.passphraseStatus).toBe('valid');
     expect(component.yourNameStatus).toBe('valid');
 
-    component.currentStep = 2;
+    component.currentStep = 3;
     fixture.detectChanges();
     expect(submitButton().disabled).toBeFalse();
   }));
@@ -371,6 +410,8 @@ describe('CreateGroupDialogComponent', () => {
     setGroupName('MIKES-FRIENDS');
     component.groupPasswordControl.setValue('password1');
     component.adminPassphraseControl.setValue('adminpass1');
+    component.confirmGroupPasswordControl.setValue('password1');
+    component.confirmAdminPassphraseControl.setValue('adminpass1');
     component.yourNameControl.setValue(' Mike ');
     fixture.detectChanges();
 
@@ -423,7 +464,7 @@ describe('CreateGroupDialogComponent', () => {
 
   it('shows the server message on a duplicate group name (409) and returns to the name step', fakeAsync(() => {
     fillValidForm();
-    component.currentStep = 2;
+    component.currentStep = 3;
     fixture.detectChanges();
 
     component.continueClicked();
@@ -481,7 +522,7 @@ describe('CreateGroupDialogComponent', () => {
 
   it('explains a successful create with a failed sign-in and disables resubmission', fakeAsync(() => {
     fillValidForm();
-    component.currentStep = 2;
+    component.currentStep = 3;
     fixture.detectChanges();
 
     component.continueClicked();
