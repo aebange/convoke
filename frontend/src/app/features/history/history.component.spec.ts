@@ -1,4 +1,3 @@
-import {ChangeDetectorRef} from '@angular/core';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {CommonModule} from '@angular/common';
 import {Observable, of, Subject, throwError} from 'rxjs';
@@ -102,32 +101,15 @@ describe('HistoryComponent', () => {
     expect(historyService.getHistory).not.toHaveBeenCalled();
   });
 
-  it('marks itself for check when an async load succeeds', () => {
-    const subject = new Subject<GroupHistoryEntry[]>();
-    configure(subject.asObservable());
+  it('retries a failed load through the async state stream', () => {
+    configure(throwError(() => new Error('boom')));
+    expect(byTestId('history-error')).not.toBeNull();
 
-    const changeDetectorRef = (fixture.componentInstance as unknown as {
-      changeDetectorRef: ChangeDetectorRef
-    }).changeDetectorRef;
-    spyOn(changeDetectorRef, 'markForCheck');
+    historyService.getHistory.and.returnValue(of([entry()]));
+    ((byTestId('history-error') as HTMLElement).querySelector('button') as HTMLButtonElement).click();
+    fixture.detectChanges();
 
-    subject.next([]);
-    subject.complete();
-
-    expect(changeDetectorRef.markForCheck).toHaveBeenCalled();
-  });
-
-  it('marks itself for check when an async load fails', () => {
-    const subject = new Subject<GroupHistoryEntry[]>();
-    configure(subject.asObservable());
-
-    const changeDetectorRef = (fixture.componentInstance as unknown as {
-      changeDetectorRef: ChangeDetectorRef
-    }).changeDetectorRef;
-    spyOn(changeDetectorRef, 'markForCheck');
-
-    subject.error(new Error('boom'));
-
-    expect(changeDetectorRef.markForCheck).toHaveBeenCalled();
+    expect(historyService.getHistory).toHaveBeenCalledTimes(2);
+    expect(renderedEntries().length).toBe(1);
   });
 });
