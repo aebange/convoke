@@ -1,131 +1,188 @@
-# CON-21 — Enforce per-group authorization and remove the group listing endpoint
-Suggested branch: `con-21-enforce-group-authorization`
+# CON-23 — Group history: log every action (schema, write hooks, API, and a history view)
+`con-23-group-history`
 
-## Phase 1 — Enforce group ownership at the controller and query boundary
+## Scope and design
 
-**Goal**
+Build the **member-facing group activity feed** only. Per clarification, general database audit tables and `AuditManager` are out of scope. Group creation, logins, reads, and page views must not appear in this feed. The current codebase has no post-creation group mutation to connect, so future feature issues will create the first real entries through the new hook.
 
-Remove the full group listing and ensure the surviving group-detail endpoint can only return the authenticated JWT’s own group.
+Acceptance criteria are referenced below as:
 
-- Remove `GET /api/groups` and its supporting `GroupService.getGroups()` method; do not replace it with a single-group listing.
-- Keep `GET /api/groups/{name}` unchanged as an API route, but inject the authenticated `GroupPrincipal` and pass its stable `groupId` into `GroupService`.
-- Change `getGroup`/`fetchGroup` to look up the group using both the authenticated ID and the case-insensitive path name: `id = :groupId AND lower(name) = lower(:name)`.
-- Return the existing generic `404 Group not found` for both unknown names and cross-group requests. Do not load or reveal the other group before authorization.
-- Leave `JwtAuthFilter` and `SecurityConfig` unchanged: the filter already establishes `GroupPrincipal`, while `POST /api/groups/create` and `GET /api/groups/check-name` already have explicit public matchers.
-- Do not accept a client-supplied group ID as authoritative. Nested member/event queries must continue to use the group ID returned by the authorized group lookup.
+- **AC1:** Each entry records acting member name, action, and timestamp.
+- **AC2:** History is visible to the whole group.
+- **AC3:** Later issues can log their actions through reusable hooks.
 
-**Files to change**
+## Phase 1 — Add the history schema and transactional write hook
 
-- `backend/src/main/java/com/convoke/controllers/GroupController.java`
-- `backend/src/main/java/com/convoke/services/GroupService.java`
-- `backend/src/test/java/com/convoke/controllers/AuthControllerTest.java`
+### Goal
+Create durable group-history storage and a backend-owned hook that future mutation services can call atomically.
 
-**Tests to add or update**
+### Files to create or change
+- **Create** `db-migrations/src/main/resources/db/migration/V10__group_history.sql`
+  - Do not alter V1–V9.
+  - Add `group_history` with:
+    - `id` using `seq_table_ids`
+    - `group_id` FK to `groups`, `ON DELETE CASCADE`
+    - nullable `actor_member_id` FK to `members`, `ON DELETE SET NULL`
+    - non-null `actor_name`, snapshotting the display name at write time
+    - non-null backend-defined `action` code
+    - nullable plain-text `details` for safe, human-readable context
+    - non-null `created_at`, defaulting to database `now()`
+  - Index `(group_id, created_at DESC, id DESC)` for group-scoped newest-first reads.
+- **Create** `backend/src/main/java/com/convoke/models/history/GroupHistoryAction.java`
+  - Define the typed action-code contract.
+  - Start with `MEMBER_ADDED` so CON-20 can adopt the hook; do not add a speculative full taxonomy or `GROUP_CREATED`.
+- **Create** `backend/src/main/java/com/convoke/services/GroupHistoryService.java`
+  - Implement `record(groupId, actorMemberId, action, details)` using parameterized `NamedParameterJdbcTemplate` SQL.
+  - Resolve the actor with `id = :actorMemberId AND group_id = :groupId`; reject cross-group or unknown actors without revealing member details.
+  - Snapshot `display_name` into `actor_name`.
+  - Use `@Transactional(propagation = MANDATORY)` so the hook joins the caller’s transaction. Do not use `REQUIRES_NEW`, asynchronous listeners, or after-commit events.
+  - Propagate insert/validation failures so the business mutation rolls back.
+- **Change** `backend/src/main/java/com/convoke/services/GroupService.java`
+  - Remove the obsolete CON-23 “record group-created history” comment.
+  - Do not add a group-creation history call or a new service dependency.
 
-In `AuthControllerTest`:
+### Tests to add or update
+- **Create** `backend/src/test/java/com/convoke/services/GroupHistoryServiceTest.java`
+  - **AC1/AC3:** Verify parameterized actor lookup and insertion of actor name, action, details, and timestamp.
+  - **AC3/security:** Verify unknown and cross-group actors are rejected and no insert occurs.
+  - **AC3:** Verify the write hook requires an existing transaction.
+- **Create** `backend/src/test/java/com/convoke/integration/GroupHistoryLocalPostgresTest.java`
+  - Use the existing Spring Boot/Flyway integration-test style, but require `CONVOKE_TEST_DB_URL` to identify a dedicated database whose name ends in `_test`.
+  - **AC1/AC3:** Create real group/member fixtures, invoke the hook in a transaction, and query the real table to verify actor name, action, details, and non-null timestamp.
+  - **AC1:** Delete the actor member and verify the entry retains its actor-name snapshot while `actor_member_id` becomes null.
+  - **AC3/security:** Attempt to record an actor from another group and verify no row is written.
+  - **AC3/consistency:** Within one transaction, make a stand-in business mutation and then force history validation to fail; verify both the business mutation and history insert roll back.
 
-- Retarget the existing no-token, invalid-token, and expired-token protected-endpoint tests from `GET /api/groups` to `GET /api/groups/{name}`. Assert they remain `401` security regressions.
-- Replace the valid-token listing test with an own-group detail test. Verify the controller calls the service with the path name and the JWT principal’s group ID, and returns `200` for that group. **Covers AC1.**
-- Add a cross-group contract test: for a token belonging to group A, request group B, mock the newly scoped service call to throw `ResponseStatusException(NOT_FOUND, "Group not found")`, and assert `404`, the correct principal ID was passed, and the response contains no group-B data. **Covers AC1.**
-- Add a listing-removal test using a valid JWT: `GET /api/groups` returns `404`, not a JSON array, and none of the fixture group names or IDs. Remove all mocks of the deleted `getGroups()` method so reintroduction also breaks compilation. **Covers AC2.**
-- Retain and extend the public name-availability test to cover both an available and an existing name without an `Authorization` header, asserting the `exists`/`available` response semantics. Retain the public group-creation test. **Covers AC3.**
+### Done when
+- V10 migrates cleanly on an empty `_test` database.
+- The hook persists attributed entries and enforces actor/group matching and transactional atomicity.
+- No production group-creation entry is generated.
+- `mvn -pl backend -am test` passes, and `GroupHistoryLocalPostgresTest` passes explicitly against the dedicated `_test` database.
 
-**Done when**
-
-- A token can read only its own group detail; own-group lookup remains case-insensitive.
-- Cross-group and nonexistent-group detail requests both return generic `404` responses.
-- No controller or service path remains that lists every group.
-- Name availability and group creation remain publicly reachable.
-- Responses, authorization errors, and new logging contain no passwords, admin passphrases, hashes, JWTs, or other-group data.
-- `mvn -pl backend -am test` passes, and the existing frontend suite, including welcome/create availability tests, passes with `npm run test:ci`.
-
-**Status: DONE.** Tests: backend 52/52 passing; frontend 36/36 passing.
+**Status: DONE.** Tests: backend 61/61 passing (1 skipped is the pre-existing CON-21 integration test gated to `convoke_db`); `GroupHistoryLocalPostgresTest` 5/5 passing against `convoke_db_test` on PostgreSQL 13.23. V10 applied cleanly after V1–V9.
 - Corrections applied:
-  - Minor: listing-removal test now also asserts the fixture group ID is absent.
-  - Minor: corrected the Phase 2 test-database username environment variable to `CONVOKE_TEST_DB_USER`, matching the machine convention.
+  - Minor: the unit test now captures and asserts the actor-lookup parameters, not just the insert parameters.
+  - Minor: added a real-database test proving nullable `details` persists as SQL `NULL`.
+  - Test defect corrected before review: the integration assertion now uses the fixture's unique actor name rather than the unsuffixed base name.
 - Corrections rejected: none.
 
-## Phase 2 — Prove authorization and public availability against a dedicated local PostgreSQL schema
+## Phase 2 — Expose an authenticated group-history read API
 
-**Goal**
+### Goal
+Allow every member of the authenticated group to read the same newest-first history without exposing other groups or secrets.
 
-Add a focused full-application integration test that exercises real group creation, password verification, JWT issuance, Spring Security, authorization, SQL, and Flyway migrations against an existing local PostgreSQL service, isolated in a dedicated `convoke_test` schema. Do not add container-related dependencies or tooling.
+### Files to create or change
+- **Create** `backend/src/main/java/com/convoke/models/history/GroupHistoryEntryDTO.java`
+  - Return only `id`, `actorName`, `action`, `details`, and `createdAt`.
+  - Do not expose member foreign keys, group credentials, hashes, or internal request data.
+- **Change** `backend/src/main/java/com/convoke/services/GroupHistoryService.java`
+  - Add a read method accepting the path group name and authenticated principal’s group ID.
+  - Validate ownership with `id = :groupId AND lower(name) = lower(:name)`.
+  - Return the existing generic `404 Group not found` for missing, renamed, or cross-group paths.
+  - Select explicit safe columns and order by `created_at DESC, id DESC`.
+- **Create** `backend/src/main/java/com/convoke/controllers/GroupHistoryController.java`
+  - Add `GET /api/groups/{name}/history`.
+  - Obtain the group ID exclusively from `@AuthenticationPrincipal GroupPrincipal`.
+  - Require no admin passphrase and apply no member-specific filtering.
+  - Leave `SecurityConfig` unchanged; the existing authenticated `/api/**` rule already applies.
 
-**Files to create or change**
+### Tests to add or update
+- **Create** `backend/src/test/java/com/convoke/controllers/GroupHistoryControllerTest.java`
+  - **AC2/security:** Own-group requests return 200; unauthenticated requests return 401; cross-group or mismatched-name requests return the generic 404.
+  - **AC1:** Returned JSON contains actor name, action, details, and timestamp.
+  - **Security:** Returned JSON contains no password, admin passphrase, hashes, token, or similarly sensitive fields.
+- **Extend** `backend/src/test/java/com/convoke/integration/GroupHistoryLocalPostgresTest.java`
+  - **AC1/AC2:** Record entries for two actors in one group through the real hook, then authenticate at the group level and verify both entries are returned with correct attribution and newest-first ordering.
+  - **AC2:** Verify a valid group token receives the group’s complete feed without an admin passphrase or actor-specific restriction.
+  - **Security:** Use a second group to verify cross-group history returns 404 and that one group’s feed never contains another group’s entries.
 
-- Create `backend/src/test/java/com/convoke/integration/GroupAuthorizationLocalPostgresTest.java`.
-  - Use `@SpringBootTest` and `@AutoConfigureMockMvc` so MockMvc exercises the real controllers, security filter chain, services, JDBC queries, and database.
-  - Enable the class with JUnit environment-variable conditions only when all of these are present:
-    - `CONVOKE_TEST_DB_URL`
-    - `CONVOKE_TEST_DB_USER`
-    - `CONVOKE_TEST_DB_PASSWORD`
-  - Require `CONVOKE_TEST_DB_URL` to target the existing local `convoke_db` database, and use the fixed, dedicated schema name `convoke_test`. An absent or nonmatching configuration must leave the test disabled so it cannot accidentally migrate the development schema.
-  - Use `@DynamicPropertySource` to map those values to the application’s custom `app.datasource.url`, `app.datasource.username`, and `app.datasource.password` properties.
-  - Also set `app.datasource.driver-class-name=org.postgresql.Driver`, `app.datasource.schema=convoke_test`, `app.datasource.database-name=convoke_db`, `app.datasource.flyway-migrate-on-startup=true`, `app.datasource.flyway-clean-on-startup=false`, a small connection-pool size, and a test-only JWT secret.
-  - Do not modify `application.yaml`, add a persistent test profile containing credentials, or fall back to the application’s default schema.
-  - Ensure the dedicated schema exists before the run; it is created once with `CREATE SCHEMA IF NOT EXISTS convoke_test AUTHORIZATION convoke_user`. Do not drop or clean the schema.
-  - Create unique fixtures for every test and clean up created group IDs with JDBC after each test.
-- No dependency changes are required in `backend/pom.xml`; the existing Spring Boot test and PostgreSQL dependencies are sufficient.
+### Done when
+- The API returns the same complete, newest-first feed to the whole authenticated group.
+- Cross-group access is denied without revealing whether the requested group exists.
+- Existing authorization behavior remains unchanged.
+- Backend unit/controller tests, the real PostgreSQL history integration test, and `mvn -pl backend -am test` pass.
 
-**Tests to add**
+## Phase 3 — Add the responsive history view and navigation
 
-- **AC1 — real per-group authorization:**
-  - Create groups A and B through the real public creation API, with distinct members and test-only secrets.
-  - Log in as group A through `/api/auth/login` and use the returned real JWT.
-  - Assert group A’s detail returns `200` using both canonical and differently-cased names.
-  - Assert group A’s token requesting group B returns `404`, with no group-B ID, name, member IDs, events, secrets, or token material in the response.
-  - Log in as group B and repeat the own-group and cross-group assertions in the reverse direction.
-- **AC2 — real listing removal:**
-  - With group A’s valid JWT, assert `GET /api/groups` returns `404` and does not return a list or either created group’s data.
-- **AC3 — real public welcome-page availability:**
-  - Without a token, request `check-name` for group A and assert `exists=true`, `available=false`.
-  - Without a token, request an unused valid group name and assert `exists=false`, `available=true`.
-  - Run the existing frontend availability tests to confirm the welcome/create flow still consumes this endpoint; no production frontend rewrite is needed.
+### Goal
+Provide a readable in-app activity feed for mobile and desktop users, using the existing authenticated shell.
 
-**Done when**
+### Files to create or change
+- **Create** `frontend/src/app/models/group-history-entry.model.ts`
+  - Mirror the safe API DTO.
+- **Create** `frontend/src/app/services/group-history.service.ts`
+  - Call `GET /api/groups/{name}/history` using `environment.baseUrl`.
+  - Use the existing `AuthInterceptor` for the bearer token and `AuthService.claims()` for the current group name; do not persist or send a selected member identity.
+- **Create** `frontend/src/app/features/history/history.component.ts`
+- **Create** `frontend/src/app/features/history/history.component.html`
+- **Create** `frontend/src/app/features/history/history.component.scss`
+  - Load on entry and provide loading, empty, and load-failure states.
+  - Display actor name, a readable action label, optional details, and a formatted timestamp.
+  - Preserve API ordering and provide a readable fallback for action codes added by later issues.
+  - Use Angular `DatePipe` and the existing Tailwind page-wrapper/theme conventions.
+  - Render details through Angular interpolation only; never use `innerHTML`.
+  - Use a responsive list suitable for both narrow mobile screens and desktop.
+- **Change** `frontend/src/app/app.module.ts`
+  - Declare the component and add the `page/:groupId/history` child route under the existing `authGuard`, following existing route animation metadata.
+- **Change** `frontend/src/app/layout/footer/mobile-footer/mobile-footer.component.ts`
+  - Add the History navigation item using the existing navigation-array pattern.
+- **Change** `frontend/src/app/layout/navbar/pc-sidenav/pc-sidenav.component.html`
+  - Add a minimal History link so desktop users can reach the route; do not redesign the placeholder desktop shell.
 
-- A dedicated local schema named `convoke_test` exists in the existing `convoke_db` database. If it does not, request that it be provisioned rather than substituting the default schema.
-- After the required reactor modules are installed, `mvn -pl backend test -Dtest=GroupAuthorizationLocalPostgresTest` is run with all three test environment variables set, and the integration class actually executes—not merely skips—and passes.
-- The complete backend/reactor test suite passes with `mvn -pl backend -am test` while the same test environment variables are set, including the integration test.
-- The frontend suite passes with `npm run test:ci`, and the full application packages successfully with `mvn -Pprod clean package`.
-- No existing migration was edited and no new migration was introduced.
-- Database credentials, group passwords, admin passphrases, hashes, and JWTs are never returned or logged by the new code or tests.
-- Authorization remains read-only, so no new transaction is required. Future mutating endpoints must perform ownership checks and writes within one transaction.
+### Tests to add or update
+- **Create** `frontend/src/app/services/group-history.service.spec.ts`
+  - **AC2:** Verify the authenticated group-history URL and response handling.
+- **Create** `frontend/src/app/features/history/history.component.spec.ts`
+  - **AC1:** Verify entries render actor name, readable action, details, and timestamp.
+  - **AC2:** Verify all entries returned for the group are rendered in newest-first order.
+  - Verify loading, empty, and failed-load states.
+  - **Security:** Verify detail text is escaped rather than interpreted as HTML.
+  - Verify unknown future action codes receive a safe readable fallback.
+- **Add or update** mobile-footer and desktop-sidenav tests to verify the History route is reachable.
 
-**Status: DONE.** Tests: integration 3/3 passing against the real `convoke_test` schema; backend 55/55; frontend 36/36; `mvn -Pprod clean package` passes. The schema was created once with `CREATE SCHEMA IF NOT EXISTS convoke_test AUTHORIZATION convoke_user`.
-- Corrections applied:
-  - Minor: replaced the shared development JWT default with a distinct test-only secret.
-  - Minor: added the full own-group assertions and case-insensitive lookup for group B in the reverse authorization direction.
-- Corrections rejected: none.
+### Done when
+- `/page/:groupId/history` is guarded by the existing group authorization guard and reachable from mobile and desktop navigation.
+- The view correctly handles populated, empty, loading, and error states and remains readable at mobile and desktop widths.
+- `npm --prefix frontend run test:ci` passes.
+- `npm --prefix frontend run build` passes.
+- `mvn -pl backend -am test` and the real PostgreSQL history integration test still pass.
+
+## Security and consistency requirements
+
+- The group JWT is the only authorization boundary. Never trust a client-supplied group ID or member identity for authorization.
+- Acting member IDs are attribution only under the honor system; every write must still verify that the member belongs to the target group.
+- Never store or log raw passwords, admin passphrases, password hashes, JWTs, secret-bearing request bodies, or stack traces in history. Admin-related future entries must use safe descriptions such as “Group password changed,” with no old or new value.
+- Use fixed SQL and parameterized values; do not reuse `AuditManager`’s dynamic table/string-built SQL approach.
+- Every future business mutation and its history entry must share one transaction. A history failure must roll back the business change.
+- Return explicit safe DTO fields and render user-influenced details as text.
+- Real integration tests, migrations, fixture cleanup, and rollback checks may run only against a dedicated database whose name ends in `_test`.
 
 ## Assumptions
 
-- `GET /api/groups/{name}` is currently the only endpoint that reads existing group-scoped data; the repository has no member, event, availability, admin, contact, or preference controllers yet.
-- The existing name-addressed detail route is retained for minimal API churn. The token’s stable `groupId`, not its potentially stale `groupName`, is the authorization identity.
-- `404` is intentional for cross-group reads, making them indistinguishable from missing groups at this endpoint.
-- `GET /api/groups` is removed outright and normally produces the application’s existing unmapped-resource `404`; it is not retained as an explicit authorization endpoint.
-- Group creation and case-insensitive name availability remain public. The public existence check required by the welcome page is not considered public group browsing.
-- No production frontend change is necessary because no frontend code calls either the listing or group-detail endpoint.
-- No token-revocation behavior is changed. ID-based scoping continues to authorize an otherwise valid token after a future group rename.
-- No database schema or transaction changes are needed for this read-authorization fix.
-- The default test suite may skip the local PostgreSQL integration class when its environment variables are absent, but CON-21 is not complete until a real, non-skipped run has passed.
-- Provisioning the dedicated `convoke_test` schema is a one-time prerequisite. The tests neither create nor drop it and never require system-level service changes.
+- Group creation is intentionally absent from the member-facing feed, and no creator role or special status is introduced.
+- General audit tables, authentication/read auditing, and `AuditManager` cleanup are outside CON-23.
+- Existing groups receive no backfilled entries because reliable actor attribution is unavailable.
+- History begins empty for existing installations and remains empty until a future feature invokes the hook; tests create entries through the real hook rather than seeding fake production activity.
+- Actor names are immutable snapshots even if a member is later removed or renamed.
+- Group deletion removes its history through the group FK cascade.
+- The initial API returns the complete newest-first history without pagination or retention limits; pagination can be introduced if real usage makes the unbounded response a problem.
+- Timestamps follow the existing `timestamp without time zone`/`LocalDateTime` convention.
+- No repository-level `AGENTS.md` exists; implementation follows README principles and established backend/frontend patterns.
 
 ## Risks
 
-- Environment-gated integration tests can be skipped unnoticed. Test output must be inspected to confirm `GroupAuthorizationLocalPostgresTest` executed; a skipped test must not be reported as verification.
-- Existing migrations include destructive historical steps. The fixed `convoke_test` schema, URL guard, disabled Flyway cleaning, and prohibition on fallback datasource configuration confine them away from development data.
-- The project’s Flyway version predates the local PostgreSQL version. If migration compatibility fails, report the failure rather than switching databases or expanding this issue into a Flyway upgrade.
-- Removing the listing is an intentional breaking API change for any undocumented external caller, although no repository frontend caller exists.
-- An unmapped listing request may pass through the existing generic 404 exception-logging path. Keep responses and logs generic and secret-free, but do not expand this issue into an exception-handler rewrite.
-- Repeated integration runs can leave generic exception records from the removed-listing 404 test in the dedicated test schema. Group fixtures must still be cleaned up; broad schema cleaning is not permitted.
+- Future callers could omit the hook, call it outside a transaction, or place secrets in `details`. `MANDATORY` propagation, integration coverage, the typed action contract, and feature-issue acceptance criteria mitigate this, but reviews must enforce it.
+- New action codes require readable presentation. A safe frontend fallback prevents raw enum-like output when a feature adds an action before adding a specific label.
+- The complete-list API may eventually need cursor pagination as activity volume grows.
+- Desktop navigation is currently only a placeholder; this issue adds access to History but does not attempt a broader shell redesign.
 
-## Deferred to other issues
+## Explicitly deferred to other issues
 
-- **CON-22:** Brute-force protection and login rate limiting.
-- **CON-23:** Group-history schema, action logging, API, and UI.
-- **CON-19:** Admin-passphrase group management, including rename, password changes, member administration, deletion, and any associated token-invalidation policy.
-- **CON-20:** Member roster and member-creation API work; new endpoints must follow the authenticated-principal group-ID convention established here.
-- **CON-38:** Contact information, notification preferences, and delivery; its future group-scoped endpoints must likewise derive ownership from the JWT principal.
-- **CON-11:** Local-storage persistence of group/member identity.
-- **CON-15:** VPS, nginx, systemd, SSL, and other deployment work.
+- **CON-20:** Real member roster/member creation/member selection and logging member additions through `GroupHistoryService`.
+- **CON-19:** Admin API/UI and all admin-operation history entries, with secret-safe details.
+- **CON-26:** Event creation and its activity logging.
+- **CON-32:** Event edit/cancel behavior and logging every event change.
+- **CON-35:** Comment add/list/delete behavior and corresponding history entries.
+- **CON-24, CON-29, CON-30, CON-31, CON-38:** Their respective availability, voting, resolution, RSVP, contact/preference, and notification-related mutations must adopt the history hook where they produce group-visible activity.
+- **CON-37:** Comprehensive responsive polish across all screens; CON-23 only ensures the new view has a sound responsive baseline.
+- **CON-22, CON-11, CON-15:** Rate limiting, identity persistence, and deployment remain unchanged and out of scope.
