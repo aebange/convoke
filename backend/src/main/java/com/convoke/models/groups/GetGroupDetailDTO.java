@@ -1,5 +1,7 @@
 package com.convoke.models.groups;
 
+import com.convoke.models.members.GetMemberDTO;
+
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -7,7 +9,7 @@ public class GetGroupDetailDTO {
     private int id;
     private String name;
     private LocalDateTime createdAt;
-    private List<Integer> memberIds;
+    private List<GetMemberDTO> members;
     private List<GetGroupEventDTO> events;
 
     public int getId() { return id; }
@@ -19,8 +21,8 @@ public class GetGroupDetailDTO {
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
 
-    public List<Integer> getMemberIds() { return memberIds; }
-    public void setMemberIds(List<Integer> memberIds) { this.memberIds = memberIds; }
+    public List<GetMemberDTO> getMembers() { return members; }
+    public void setMembers(List<GetMemberDTO> members) { this.members = members; }
 
     public List<GetGroupEventDTO> getEvents() { return events; }
     public void setEvents(List<GetGroupEventDTO> events) { this.events = events; }

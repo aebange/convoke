@@ -144,7 +144,11 @@ class AuthControllerTest {
         GetGroupDetailDTO detail = new GetGroupDetailDTO();
         detail.setId(7);
         detail.setName("MyGroup");
-        detail.setMemberIds(List.of(101));
+        GetMemberDTO member = new GetMemberDTO();
+        member.setId(101);
+        member.setGroupId(7);
+        member.setDisplayName("Alice");
+        detail.setMembers(List.of(member));
         detail.setEvents(List.of());
 
         when(groupService.getGroup("MyGroup", 7)).thenReturn(detail);
@@ -154,7 +158,9 @@ class AuthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(7))
                 .andExpect(jsonPath("$.name").value("MyGroup"))
-                .andExpect(jsonPath("$.memberIds[0]").value(101))
+                .andExpect(jsonPath("$.members[0].id").value(101))
+                .andExpect(jsonPath("$.members[0].displayName").value("Alice"))
+                .andExpect(jsonPath("$.memberIds").doesNotExist())
                 .andExpect(jsonPath("$.passwordHash").doesNotExist())
                 .andExpect(jsonPath("$.adminPassphraseHash").doesNotExist())
                 .andExpect(jsonPath("$.token").doesNotExist());

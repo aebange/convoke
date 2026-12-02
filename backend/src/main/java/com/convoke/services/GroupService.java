@@ -265,7 +265,7 @@ public class GroupService {
 
     public GetGroupDetailDTO getGroup(String name, int authenticatedGroupId) throws Exception {
         GetGroupDetailDTO group = fetchGroup(name, authenticatedGroupId);
-        group.setMemberIds(fetchMemberIds(group.getId()));
+        group.setMembers(fetchMembers(group.getId()));
         group.setEvents(fetchEvents(group.getId()));
         return group;
     }
@@ -295,19 +295,24 @@ public class GroupService {
         return dto;
     }
 
-    private List<Integer> fetchMemberIds(int groupId) {
-        String sql = "SELECT id FROM members WHERE group_id = :groupId ORDER BY created_at ASC, id ASC";
+    private List<GetMemberDTO> fetchMembers(int groupId) {
+        String sql = """
+                SELECT id, group_id, display_name, avatar, created_at
+                FROM members
+                WHERE group_id = :groupId
+                ORDER BY created_at ASC, id ASC
+                """;
 
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("groupId", groupId);
 
         SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet(sql, params);
 
-        List<Integer> memberIds = new ArrayList<>();
+        List<GetMemberDTO> members = new ArrayList<>();
         while (rs.next()) {
-            memberIds.add(rs.getInt("id"));
+            members.add(mapRowToGetMemberDTO(rs));
         }
-        return memberIds;
+        return members;
     }
 
     private List<GetGroupEventDTO> fetchEvents(int groupId) {
