@@ -1,4 +1,4 @@
-import {Component, OnInit} from '@angular/core';
+import {ChangeDetectorRef, Component, OnInit} from '@angular/core';
 import {AuthService} from '../../services/auth.service';
 import {GroupHistoryService} from '../../services/group-history.service';
 import {GroupHistoryEntry} from '../../models/history/group-history-entry.model';
@@ -17,6 +17,7 @@ export class HistoryComponent implements OnInit {
   public constructor(
     private groupHistoryService: GroupHistoryService,
     private authService: AuthService,
+    private changeDetectorRef: ChangeDetectorRef,
   ) {
   }
 
@@ -30,6 +31,7 @@ export class HistoryComponent implements OnInit {
     if (!groupName) {
       this.loading = false;
       this.failed = true;
+      this.changeDetectorRef.markForCheck();
       return;
     }
 
@@ -40,10 +42,12 @@ export class HistoryComponent implements OnInit {
       next: (entries: GroupHistoryEntry[]) => {
         this.entries = entries;
         this.loading = false;
+        this.changeDetectorRef.markForCheck();
       },
       error: () => {
         this.loading = false;
         this.failed = true;
+        this.changeDetectorRef.markForCheck();
       }
     });
   }
