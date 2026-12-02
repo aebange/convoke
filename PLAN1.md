@@ -102,6 +102,10 @@ Allow every member of the authenticated group to read the same newest-first hist
 - Existing authorization behavior remains unchanged.
 - Backend unit/controller tests, the real PostgreSQL history integration test, and `mvn -pl backend -am test` pass.
 
+**Status: DONE.** Tests: backend 66/66 passing (1 skipped is the pre-existing CON-21 integration test gated to `convoke_db`); `GroupHistoryLocalPostgresTest` 7/7 and `GroupHistoryControllerTest` 3/3 passing. Review found no corrections.
+- Corrections applied: none.
+- Corrections rejected: none.
+
 ## Phase 3 — Add the responsive history view and navigation
 
 ### Goal

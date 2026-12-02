@@ -1,17 +1,21 @@
 package com.convoke.integration;
 
 import com.convoke.models.history.GroupHistoryAction;
+import com.convoke.security.JwtService;
 import com.convoke.services.GroupHistoryService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -21,13 +25,20 @@ import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
+@AutoConfigureMockMvc
 @EnabledIfEnvironmentVariable(
         named = "CONVOKE_TEST_DB_URL",
         matches = "^jdbc:postgresql://.*/[^/?]+_test(?:\\?.*)?$")
@@ -47,6 +58,12 @@ class GroupHistoryLocalPostgresTest {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private JwtService jwtService;
 
     private TransactionTemplate transactionTemplate;
     private final List<Integer> createdGroupIds = new ArrayList<>();
@@ -124,6 +141,81 @@ class GroupHistoryLocalPostgresTest {
     }
 
     @Test
+    void authenticatedGroupCanReadCompleteNewestFirstHistory() throws Exception {
+        GroupFixture group = createGroupWithMember("Alice");
+        String bobName = "Bob-" + newSuffix();
+        int bobMemberId = addMember(group.groupId(), bobName);
+
+        transactionTemplate.executeWithoutResult(status ->
+                groupHistoryService.record(
+                        group.groupId(), group.memberId(), GroupHistoryAction.MEMBER_ADDED, "Added Alice"));
+        transactionTemplate.executeWithoutResult(status ->
+                groupHistoryService.record(
+                        group.groupId(), bobMemberId, GroupHistoryAction.MEMBER_ADDED, "Added Bob"));
+
+        String token = jwtService.issue(group.groupId(), group.groupName());
+        MvcResult result = mockMvc.perform(get("/api/groups/{name}/history",
+                        group.groupName().toLowerCase(Locale.ROOT))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].actorName").value(bobName))
+                .andExpect(jsonPath("$[0].action").value("MEMBER_ADDED"))
+                .andExpect(jsonPath("$[0].details").value("Added Bob"))
+                .andExpect(jsonPath("$[0].createdAt").isNotEmpty())
+                .andExpect(jsonPath("$[1].actorName").value(group.memberName()))
+                .andExpect(jsonPath("$[1].details").value("Added Alice"))
+                .andReturn();
+
+        String body = result.getResponse().getContentAsString();
+        assertThat(body)
+                .doesNotContain(token)
+                .doesNotContain("passwordHash")
+                .doesNotContain("adminPassphraseHash")
+                .doesNotContain("test-only-group-password-hash")
+                .doesNotContain("test-only-admin-passphrase-hash");
+    }
+
+    @Test
+    void historyIsNotVisibleAcrossGroups() throws Exception {
+        GroupFixture groupA = createGroupWithMember("Alice");
+        GroupFixture groupB = createGroupWithMember("Bob");
+
+        transactionTemplate.executeWithoutResult(status ->
+                groupHistoryService.record(
+                        groupA.groupId(), groupA.memberId(), GroupHistoryAction.MEMBER_ADDED, "Added Alice"));
+        transactionTemplate.executeWithoutResult(status ->
+                groupHistoryService.record(
+                        groupB.groupId(), groupB.memberId(), GroupHistoryAction.MEMBER_ADDED, "Added Bob"));
+
+        String tokenA = jwtService.issue(groupA.groupId(), groupA.groupName());
+
+        MvcResult crossGroup = mockMvc.perform(get("/api/groups/{name}/history", groupB.groupName())
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Group not found"))
+                .andReturn();
+
+        String crossGroupBody = crossGroup.getResponse().getContentAsString();
+        assertThat(crossGroupBody)
+                .doesNotContain(groupB.groupName())
+                .doesNotContain(groupB.memberName())
+                .doesNotContain("Added Bob");
+
+        MvcResult ownGroup = mockMvc.perform(get("/api/groups/{name}/history", groupA.groupName())
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].actorName").value(groupA.memberName()))
+                .andReturn();
+
+        String ownGroupBody = ownGroup.getResponse().getContentAsString();
+        assertThat(ownGroupBody)
+                .doesNotContain(groupB.memberName())
+                .doesNotContain("Added Bob");
+    }
+
+    @Test
     void rejectsActorFromAnotherGroupWithoutWritingHistory() {
         GroupFixture groupA = createGroupWithMember("Alice");
         GroupFixture groupB = createGroupWithMember("Bob");
@@ -181,7 +273,8 @@ class GroupHistoryLocalPostgresTest {
     }
 
     private GroupFixture createGroupWithMember(String memberName) {
-        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        String suffix = newSuffix();
+        String groupName = "CON23-" + suffix;
         String uniqueMemberName = memberName + "-" + suffix;
 
         Integer groupId = namedParameterJdbcTemplate.queryForObject("""
@@ -190,13 +283,18 @@ class GroupHistoryLocalPostgresTest {
                         RETURNING id
                         """,
                 new MapSqlParameterSource()
-                        .addValue("name", "CON23-" + suffix)
+                        .addValue("name", groupName)
                         .addValue("passwordHash", "$2a$10$test-only-group-password-hash")
                         .addValue("adminPassphraseHash", "$2a$10$test-only-admin-passphrase-hash"),
                 Integer.class);
         assertThat(groupId).isNotNull();
         createdGroupIds.add(groupId);
 
+        int memberId = addMember(groupId, uniqueMemberName);
+        return new GroupFixture(groupId, groupName, memberId, uniqueMemberName);
+    }
+
+    private int addMember(int groupId, String displayName) {
         Integer memberId = namedParameterJdbcTemplate.queryForObject("""
                         INSERT INTO members (group_id, display_name, avatar)
                         VALUES (:groupId, :displayName, 'default')
@@ -204,11 +302,14 @@ class GroupHistoryLocalPostgresTest {
                         """,
                 new MapSqlParameterSource()
                         .addValue("groupId", groupId)
-                        .addValue("displayName", uniqueMemberName),
+                        .addValue("displayName", displayName),
                 Integer.class);
         assertThat(memberId).isNotNull();
+        return memberId;
+    }
 
-        return new GroupFixture(groupId, memberId, uniqueMemberName);
+    private String newSuffix() {
+        return UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     }
 
     private Map<String, Object> onlyHistoryEntry(int groupId) {
@@ -241,6 +342,6 @@ class GroupHistoryLocalPostgresTest {
         return slashIndex >= 0 ? withoutQuery.substring(slashIndex + 1) : "convoke_test";
     }
 
-    private record GroupFixture(int groupId, int memberId, String memberName) {
+    private record GroupFixture(int groupId, String groupName, int memberId, String memberName) {
     }
 }
