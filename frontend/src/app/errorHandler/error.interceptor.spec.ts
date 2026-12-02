@@ -1,0 +1,94 @@
+import {TestBed} from '@angular/core/testing';
+import {HTTP_INTERCEPTORS, HttpClient, HttpErrorResponse} from '@angular/common/http';
+import {HttpClientTestingModule, HttpTestingController} from '@angular/common/http/testing';
+import {ErrorInterceptor} from './error.interceptor';
+import {ErrorService} from './error.service';
+import {environment} from '../../environments/environment';
+
+describe('ErrorInterceptor', () => {
+  let http: HttpClient;
+  let httpMock: HttpTestingController;
+  let errorService: jasmine.SpyObj<ErrorService>;
+
+  const createUrl = `${environment.baseUrl}/api/groups/create`;
+  const loginUrl = `${environment.baseUrl}/api/auth/login`;
+  const checkNameUrl = `${environment.baseUrl}/api/groups/check-name`;
+
+  beforeEach(() => {
+    errorService = jasmine.createSpyObj<ErrorService>('ErrorService', ['addError']);
+
+    TestBed.configureTestingModule({
+      imports: [HttpClientTestingModule],
+      providers: [
+        {provide: ErrorService, useValue: errorService},
+        {provide: HTTP_INTERCEPTORS, useClass: ErrorInterceptor, multi: true}
+      ]
+    });
+
+    http = TestBed.inject(HttpClient);
+    httpMock = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => {
+    httpMock.verify();
+  });
+
+  it('rethrows create errors without opening the global error dialog (409)', () => {
+    let caught: HttpErrorResponse | undefined;
+
+    http.post(createUrl, {}).subscribe({error: (error: HttpErrorResponse) => {
+      caught = error;
+    }});
+
+    httpMock.expectOne(createUrl).flush(
+      'A group with that name already exists',
+      {status: 409, statusText: 'Conflict'}
+    );
+
+    expect(caught?.status).toBe(409);
+    expect(errorService.addError).not.toHaveBeenCalled();
+  });
+
+  it('rethrows create validation errors without opening the global error dialog (400)', () => {
+    let caught: HttpErrorResponse | undefined;
+
+    http.post(createUrl, {}).subscribe({error: (error: HttpErrorResponse) => {
+      caught = error;
+    }});
+
+    httpMock.expectOne(createUrl).flush(
+      'Group password must be at least 8 characters',
+      {status: 400, statusText: 'Bad Request'}
+    );
+
+    expect(caught?.status).toBe(400);
+    expect(errorService.addError).not.toHaveBeenCalled();
+  });
+
+  it('still reports unexpected errors from other endpoints', () => {
+    http.get(`${environment.baseUrl}/api/something-else`).subscribe({error: () => undefined});
+
+    httpMock.expectOne(`${environment.baseUrl}/api/something-else`).flush(
+      'boom',
+      {status: 500, statusText: 'Server Error'}
+    );
+
+    expect(errorService.addError).toHaveBeenCalledTimes(1);
+  });
+
+  it('still keeps login errors inline', () => {
+    http.post(loginUrl, {}).subscribe({error: () => undefined});
+
+    httpMock.expectOne(loginUrl).flush('', {status: 401, statusText: 'Unauthorized'});
+
+    expect(errorService.addError).not.toHaveBeenCalled();
+  });
+
+  it('still keeps group-name-check errors inline', () => {
+    http.get(checkNameUrl).subscribe({error: () => undefined});
+
+    httpMock.expectOne(checkNameUrl).flush('', {status: 500, statusText: 'Server Error'});
+
+    expect(errorService.addError).not.toHaveBeenCalled();
+  });
+});

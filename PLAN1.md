@@ -1,169 +1,172 @@
-# CON-17 plan: admin passphrase and initial member roster at group creation
+# CON-18: Wire the create-group dialog to the API
+
+Branch: `con-18-wire-create-group-dialog`
 
 ## Context
-- **Current create flow.** `POST /api/groups/create` is public and returns 201. It takes `CreateGroupDTO {name, password}`. `GroupService.createGroup` (`GroupService.java:31-56`) validates the input by hand, hashes the password with the shared `BCryptPasswordEncoder` bean (`AppConfig.java:10`), and inserts only into `groups`. It throws `ResponseStatusException` for 400 and 409 errors.
-- **Data access.** The code uses `NamedParameterJdbcTemplate` with no JPA. `@Transactional` is not used anywhere yet. `spring-jdbc` is on the classpath and only the DataSource and Hibernate auto-configs are excluded, so Boot should already provide a `DataSourceTransactionManager`. Phase 2 confirms this.
-- **`members` table.** It has `display_name varchar(50) NOT NULL`, `avatar varchar(100) NOT NULL`, and a case-sensitive unique key on `(group_id, display_name)`.
-- **No DB integration tests.** `AuthControllerTest` (`@WebMvcTest`) covers the create endpoint with a mocked service.
-- **Error responses expose exception text.** `MyExceptionHandler` sets `showDevelopmentInfo = true`, so exception messages reach clients. A Postgres "Failing row contains (...)" error would include the hash columns.
-- **Other callers of the create contract.** The Angular app does not call the create endpoint. `scripts/seed.mjs`, `scripts/seed-data.json` and `docs/TESTING_CON-16.md` all use the old `{name, password}` shape.
 
-## Your decisions
-1. **Existing groups:** `admin_passphrase_hash` is **NOT NULL**. The new migration wipes the existing dev data first.
-2. **Member names:** trimmed, not blank, at most 50 characters. Duplicates that differ only in case are rejected with a 400, and a DB index on `(group_id, lower(display_name))` backs this up.
-3. **Password and passphrase strength:** the backend copies the frontend rules (at least 8 characters, at least one letter and one digit). Both also have a maximum of 72 UTF-8 bytes, which is BCrypt's limit. The passphrase must not equal the group password.
-4. **Create response:** 201 with `GetGroupDTO` plus a `members` list containing id and displayName.
-5. **Transaction check:** Mockito unit tests plus a documented manual rollback check. No Testcontainers.
+- `create-group-dialog.component.ts:31-33`: `continueClicked()` only closes the dialog. The form has only `groupName` and `groupPassword`. The component injects CDK `DialogRef`, but `JoinComponent` opens it with Material `MatDialog`, which provides `MatDialogRef`. This is a DI mismatch.
+- `POST /api/groups/create` (`GroupController.java:23`) is public. It takes `{name, password, adminPassphrase, memberNames}` and returns 201 with `GetGroupDTO {id, name, createdAt, members[]}`. It returns no JWT.
+- On errors it returns a plain-text body: 400 for validation failures (for example "Group password must be at least 8 characters") and 409 for "A group with that name already exists". Error messages never echo secrets (CON-17).
+- The join flow (`existing-group-dialog.component.ts:298-322`) works like this: `AuthService.login()` stores the JWT (`localStorage["convoke.jwt"]` plus a signal), the dialog closes, and the app navigates to `/page/select-user/:groupId`. `authGuard` requires a JWT whose `groupId` matches the route.
+- `ErrorInterceptor` (`errorHandler/error.interceptor.ts:37-46`) sends every non-2xx response to the global error dialog. The only exceptions are `/api/auth/login` and `/api/groups/check-name`.
+- Frontend: Angular 16, NgModule-based, reactive forms, Angular Material, Tailwind. Tests use Karma and Jasmine, but there are no `*.spec.ts` files. The `test` target in `angular.json` uses `other/tsconfig.app.json`, which has no jasmine types and no spec includes. `frontend/tsconfig.spec.json` exists but nothing uses it.
+- The repo has no AGENTS.md. Conventions are inferred from the code and earlier plans:
+  - Commit messages are prefixed `CON-xx / ...`.
+  - Backend tests run with `mvn -pl backend -am test`.
+  - The full build is `mvn -Pprod clean package`.
+  - Secrets are never logged or returned.
 
----
+## Decisions (confirmed with user)
 
-## Phase 1: New create contract and validation rules (not wired into create yet) — DONE
-**Goal:** add the new request fields and fully tested validation, without changing what `createGroup` persists or accepts at runtime.
-
-**Files**
-- `backend/.../models/groups/CreateGroupDTO.java`:
-  - Add `String adminPassphrase` and `List<String> memberNames`, each with a getter and setter.
-  - Override `toString()` to print only `name` and the number of member names, never `password` or `adminPassphrase`.
-- `backend/.../services/GroupService.java`:
-  - Add package-private helpers:
-    - `validateSecret(String value, String label)`: required, at least 8 characters, at least one letter and one digit, at most 72 UTF-8 bytes.
-    - `normalizeMemberNames(List<String>)`: returns the trimmed list. It requires at least one name, rejects blanks and names over 50 characters, and rejects duplicates using `toLowerCase(Locale.ROOT)`. It caps the roster at 50 members (see Assumptions).
-  - Add a check that the passphrase is not equal to the password.
-  - Error messages use the label ("Group password", "Admin passphrase") and never contain the submitted value. Secrets are validated as received; they are not trimmed.
-  - Add the constants `SECRET_MIN_LENGTH = 8`, `SECRET_MAX_BYTES = 72`, `MEMBER_NAME_MAX_LENGTH = 50` and `MEMBER_MAX_COUNT = 50`.
-
-**Tests:** new `backend/src/test/.../services/GroupServiceTest.java`, using JUnit 5 and Mockito with mocked `NamedParameterJdbcTemplate` and `BCryptPasswordEncoder`.
-- Secret rules:
-  - null or blank is rejected
-  - fewer than 8 characters is rejected
-  - no digit or no letter is rejected
-  - more than 72 bytes is rejected, including a multibyte case
-  - a valid value passes
-- None of the 400 error reasons contains the raw secret.
-- Member names:
-  - null or empty list is rejected
-  - a blank entry is rejected
-  - 51 characters is rejected
-  - `"Bob"` together with `" bob "` is rejected as a duplicate
-  - names are trimmed on output
-  - more than 50 members is rejected
-- Passphrase equal to the password is rejected.
-- `CreateGroupDTO.toString()` contains neither secret.
-
-**Done when:** `mvn -pl backend -am test` passes and the existing create behaviour is unchanged. This lays the groundwork for the validation part of AC1.
-
-**Notes**
-- Corrections applied: (1) letter/digit check is now ASCII-only, matching `validators.ts`, with a non-ASCII rejection test; (2) added inclusive-boundary accepts tests for 72 bytes, 8-char minimum, 50 members and a 50-char name; (3) added a null-member-entry rejection test.
-- Corrections rejected: none.
-- Result: 42 backend tests pass.
+1. **Entering the group:** call `AuthService.login(name, password)` after a 201 from create, then navigate to `/page/select-user/:groupId`. The backend contract does not change.
+2. **Member roster input:** a reactive `FormArray` with one text field per member, an "Add member" button, and a remove button on each row. It starts with one empty row, labelled as your own name. At least one row always remains.
+3. **Frontend tests:** enable Karma specs (TestBed + `HttpClientTestingModule`) and run them headless.
 
 ---
 
-## Phase 2: Schema, transactional creation and response (the core of the issue) — DONE
-**Goal:** creating a group requires all four inputs, stores both hashes, and inserts the group and its members in one transaction.
+## Phase 1: Frontend test infrastructure, GroupService, inline error handling for create
+
+**Goal:** Make frontend specs runnable. Add a typed service call for `POST /api/groups/create`. Stop create errors from opening the global error dialog, because the create dialog will show them inline.
 
 **Files**
-- **New** `db-migrations/src/main/resources/db/migration/V9__groups_admin_passphrase_and_member_names_ci.sql`:
-  - Start with a header comment: "dev-only data reset, approved for CON-17".
-  - `delete from events;` comes first, because `events.created_by → members` is `ON DELETE RESTRICT` and could block a cascade that starts from groups. Dates, votes, RSVPs, comments and views cascade from events.
-  - `delete from groups;` (members cascade).
-  - `alter table groups add column admin_passphrase_hash varchar(255) not null;`
-  - `create unique index uq_members_group_name_lower on members (group_id, lower(display_name));`
-  - The existing V2 constraint is left in place, and no existing migration is touched.
-- `CreateGroupDTO`: no further change.
-- `models/groups/GetGroupDTO.java`:
-  - Add `List<GetMemberDTO> members`, reusing the existing, currently unused `models/members/GetMemberDTO` (id, groupId, displayName, avatar, createdAt).
-  - `getGroups()` leaves the list null or empty. If it is null, either set `@JsonInclude(NON_NULL)` on the field or always populate an empty list; pick one. A separate DTO such as `GetCreatedGroupDTO extends GetGroupDTO` would avoid changing the list response.
-- `GroupService.createGroup`:
-  1. Run `validateCreateGroupDTO`, extended to call the Phase 1 helpers in this order: name, password, passphrase, not-equal check, member names.
-  2. Run `assertGroupNameAvailable`.
-  3. Hash both secrets with the injected encoder. Make no new encoder bean.
-  4. `INSERT INTO groups (name, password_hash, admin_passphrase_hash) ... RETURNING id, name, created_at`.
-  5. For each normalized name, `INSERT INTO members (group_id, display_name, avatar) VALUES (...) RETURNING id, group_id, display_name, avatar, created_at`.
-  6. Return the DTO with its members.
-- Transaction and error handling for `createGroup`:
-  - Annotate the method with `@Transactional` (`org.springframework.transaction.annotation`). The controller calls it through the Spring proxy, so the annotation takes effect.
-  - Catch `DuplicateKeyException` and rethrow it as a 409 with "A group with that name already exists" (this covers the name race). Catch any other `DataIntegrityViolationException` and rethrow it as a generic 400 or 500 without the cause message, so the hash columns cannot leak through `MyExceptionHandler`.
-  - Add one comment line after the member inserts, inside the transaction: `// CON-23: record group-created history entry here`. That is where history logging will hook in.
-- Transaction manager: confirm a `PlatformTransactionManager` bean exists by starting the app or checking the condition report. Only if it is missing, add `@Bean DataSourceTransactionManager` to `DataSourceConfig`.
-- No other `GroupController` change is needed. It still returns 201 with the service result.
+- `frontend/angular.json`: point the `test` target's `tsConfig` to `tsconfig.spec.json`. Leave the build targets unchanged.
+- `frontend/package.json`: add a script `"test:ci": "ng test --watch=false --browsers=ChromeHeadless"`. The existing `test` script stays as it is.
+- `frontend/src/app/models/groups/group.models.ts` (new): add the interfaces `CreateGroupRequest {name, password, adminPassphrase, memberNames: string[]}`, `GroupMember {id, groupId, displayName, avatar, createdAt}` and `GroupDetail {id, name, createdAt, members?: GroupMember[]}`. These mirror `CreateGroupDTO` and `GetGroupDTO`/`GetMemberDTO`, with the same JSON property names.
+- `frontend/src/app/services/group.service.ts` (new): `@Injectable({providedIn: 'root'})`, with `createGroup(request: CreateGroupRequest): Observable<GroupDetail>` that posts to `${environment.baseUrl}/api/groups/create`. Use the same URL style as `AuthService`. No logging.
+- `frontend/src/app/errorHandler/error.interceptor.ts`: add `/api/groups/create` to the `handledInline` list and update the comment.
 
 **Tests**
-- `GroupServiceTest`:
-  - **Happy path.**
-    - The encoder is called once with the password and once with the passphrase.
-    - The group insert parameters contain `adminPassphraseHash` equal to the encoded value. No parameter value equals the raw passphrase.
-    - One member insert runs per name, using the trimmed names.
-    - The response contains the members.
-  - **Validation.** Missing passphrase, empty roster and duplicate names each return 400 before any insert. `verifyNoInteractions` covers the insert calls.
-  - **Atomicity.**
-    - When the second member insert throws, the exception propagates and no result is returned.
-    - A reflection check asserts that `createGroup` carries `@Transactional`.
-  - **Name race.** `DuplicateKeyException` on the group insert becomes a 409 whose reason contains no secret.
-- `AuthControllerTest`:
-  - Update the create test payload to include `adminPassphrase` and `memberNames`.
-  - Assert 201 and `$.members[0].displayName`.
-  - Assert that `$.adminPassphrase`, `$.adminPassphraseHash` and `$.passwordHash` do not exist.
+- `group.service.spec.ts` (new, `HttpClientTestingModule` + `HttpTestingController`). Covers part of **AC1**:
+  - `createGroup` sends exactly one POST to `/api/groups/create`.
+  - The body is exactly `{name, password, adminPassphrase, memberNames}`, with no extra fields.
+  - It emits the parsed `GroupDetail`.
+- `error.interceptor.spec.ts` (new; a real interceptor registered with `HTTP_INTERCEPTORS` and a spy `ErrorService`). Covers the precondition for the failure path of **AC2**:
+  - A 409 or 400 from `/api/groups/create` is re-thrown to the caller and does **not** call `ErrorService.addError`.
+  - A 500 from another URL still calls `addError` (regression check).
+  - The existing login and check-name exclusions still hold.
 
 **Done when**
-- AC1: a request missing the passphrase or with no members gets a 400.
-- AC2: only the BCrypt hash is stored. No DTO has a passphrase field except the request DTO, which has a safe `toString`. No log line or exception message includes it.
-- AC3: member rows are persisted. They are returned in the create response, and their ids appear in `GET /api/groups/{name}` `memberIds`.
-- All backend tests pass.
+- `CHROME_BIN=<path to chromium> npm run test:ci` passes in `frontend/`.
+- `npm run build` passes.
+- `mvn -pl backend -am test` still passes.
 
-**Notes**
-- Corrections applied: (1) both BCrypt hashes now run after the name-availability check, closing the unauthenticated CPU-amplification vector; (2) `fetchMemberIds` orders by `created_at ASC, id ASC` for deterministic order; (3) `DEFAULT_AVATAR` documented as a reserved sentinel CON-20 must special-case; (4) `@Transactional(rollbackFor = Exception.class)`; (5) happy-path test now sweeps every captured insert parameter for raw secrets; (6) CRLF normalized to LF in `GetGroupDTO`/`CreateGroupDTO`.
+**Status: DONE.** Tests: frontend 8/8 passing, backend 49/49 passing; dev build passes.
+- Corrections applied: none (review found nothing).
 - Corrections rejected: none.
-- Transaction manager confirmed auto-configured (`DataSourceTransactionManagerAutoConfiguration` with the single user `DataSource`), so no explicit bean added to `DataSourceConfig`.
-- Result: 49 backend tests pass.
+- Deviation: added `frontend/karma.conf.js` with a `ChromeHeadlessNoSandbox` launcher (unprivileged sandbox unavailable), and removed the pre-existing invalid `allowedCommonJsDependencies` plus missing `quill` style entries from the `test` target only so the karma builder starts. `test:ci` now uses `ChromeHeadlessNoSandbox`.
 
 ---
 
-## Phase 3: Tooling, docs and manual verification — DONE
-**Goal:** keep the seed tooling and test docs working with the new contract, and record the manual rollback check.
+## Phase 2: Dialog form with admin passphrase and member roster
+
+**Goal:** The dialog collects every field the create endpoint needs. Client-side validation mirrors the backend, which stays the authority. `MatDialogRef` is used correctly. The submit button still only closes the dialog.
 
 **Files**
-- `scripts/seed-data.json`: add `adminPassphrase` and `members` to each group. The SQL mode needs a pre-computed `admin_passphrase_hash`, and any seeded member names must be unique ignoring case.
-- `scripts/seed.mjs`: post `{name, password, adminPassphrase, memberNames}`. The SQL mode inserts `admin_passphrase_hash`.
-- `docs/TESTING_CON-16.md`:
-  - Update the curl payload.
-  - Add a short CON-17 section with manual checks:
-    - **Rollback:** create a group with names that pass validation but break the DB, for example by temporarily dropping the service duplicate check, or by forcing a failure with a DB trigger in a scratch DB. Confirm that neither a `groups` row nor any `members` rows remain.
-    - **Hash stored:** confirm `admin_passphrase_hash` starts with `$2a$`.
-    - **No leaks:** grep the application logs for the test passphrase.
+- `frontend/src/app/dialogs/create-group-dialog/create-group-dialog.component.ts`:
+  - Inject `MatDialogRef<CreateGroupDialogComponent>` from `@angular/material/dialog` instead of CDK `DialogRef`.
+  - Form controls:
+    - `groupName`: required, `^[a-zA-Z0-9_-]+$`, max 50.
+    - `groupPassword`: required. Reuse `passwordMinLength(8)`, `passwordContainsLetter()` and `passwordContainsNumber()` from `utilities/validators.ts`.
+    - `adminPassphrase`: same validators as `groupPassword`.
+    - `memberNames`: a `FormArray` of required, trimmed, max-50 controls, initialised with one control.
+  - Group-level validators:
+    - The admin passphrase must differ from the group password.
+    - Member names must be unique, compared case-insensitively after trimming.
+  - Add `addMember()`, `removeMember(i)` (no-op when only one row is left) and a `memberNames` getter.
+  - Add small new validators to `utilities/validators.ts` (for example `passphraseDiffersFrom`, `uniqueMemberNames`) only where nothing suitable exists yet. Do not modify the existing validators.
+- `create-group-dialog.component.html`:
+  - Add an "Admin passphrase" password field with a short hint: it unlocks group settings only.
+  - Add a "Who's in the group?" section with one `mat-form-field` per member. Placeholder for the first row: "Your name". Add the "Add member" button and per-row remove buttons with `aria-label`s.
+  - Show inline `mat-error` messages for each validator.
+  - Update the subtitle copy to mention all fields.
+  - Keep the existing Tailwind classes and layout. Do no styling or responsive work (see Deferred).
+- `app.module.ts`: only if a Material module that is not yet imported is needed. Expected: no change.
 
-**Tests:** no new automated tests. Run `mvn -pl backend -am test`, then run the seed script against a freshly migrated local DB.
+**Tests**
+- `create-group-dialog.component.spec.ts` (new). It declares the real component with `ReactiveFormsModule`, the Material form, input and dialog modules and `NoopAnimationsModule`. It provides a `MatDialogRef` spy and `HttpClientTestingModule`. Covers part of **AC1**, because the dialog must collect every field before it can submit them:
+  - The form is invalid until name, password, passphrase and at least one member name are filled, and the Create button is disabled.
+  - The form is invalid when the passphrase equals the password.
+  - The form is invalid with duplicate member names (`"Ana"` and `" ana "`).
+  - `addMember` adds a row and `removeMember` removes one, but the last row is never removed.
+  - With valid values the button is enabled.
+  - Clicking Cancel calls `MatDialogRef.close()`. This is a regression check for the DialogRef fix.
 
-**Done when:** the seed script runs cleanly against V9, the docs match the contract, and the manual rollback and no-leak checks are recorded as passing.
+**Done when**
+- `npm run test:ci` and `npm run build` pass.
+- Opening the dialog from the welcome page at runtime works, and Cancel closes it.
 
-**Notes**
-- Corrections applied: (1) fixed the ambiguous member-insert SQL in `TESTING_CON-16.md` (`groups g` alias); (2) updated `scripts/README.md` table, hash paragraph and scenario example for `adminPassphrase`/`adminPassphraseHash`/`members`; (3) recorded the verification result in the CON-17 section; (4) documented the expected HTTP 500 for the rollback check; (5) added up-front scenario validation in `seed.mjs` (non-empty members, case-insensitive uniqueness, `adminPassphrase` present) for both modes; (6) credentials output now includes the admin passphrase.
-- Corrections rejected: none.
-- Verified against the live dev DB: V9 applied via Flyway (`9|t`), `node scripts/seed.mjs --sql` reset 2 groups with members, create returned 201 with members and `$2a$` admin hash, forced member-insert failure rolled back to 0 group/0 member rows, and the app log contained no test secrets.
-- Result: 49 backend tests pass.
+---
+
+## Phase 3: Submit to the API, enter the group, show errors
+
+**Goal:** Submitting calls the create endpoint with all four fields. On success the app logs in and navigates into the group. On failure the dialog stays open and shows the error. Add a manual test procedure.
+
+**Files**
+- `create-group-dialog.component.ts`: inject `GroupService`, `AuthService` and `Router`. Add the state `submitting: boolean`, `createError: string | null` and `createdGroup: GroupDetail | null`. `continueClicked()` works as follows:
+  1. Return immediately if the form is invalid or a submission is in flight.
+  2. Set `submitting = true` and clear `createError`.
+  3. Call `groupService.createGroup({name: trimmed name, password, adminPassphrase, memberNames: trimmed values})`.
+  4. On 201, call `authService.login(created.name, password)`. On login success, close the dialog and run `router.navigate(['page/select-user', loginResponse.groupId])`. Use the same pattern as the join dialog.
+  5. If create fails with a 400 or 409 whose `error` is a non-empty string, show that server message. The server guarantees these messages contain no secrets.
+  6. If create fails with status 0 or a 5xx, show "Something went wrong. Please try again."
+  7. If create succeeds but login fails, set `createdGroup` and show "Your group was created, but we couldn't sign you in. Use 'Join existing group' with your group name and password." Disable further submission so a retry cannot trigger a misleading 409.
+  8. Always reset `submitting`.
+- Never `console.log` the form values or the request. Do not keep the passwords anywhere except in the form controls.
+- `create-group-dialog.component.html`:
+  - Add an inline error block (role `alert`) for `createError`.
+  - Disable the button and show a `mat-spinner` while `submitting`, like `existing-group-dialog.component.html:156-167`.
+  - Keep the button disabled when the form is invalid or `createdGroup` is set.
+- `docs/TESTING_CON-18.md` (new). Follow the style of `TESTING_CON-17.md` and cover:
+  - Creating a group and landing on select-user with a JWT in localStorage.
+  - A duplicate name showing the 409 message inline with no global error dialog.
+  - A weak password showing a 400 or client-side error.
+  - The DevTools Network tab showing the four-field body, with no secrets in the console.
+
+**Tests**
+Added to `create-group-dialog.component.spec.ts`. Use the real `GroupService` and `AuthService` over `HttpTestingController`, and a `Router` spy.
+- **AC1:**
+  - Submitting a valid form sends one POST to `/api/groups/create`.
+  - The body equals `{name: "MIKES-FRIENDS", password, adminPassphrase, memberNames: ["Mike", "Sarah"]}`, with name and member names trimmed.
+  - A double click while submitting sends only one request.
+- **AC2 (success path):**
+  - After the 201 response, one POST goes to `/api/auth/login` with `{groupName, password}`.
+  - After the login response, `localStorage["convoke.jwt"]` holds the token, `dialogRef.close` has been called and `router.navigate` was called with `['page/select-user', id]`.
+  - Clear localStorage in `afterEach`.
+- **AC2 (failure paths):**
+  - A 409 with body "A group with that name already exists" leaves the dialog open, renders the message in the error element and makes no login request.
+  - A 400 shows the server message.
+  - A 500 or status 0 shows the generic message.
+  - Create succeeds but login returns 500: the "created but couldn't sign you in" message is shown, the dialog stays open, the button is disabled and nothing navigates.
+- **Security:** a spy on `console.log` and `console.error` is never called with the password or passphrase during either flow.
+
+**Done when**
+- `npm run test:ci`, `npm run build` and `mvn -Pprod clean package` pass.
+- The manual procedure in `docs/TESTING_CON-18.md` has been run against a local database: create, then land on select-user, and a duplicate name shows an inline error.
 
 ---
 
 ## Assumptions
-- **Avatar default.** `members.avatar` is NOT NULL and the issue gives no avatar input, so initial members get a service constant `DEFAULT_AVATAR = "default"`. Choosing avatars is left to CON-20.
-- **Roster size.** The roster is capped at 50 members to bound the input. The README gives no limit.
-- **Secrets are hashed as received, not trimmed.** This matches how the group password works today; login compares the raw value.
-- **Comparison rules.** Comparing the passphrase with the password is exact and case-sensitive. Member names keep the case the user typed; only the duplicate check ignores case.
-- **List response.** `GET /api/groups` keeps its current shape.
-- **Group detail.** `GET /api/groups/{name}` keeps `memberIds` and does not add names.
-- **Admin rights.** The creator is just one name in the roster and gets no special flag (README "Group creator").
-- **Frontend.** No frontend change is needed now. `validators.ts` already applies the same strength rules.
+
+- After create, "enters the group" means landing on `/page/select-user/:groupId` with a valid JWT, the same as after a join. That screen still shows a hardcoded roster until CON-20 lands. That is acceptable for this issue.
+- The plain-text 400 and 409 messages from the server are safe to show verbatim. CON-17 tests confirm they never contain the submitted secrets.
+- No live "name taken" check while typing. `groupExistsValidator` flags missing groups, not taken ones. A duplicate name shows up as the inline 409 error on submit.
+- No "confirm passphrase" fields. This follows the README's minimal-input principle.
+- Headless Karma uses Playwright's Chromium: `CHROME_BIN=~/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome`. CI or other machines need Chrome or Chromium available through `CHROME_BIN`.
+- No backend code changes and no database migrations are needed.
 
 ## Risks
-- **V9 deletes all groups, members and events in every environment where it runs.** It is safe only because there is no production data yet. Confirm this before merging.
-- **The automated tests cannot prove the DB rollback.** They show the annotation is present and that exceptions propagate. The real rollback depends on the transaction manager bean and the manual check.
-- **`MyExceptionHandler` returns exception messages to clients.** Every insert path must catch and sanitize DB exceptions, or hashes could leak through "Failing row" details.
-- **`GetGroupDTO` also feeds the list endpoint.** Adding `members` to it could change that response; the Phase 2 choice of `@JsonInclude`, an empty list or a subclass handles this.
-- **BCrypt cost.** Two BCrypt hashes per create add roughly 100–200 ms. That is acceptable, but rate limiting on this public endpoint is not covered here.
 
-## Left to other issues
-- **CON-18:** wiring the create-group dialog, including the passphrase and roster inputs.
-- **CON-19:** the Admin API and Admin page, including verifying, changing and resetting the admin passphrase.
-- **CON-20:** creating members after the group exists, a roster API with names (group detail returns only `memberIds` for now), member selection screens and avatar choice.
-- **CON-21 and CON-22:** per-group authorization, and rate limiting for login and create.
-- **CON-23:** group history. The hook point is in `GroupService.createGroup`, after the member inserts and inside the transaction.
+- **Karma setup:** the test target has never been used. Global styles such as Font Awesome Pro and ag-grid CSS must resolve from `node_modules`. Headless Chromium may need `--no-sandbox`. If it does, add a minimal `karma.conf.js` with a `ChromeHeadlessNoSandbox` custom launcher and reference it from `angular.json`. Keep that change in Phase 1.
+- **Create succeeds but login fails** (network error, or future rate limiting from CON-22): the group exists, but the user is not signed in. This is mitigated by the explicit message and by disabling resubmission.
+- **Secrets in transit:** the passwords are sent as plain JSON. Confidentiality depends on HTTPS at deployment (CON-15). The UI should not add any logging.
+- **DialogRef swap:** the change from CDK `DialogRef` to `MatDialogRef` could affect other code that relies on the old injection. Only this component uses it, so the risk is low.
+
+## Deferred to other issues
+
+- **CON-37:** styling and mobile-responsive layout of the dialog, including the member list.
+- **CON-20:** the select-user screen showing the real roster (members returned by the API).
+- **CON-11:** persisting the group and member identity in local storage beyond the existing JWT.
+- **CON-22:** rate limiting and brute-force protection on create and login.
+- **CON-19:** changing the passphrase or members after creation (Admin page).
+- **CON-23:** writing a "group created" entry to the group history.
+- **CON-21:** per-group authorization hardening.
