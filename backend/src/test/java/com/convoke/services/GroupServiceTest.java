@@ -97,8 +97,12 @@ class GroupServiceTest {
 
     @Test
     void rejectsNonAsciiLetterAndDigit() {
-        assertThrows(ResponseStatusException.class,
-                () -> groupService.validateSecret("パスワード１", "Group password"));
+        // 8 chars, 24 bytes: passes the required/length/bytes checks so the
+        // ASCII letter-and-digit rule is the branch that fires.
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.validateSecret("パスワード１２３", "Group password"));
+
+        assertTrue(ex.getReason() != null && ex.getReason().contains("letter"));
     }
 
     @Test

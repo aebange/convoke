@@ -54,7 +54,44 @@ Seed with `node scripts/seed.mjs --sql` (or `node scripts/seed.mjs` with the bac
 Use a fresh, unique group name for each create test (e.g. `QA-CON17-01`) so runs are repeatable.
 All examples below use `B=http://localhost:8080`.
 
-## 4. Automated tests
+## 4. End-user perspective (UI)
+
+The new inputs have **no UI yet** — wiring the create-group dialog is CON-18. The dialog today
+collects only a group name and a password, and its Continue button just closes the dialog: no HTTP
+call is made (`create-group-dialog.component.ts`). So the "user" of this change today is any HTTP
+client (curl, Postman, the seed script); sections 6–8 exercise the exact contract that CON-18 will
+call.
+
+### What you can verify in the browser today
+
+1. Open `http://localhost:8080/`.
+2. **Create dialog is unchanged** — click "Create new group". Expect the dialog with only the
+   name and password fields. With DevTools → Network open, click Continue: the dialog closes and
+   **no** request to `/api/groups/create` appears (the dialog is still a placeholder).
+3. **Join flow is unchanged** — run the UI steps in
+   [`TESTING_CON-16.md`](./TESTING_CON-16.md) §4 (unknown group locks the password field,
+   case-insensitive name check, password hints, wrong-password error, success navigates to member
+   selection). Nothing in this change may alter that behavior.
+
+### User journey once CON-18 lands (re-test then, not now)
+
+This is the end-to-end procedure a real user will follow against this backend:
+
+1. Welcome page → "Create new group".
+2. **Group name** — inline availability via `check-name` flags taken names case-insensitively;
+   invalid characters and >50 chars are rejected inline.
+3. **Group password** — the client hints (min 8, letter + number) mirror the backend rules; the
+   raw value is sent untrimmed (the backend hashes exactly what the user typed).
+4. **Admin passphrase** (with confirmation) — must differ from the group password; submitting an
+   equal one surfaces the 400 message from V-13.
+5. **Member names** (including your own) — at least one required; leading/trailing spaces are
+   trimmed; `Bob` and `bob` are the same member; the roster caps at 50.
+6. **Submit** — 201; the UI proceeds into the group. The response carries the roster but never
+   the passphrase or any hash, and the app must not persist the passphrase client-side.
+7. **Failure UX** — a taken name shows the 409 message; every other rejected input shows the
+   matching message from the section 6 matrix.
+
+## 5. Automated tests
 
 ```bash
 mvn -pl backend -am test
@@ -77,9 +114,9 @@ Expected: **49 tests, 0 failures** (`GroupServiceTest` = 31, `AuthControllerTest
 | 201 + `members[0].displayName`; no `adminPassphrase`/`adminPassphraseHash`/`passwordHash` | `AuthControllerTest` | Response shape |
 
 > The automated suite does **not** touch a real database, so it cannot prove physical rollback or
-> the stored hash format. Sections 6 and 7 cover those.
+> the stored hash format. Sections 7 and 8 cover those.
 
-## 5. Validation matrix (API)
+## 6. Validation matrix (API)
 
 Each case posts to `/api/groups/create`. Use valid values for the fields not under test:
 `name="QA-CON17-V"`, `password="secret123"`, `adminPassphrase="admin4567"`, `memberNames=["Ana"]`.
@@ -93,7 +130,7 @@ Each case posts to `/api/groups/create`. Use valid values for the fields not und
 | V-05 | `password` = `"short1"` (6) | 400 `Group password must be at least 8 characters` |
 | V-06 | `password` = `"abcdefgh"` (no digit) | 400 `Group password must contain at least one letter and one number` |
 | V-07 | `password` = `"12345678"` (no letter) | 400 same message |
-| V-08 | `password` = `"パスワード１"` (no ASCII letter/digit) | 400 same message |
+| V-08 | `password` = `"パスワード１２３"` (8 chars, no ASCII letter/digit) | 400 same message |
 | V-09 | `password` = 73 ASCII bytes (`"a"*72 + "1"`) | 400 `Group password must be 72 bytes or fewer` |
 | V-10 | `password` boundary = `"a"*71 + "1"` (72 bytes) | 201 (valid) |
 | V-11 | Omit `adminPassphrase` | 400 `Admin passphrase is required` |
@@ -107,12 +144,17 @@ Each case posts to `/api/groups/create`. Use valid values for the fields not und
 | V-19 | exactly 50 distinct member names | 201 |
 | V-20 | member name of exactly 50 chars | 201 |
 | V-21 | malformed JSON body | 400 `Request body is missing or malformed` |
+| V-22 | `name` = exactly 50 valid chars (boundary) | 201 |
 
 Error bodies come from `ExceptionController`; assert the HTTP status and that the reason contains
 the quoted text. For V-04…V-09 and V-12, also assert the body does **not** contain the submitted
 secret.
 
-## 6. Functional and security procedures
+Rule order for secrets is required → min length → max bytes → ASCII letter+digit, so an example must
+pass the earlier rules to prove a later one (a 6-char non-ASCII secret would fail with the
+min-length message, not the letter+number message).
+
+## 7. Functional and security procedures
 
 ### TC-CREATE-01 — Happy path
 
@@ -176,10 +218,11 @@ Expect `clean`.
 ### TC-SEC-03 — No secrets in logs
 
 ```bash
-grep -E 'secret123|admin4567' /tmp/convoke-con17.log && echo LEAK || echo "no secrets in log"
+# <backend-log> = the backend's console output, or wherever logback writes (see logback.xml)
+grep -E 'secret123|admin4567' <backend-log> && echo LEAK || echo "no secrets in log"
 ```
 
-(Adjust the log path to however you started the backend.) Expect no matches.
+Expect no matches.
 
 ### TC-DETAIL-01 — Members appear in group detail
 
@@ -202,7 +245,7 @@ curl -s $B/api/groups -H "Authorization: Bearer $TOKEN"
 Expect each group to have `id`, `name`, `createdAt` and **no** `members` key (the field is
 `@JsonInclude(NON_NULL)` and `getGroups()` leaves it null).
 
-## 7. Transaction / rollback procedure
+## 8. Transaction / rollback procedure
 
 Proves the group row and member rows commit or roll back together against a real database.
 
@@ -240,7 +283,7 @@ psql -U convoke_user -d convoke_db -h localhost -c \
   "set search_path to convoke_db; drop trigger trg_fail_named_member on members; drop function fail_named_member();"
 ```
 
-## 8. Migration and seed procedure
+## 9. Migration and seed procedure
 
 ```bash
 # Schema at V9
@@ -265,7 +308,7 @@ has the members listed in section 3. Re-running `--sql` must remain safe (it del
 `--sql` also fails fast if a scenario is missing `passwordHash`, `adminPassphraseHash`,
 `adminPassphrase`, or a non-empty, case-insensitively unique `members` list.
 
-## 9. Regression checks
+## 10. Regression checks
 
 | Check | Command | Expected |
 |---|---|---|
@@ -274,29 +317,29 @@ has the members listed in section 3. Re-running `--sql` must remain safe (it del
 | check-name public | `GET /api/groups/check-name?name=MIKES-FRIENDS` | `exists:true` |
 | Existing group detail | `GET /api/groups/MIKES-FRIENDS` with token | 200, `memberIds` present |
 
-## 10. Exit criteria
+## 11. Exit criteria
 
 - `mvn -pl backend -am test` is green (49 tests).
-- All validation-matrix rows (V-01…V-21) return the expected status and reason.
+- All validation-matrix rows (V-01…V-22) return the expected status and reason.
 - TC-CREATE-01/02/03, TC-SEC-01/02/03, TC-DETAIL-01, TC-LIST-01 pass.
-- Section 7 leaves 0 group rows and 0 member rows after the forced failure.
-- Section 8 shows V9 applied and both seed modes succeed.
+- Section 8 leaves 0 group rows and 0 member rows after the forced failure.
+- Section 9 shows V9 applied and both seed modes succeed.
 
-## 11. Cleanup
+## 12. Cleanup
 
 ```bash
 psql -U convoke_user -d convoke_db -h localhost -c \
   "delete from convoke_db.groups where name like 'QA-CON17-%';"
 ```
 
-Delete any trigger/function if a rollback test was interrupted (section 7, step 4). Stop the backend
+Delete any trigger/function if a rollback test was interrupted (section 8, step 4). Stop the backend
 with Ctrl-C.
 
-## 12. Traceability
+## 13. Traceability
 
 | Acceptance criterion | Covered by |
 |---|---|
-| Requires name, group password, admin passphrase, ≥1 member | V-01…V-21, TC-CREATE-01 |
+| Requires name, group password, admin passphrase, ≥1 member | V-01…V-22, TC-CREATE-01 |
 | Passphrase stored hashed, never returned | TC-SEC-01/02/03, `AuthControllerTest`, `CreateGroupDTO.toString` test |
 | Initial members persisted and returned with group detail | TC-CREATE-01, TC-DETAIL-01, `GroupServiceTest` happy path |
-| Single transaction | Section 7, `@Transactional` reflection test |
+| Single transaction | Section 8, `@Transactional` reflection test |
