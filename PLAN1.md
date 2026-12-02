@@ -187,3 +187,19 @@ Added to `create-group-dialog.component.spec.ts`. Use the real `GroupService` an
 - **CON-19:** changing the passphrase or members after creation (Admin page).
 - **CON-23:** writing a "group created" entry to the group history.
 - **CON-21:** per-group authorization hardening.
+
+## Addendum (post-review redesign)
+
+After review, two UX issues were corrected:
+
+1. **Icon-driven inputs.** The create dialog now matches the "Enter Group Name" dialog: status
+   spinner/check/x icons in each `matSuffix`, hover/tap popovers, `ShowOnDirtyErrorStateMatcher`,
+   responsive touch-only/inline-error flags, and a live group-name availability check
+   (`groupNameAvailable`, added to `utilities/validators.ts`) against `/api/groups/check-name`.
+2. **Member roster simplified.** The dynamic `FormArray` was removed. The dialog collects a single
+   "Your Name" field and sends it as the one-member initial roster (`memberNames: [yourName]`),
+   satisfying CON-17's "at least one member" rule. Adding the rest of the roster moves to the
+   follow-up member-selection page, tracked by CON-20. This is an explicit deviation from the
+   original Phase 2 wording, which called for the full roster in the dialog.
+
+Frontend tests updated to 27 (fakeAsync for the debounced availability check). Backend untouched.

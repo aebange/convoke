@@ -1,4 +1,4 @@
-import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {ComponentFixture, fakeAsync, TestBed, tick} from '@angular/core/testing';
 import {ReactiveFormsModule} from '@angular/forms';
 import {HttpTestingController, HttpClientTestingModule} from '@angular/common/http/testing';
 import {MatDialogRef} from '@angular/material/dialog';
@@ -12,6 +12,8 @@ import {CreateGroupDialogComponent} from './create-group-dialog.component';
 import {environment} from '../../../environments/environment';
 import {GroupDetail} from '../../models/groups/group.models';
 
+const NAME_CHECK_DEBOUNCE_MS = 400;
+
 describe('CreateGroupDialogComponent', () => {
   let fixture: ComponentFixture<CreateGroupDialogComponent>;
   let component: CreateGroupDialogComponent;
@@ -21,6 +23,7 @@ describe('CreateGroupDialogComponent', () => {
 
   const createUrl = `${environment.baseUrl}/api/groups/create`;
   const loginUrl = `${environment.baseUrl}/api/auth/login`;
+  const checkNameUrl = `${environment.baseUrl}/api/groups/check-name`;
 
   const createdGroup = (): GroupDetail => ({
     id: 42,
@@ -69,11 +72,24 @@ describe('CreateGroupDialogComponent', () => {
     localStorage.removeItem('convoke.jwt');
   });
 
+  function setGroupName(value: string, exists = false): void {
+    component.groupNameControl.setValue(value);
+    tick(NAME_CHECK_DEBOUNCE_MS);
+    httpMock.match(req => req.url === checkNameUrl).forEach(req => req.flush({
+      name: value,
+      exists,
+      available: !exists,
+      message: exists ? 'Taken' : 'Available'
+    }));
+    tick();
+    fixture.detectChanges();
+  }
+
   function fillValidForm(): void {
-    component.groupForm.get('groupName')?.setValue('MIKES-FRIENDS');
-    component.groupForm.get('groupPassword')?.setValue('password1');
-    component.groupForm.get('adminPassphrase')?.setValue('adminpass1');
-    component.memberNames.at(0).setValue('Mike');
+    setGroupName('MIKES-FRIENDS');
+    component.groupPasswordControl.setValue('password1');
+    component.adminPassphraseControl.setValue('adminpass1');
+    component.yourNameControl.setValue('Mike');
     fixture.detectChanges();
   }
 
@@ -83,88 +99,107 @@ describe('CreateGroupDialogComponent', () => {
       .nativeElement as HTMLButtonElement;
   }
 
-  // ---- Phase 2: form collection and validation ----
+  // ---- Form collection and validation ----
 
-  it('is invalid with the submit button disabled until every field is filled', () => {
+  it('is invalid with the submit button disabled initially', fakeAsync(() => {
     expect(component.groupForm.valid).toBeFalse();
     expect(submitButton().disabled).toBeTrue();
+  }));
 
-    component.groupForm.get('groupName')?.setValue('MIKES-FRIENDS');
-    component.groupForm.get('groupPassword')?.setValue('password1');
-    component.groupForm.get('adminPassphrase')?.setValue('adminpass1');
+  it('stays invalid until the name, password, passphrase and your name are filled', fakeAsync(() => {
+    setGroupName('MIKES-FRIENDS');
+    component.groupPasswordControl.setValue('password1');
+    component.adminPassphraseControl.setValue('adminpass1');
     fixture.detectChanges();
 
     expect(component.groupForm.valid).toBeFalse();
     expect(submitButton().disabled).toBeTrue();
 
-    component.memberNames.at(0).setValue('Mike');
+    component.yourNameControl.setValue('Mike');
     fixture.detectChanges();
 
     expect(component.groupForm.valid).toBeTrue();
     expect(submitButton().disabled).toBeFalse();
-  });
+  }));
 
-  it('is invalid when the admin passphrase equals the group password', () => {
-    fillValidForm();
+  it('checks group-name availability as you type', fakeAsync(() => {
+    setGroupName('MIKES-FRIENDS');
 
-    component.groupForm.get('adminPassphrase')?.setValue('password1');
+    expect(component.groupNameStatus).toBe('valid');
+    expect(component.groupNameStatusMessage).toBe('Group name is available');
+  }));
+
+  it('is invalid when the group name is already taken', fakeAsync(() => {
+    setGroupName('MIKES-FRIENDS', true);
+
+    expect(component.groupNameControl.hasError('groupNameTaken')).toBeTrue();
+    expect(component.groupNameStatus).toBe('invalid');
+    expect(component.groupNameStatusMessage).toBe('That group name is already taken');
+  }));
+
+  it('reports a failed availability check and allows a retry', fakeAsync(() => {
+    component.groupNameControl.setValue('MIKES-FRIENDS');
+    tick(NAME_CHECK_DEBOUNCE_MS);
+    httpMock.expectOne(req => req.url === checkNameUrl).flush('boom', {status: 500, statusText: 'Server Error'});
+    tick();
+    fixture.detectChanges();
+
+    expect(component.groupNameControl.hasError('checkFailed')).toBeTrue();
+    expect(component.groupNameStatus).toBe('invalid');
+    expect(component.groupNameStatusMessage).toContain('Could not verify');
+  }));
+
+  it('is invalid when the admin passphrase equals the group password', fakeAsync(() => {
+    setGroupName('MIKES-FRIENDS');
+    component.groupPasswordControl.setValue('password1');
+    component.adminPassphraseControl.setValue('password1');
+    component.yourNameControl.setValue('Mike');
     fixture.detectChanges();
 
     expect(component.groupForm.hasError('passphraseMatchesPassword')).toBeTrue();
+    expect(component.passphraseStatus).toBe('invalid');
+    expect(component.passphraseStatusMessage)
+      .toBe('Admin passphrase must be different from the group password');
     expect(component.groupForm.valid).toBeFalse();
-    expect(fixture.nativeElement.textContent)
-      .toContain('Admin passphrase must be different from the group password');
-  });
+  }));
 
-  it('is invalid when member names differ only by case and whitespace', () => {
-    fillValidForm();
-
-    component.memberNames.at(0).setValue('Ana');
-    component.addMember();
-    component.memberNames.at(1).setValue(' ana ');
+  it('is invalid when your name is only whitespace', fakeAsync(() => {
+    setGroupName('MIKES-FRIENDS');
+    component.groupPasswordControl.setValue('password1');
+    component.adminPassphraseControl.setValue('adminpass1');
+    component.yourNameControl.setValue('   ');
     fixture.detectChanges();
 
-    expect(component.groupForm.hasError('duplicateMemberNames')).toBeTrue();
+    expect(component.yourNameControl.hasError('blank')).toBeTrue();
     expect(component.groupForm.valid).toBeFalse();
-  });
+  }));
 
-  it('adds member rows and never removes the last one', () => {
-    expect(component.memberNames.length).toBe(1);
-
-    component.addMember();
-    expect(component.memberNames.length).toBe(2);
-
-    component.removeMember(0);
-    expect(component.memberNames.length).toBe(1);
-
-    component.removeMember(0);
-    expect(component.memberNames.length).toBe(1);
-  });
-
-  it('enables the submit button when every field is valid', () => {
+  it('enables the submit button when every field is valid', fakeAsync(() => {
     fillValidForm();
 
     expect(component.groupForm.valid).toBeTrue();
+    expect(component.canSubmit).toBeTrue();
     expect(submitButton().disabled).toBeFalse();
-  });
+    expect(component.passwordStatus).toBe('valid');
+    expect(component.passphraseStatus).toBe('valid');
+    expect(component.yourNameStatus).toBe('valid');
+  }));
 
-  it('closes the dialog when Cancel is clicked', () => {
+  it('closes the dialog when Cancel is clicked', fakeAsync(() => {
     const cancel = fixture.debugElement.query(By.css('[data-testid="create-group-cancel"]'));
 
     cancel.triggerEventHandler('click', null);
 
     expect(dialogRef.close).toHaveBeenCalled();
-  });
+  }));
 
-  // ---- Phase 3: submission, entry, and error handling ----
+  // ---- Submission, entry, and error handling ----
 
-  it('POSTs the create request with trimmed name and member names', () => {
-    component.groupForm.get('groupName')?.setValue('MIKES-FRIENDS');
-    component.groupForm.get('groupPassword')?.setValue('password1');
-    component.groupForm.get('adminPassphrase')?.setValue('adminpass1');
-    component.memberNames.at(0).setValue(' Mike ');
-    component.addMember();
-    component.memberNames.at(1).setValue(' Sarah ');
+  it('POSTs the create request with the trimmed your-name as the roster', fakeAsync(() => {
+    setGroupName('MIKES-FRIENDS');
+    component.groupPasswordControl.setValue('password1');
+    component.adminPassphraseControl.setValue('adminpass1');
+    component.yourNameControl.setValue(' Mike ');
     fixture.detectChanges();
 
     component.continueClicked();
@@ -175,14 +210,14 @@ describe('CreateGroupDialogComponent', () => {
       name: 'MIKES-FRIENDS',
       password: 'password1',
       adminPassphrase: 'adminpass1',
-      memberNames: ['Mike', 'Sarah']
+      memberNames: ['Mike']
     });
 
     req.flush(createdGroup());
     httpMock.expectOne(loginUrl).flush(loginResponse());
-  });
+  }));
 
-  it('sends only one create request when submitted twice', () => {
+  it('sends only one create request when submitted twice', fakeAsync(() => {
     fillValidForm();
 
     component.continueClicked();
@@ -193,9 +228,9 @@ describe('CreateGroupDialogComponent', () => {
 
     requests[0].flush(createdGroup());
     httpMock.expectOne(loginUrl).flush(loginResponse());
-  });
+  }));
 
-  it('on success logs in, stores the token, closes and enters the group', () => {
+  it('on success logs in, stores the token, closes and enters the group', fakeAsync(() => {
     fillValidForm();
 
     component.continueClicked();
@@ -212,9 +247,9 @@ describe('CreateGroupDialogComponent', () => {
     expect(component.submitting).toBeFalse();
     expect(dialogRef.close).toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(['page/select-user', 42]);
-  });
+  }));
 
-  it('shows the server message on a duplicate group name (409) and does not log in', () => {
+  it('shows the server message on a duplicate group name (409) and does not log in', fakeAsync(() => {
     fillValidForm();
 
     component.continueClicked();
@@ -232,9 +267,9 @@ describe('CreateGroupDialogComponent', () => {
     expect(errorEl.nativeElement.textContent).toContain('A group with that name already exists');
     expect(dialogRef.close).not.toHaveBeenCalled();
     expect(router.navigate).not.toHaveBeenCalled();
-  });
+  }));
 
-  it('shows the server message on a validation failure (400)', () => {
+  it('shows the server message on a validation failure (400)', fakeAsync(() => {
     fillValidForm();
 
     component.continueClicked();
@@ -245,9 +280,9 @@ describe('CreateGroupDialogComponent', () => {
     fixture.detectChanges();
 
     expect(component.createError).toBe('Group password must be at least 8 characters');
-  });
+  }));
 
-  it('shows a generic message on a server error', () => {
+  it('shows a generic message on a server error', fakeAsync(() => {
     fillValidForm();
 
     component.continueClicked();
@@ -255,9 +290,9 @@ describe('CreateGroupDialogComponent', () => {
     fixture.detectChanges();
 
     expect(component.createError).toBe('Something went wrong. Please try again.');
-  });
+  }));
 
-  it('shows a generic message on a network error', () => {
+  it('shows a generic message on a network error', fakeAsync(() => {
     fillValidForm();
 
     component.continueClicked();
@@ -265,9 +300,9 @@ describe('CreateGroupDialogComponent', () => {
     fixture.detectChanges();
 
     expect(component.createError).toBe('Something went wrong. Please try again.');
-  });
+  }));
 
-  it('explains a successful create with a failed sign-in and disables resubmission', () => {
+  it('explains a successful create with a failed sign-in and disables resubmission', fakeAsync(() => {
     fillValidForm();
 
     component.continueClicked();
@@ -281,9 +316,9 @@ describe('CreateGroupDialogComponent', () => {
     expect(submitButton().disabled).toBeTrue();
     expect(dialogRef.close).not.toHaveBeenCalled();
     expect(router.navigate).not.toHaveBeenCalled();
-  });
+  }));
 
-  it('never logs the password or admin passphrase', () => {
+  it('never logs the password or admin passphrase', fakeAsync(() => {
     const logSpy = spyOn(console, 'log');
     const errorSpy = spyOn(console, 'error');
 
@@ -298,9 +333,9 @@ describe('CreateGroupDialogComponent', () => {
 
     expect(logged).not.toContain('password1');
     expect(logged).not.toContain('adminpass1');
-  });
+  }));
 
-  it('never logs the password or admin passphrase on a failure', () => {
+  it('never logs the password or admin passphrase on a failure', fakeAsync(() => {
     const logSpy = spyOn(console, 'log');
     const errorSpy = spyOn(console, 'error');
 
@@ -318,5 +353,5 @@ describe('CreateGroupDialogComponent', () => {
 
     expect(logged).not.toContain('password1');
     expect(logged).not.toContain('adminpass1');
-  });
+  }));
 });

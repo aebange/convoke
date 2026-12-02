@@ -19,8 +19,7 @@
 
     <!-- Subtitle -->
     <span class="text-primary-100 text-center">
-      Pick a group name, a group password, an admin passphrase, and the names of the people
-      who will be in the group.
+      Pick a group name, a group password, an admin passphrase, and your own name.
     </span>
 
     <!-- Form Fields -->
@@ -28,112 +27,233 @@
       <form autocomplete="off" class="flex flex-col w-full" [formGroup]="this.groupForm">
 
         <!-- Group Name Field -->
-        <mat-form-field appearance="outline" floatLabel="always" >
-          <mat-label class="!font-bold">NEW Group Name</mat-label>
-          <input matInput formControlName="groupName" placeholder="e.g. MIKES-FRIENDS">
-          <mat-error *ngIf="this.groupForm.get('groupName')?.hasError('required')">
-            Group name is required
-          </mat-error>
-          <mat-error *ngIf="this.groupForm.get('groupName')?.hasError('pattern')">
-            Use only letters, numbers, hyphens, and underscores
-          </mat-error>
-          <mat-error *ngIf="this.groupForm.get('groupName')?.hasError('maxlength')">
-            Group name must be 50 characters or fewer
-          </mat-error>
-        </mat-form-field>
+        <div class="relative" [class.mb-4]="showInlineErrors">
+          <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+            <mat-label class="!font-bold">NEW Group Name</mat-label>
+            <input matInput formControlName="groupName" placeholder="e.g. MIKES-FRIENDS" [errorStateMatcher]="errorStateMatcher">
 
-        <!-- Password Field -->
-        <mat-form-field appearance="outline" floatLabel="always" >
-          <mat-label class="!font-bold">NEW Group Password</mat-label>
-          <input matInput type="password" formControlName="groupPassword" placeholder="••••••••">
-          <mat-error *ngIf="this.groupForm.get('groupPassword')?.hasError('required')">
-            Group password is required
-          </mat-error>
-          <mat-error *ngIf="this.groupForm.get('groupPassword')?.hasError('passwordMinLength')">
-            Group password must be at least 8 characters
-          </mat-error>
-          <mat-error *ngIf="this.groupForm.get('groupPassword')?.hasError('passwordLetter')">
-            Group password must contain a letter
-          </mat-error>
-          <mat-error *ngIf="this.groupForm.get('groupPassword')?.hasError('passwordNumber')">
-            Group password must contain a number
-          </mat-error>
-          <mat-error *ngIf="this.groupForm.get('groupPassword')?.hasError('maxBytes')">
-            Group password is too long (max 72 bytes)
-          </mat-error>
-        </mat-form-field>
+            <mat-error *ngIf="showInlineErrors && groupNameControl.hasError('required')">Group name is required</mat-error>
+            <mat-error *ngIf="showInlineErrors && groupNameControl.hasError('maxlength')">Group name must be 50 characters or fewer</mat-error>
+            <mat-error *ngIf="showInlineErrors && groupNameControl.hasError('pattern')">Use letters, numbers, hyphens, or underscores</mat-error>
+            <mat-error *ngIf="showInlineErrors && groupNameControl.hasError('groupNameTaken')">That group name is already taken</mat-error>
+            <mat-error *ngIf="showInlineErrors && groupNameControl.hasError('checkFailed')">
+              Could not verify the group name.
+              <button type="button" class="underline font-semibold" (click)="retryGroupNameCheck()">Retry</button>
+            </mat-error>
+
+            <span matSuffix class="flex items-center">
+              <span class="flex items-center pr-4">
+                <mat-spinner *ngIf="groupNameStatus === 'pending'"
+                             diameter="18"
+                             class="group-name-status-spinner text-secondary"
+                             aria-label="Checking group name"></mat-spinner>
+
+                <button *ngIf="groupNameStatus === 'valid'"
+                        type="button"
+                        tabindex="-1"
+                        data-status-popover
+                        class="flex items-center bg-transparent border-0 p-0 m-0 text-secondary text-lg cursor-help"
+                        [attr.aria-label]="groupNameStatusMessage"
+                        [attr.aria-expanded]="isStatusPopoverVisible('groupName')"
+                        [attr.aria-describedby]="isStatusPopoverVisible('groupName') ? 'group-name-status-hint' : null"
+                        (pointerenter)="onStatusPointerEnter($event, 'groupName')"
+                        (pointerleave)="onStatusPointerLeave($event, 'groupName')"
+                        (pointerup)="onStatusPointerUp($event, 'groupName')">
+                  <i class="fa-solid fa-circle-check"></i>
+                </button>
+
+                <button *ngIf="groupNameStatus === 'invalid'"
+                        type="button"
+                        tabindex="-1"
+                        data-status-popover
+                        class="flex items-center bg-transparent border-0 p-0 m-0 text-red-500 text-lg cursor-pointer"
+                        [attr.aria-label]="groupNameStatusMessage"
+                        [attr.aria-expanded]="isStatusPopoverVisible('groupName')"
+                        [attr.aria-describedby]="isStatusPopoverVisible('groupName') ? 'group-name-status-hint' : null"
+                        (pointerenter)="onStatusPointerEnter($event, 'groupName')"
+                        (pointerleave)="onStatusPointerLeave($event, 'groupName')"
+                        (pointerup)="onStatusPointerUp($event, 'groupName')">
+                  <i class="fa-solid fa-circle-xmark"></i>
+                </button>
+              </span>
+            </span>
+          </mat-form-field>
+
+          <div *ngIf="isStatusPopoverVisible('groupName')"
+               id="group-name-status-hint"
+               data-status-popover
+               (pointerenter)="onPopoverPointerEnter($event)"
+               (pointerleave)="onPopoverPointerLeave($event, 'groupName')"
+               class="absolute right-4 bottom-full z-20 mb-1 max-w-[260px] rounded-md bg-white px-2.5 py-1.5 text-xs font-semibold text-primary shadow-lg">
+            {{ groupNameStatusMessage }}
+            <button *ngIf="groupNameControl.hasError('checkFailed')"
+                    type="button"
+                    class="ml-1 underline"
+                    (click)="retryGroupNameCheck()">Retry</button>
+          </div>
+        </div>
+
+        <!-- Group Password Field -->
+        <div class="relative" [class.mb-4]="showInlineErrors">
+          <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+            <mat-label class="!font-bold">NEW Group Password</mat-label>
+            <input matInput type="password" formControlName="groupPassword" placeholder="••••••••" [errorStateMatcher]="errorStateMatcher">
+
+            <mat-error *ngIf="showInlineErrors && groupPasswordControl.invalid">{{ passwordStatusMessage }}</mat-error>
+
+            <span matSuffix class="flex items-center">
+              <span class="flex items-center pr-4">
+                <button *ngIf="passwordStatus === 'valid'"
+                        type="button"
+                        tabindex="-1"
+                        data-status-popover
+                        class="flex items-center bg-transparent border-0 p-0 m-0 text-secondary text-lg cursor-help"
+                        [attr.aria-label]="passwordStatusMessage"
+                        [attr.aria-expanded]="isStatusPopoverVisible('groupPassword')"
+                        [attr.aria-describedby]="isStatusPopoverVisible('groupPassword') ? 'group-password-status-hint' : null"
+                        (pointerenter)="onStatusPointerEnter($event, 'groupPassword')"
+                        (pointerleave)="onStatusPointerLeave($event, 'groupPassword')"
+                        (pointerup)="onStatusPointerUp($event, 'groupPassword')">
+                  <i class="fa-solid fa-circle-check"></i>
+                </button>
+
+                <button *ngIf="passwordStatus === 'invalid'"
+                        type="button"
+                        tabindex="-1"
+                        data-status-popover
+                        class="flex items-center bg-transparent border-0 p-0 m-0 text-red-500 text-lg cursor-pointer"
+                        [attr.aria-label]="passwordStatusMessage"
+                        [attr.aria-expanded]="isStatusPopoverVisible('groupPassword')"
+                        [attr.aria-describedby]="isStatusPopoverVisible('groupPassword') ? 'group-password-status-hint' : null"
+                        (pointerenter)="onStatusPointerEnter($event, 'groupPassword')"
+                        (pointerleave)="onStatusPointerLeave($event, 'groupPassword')"
+                        (pointerup)="onStatusPointerUp($event, 'groupPassword')">
+                  <i class="fa-solid fa-circle-xmark"></i>
+                </button>
+              </span>
+            </span>
+          </mat-form-field>
+
+          <div *ngIf="isStatusPopoverVisible('groupPassword')"
+               id="group-password-status-hint"
+               data-status-popover
+               (pointerenter)="onPopoverPointerEnter($event)"
+               (pointerleave)="onPopoverPointerLeave($event, 'groupPassword')"
+               class="absolute right-4 bottom-full z-20 mb-1 max-w-[260px] rounded-md bg-white px-2.5 py-1.5 text-xs font-semibold text-primary shadow-lg">
+            {{ passwordStatusMessage }}
+          </div>
+        </div>
 
         <!-- Admin Passphrase Field -->
-        <mat-form-field appearance="outline" floatLabel="always" >
-          <mat-label class="!font-bold">NEW Admin Passphrase</mat-label>
-          <input matInput type="password" formControlName="adminPassphrase" placeholder="••••••••">
-          <mat-hint>Unlocks group settings only. Use something different from the group password.</mat-hint>
-          <mat-error *ngIf="this.groupForm.get('adminPassphrase')?.hasError('required')">
-            Admin passphrase is required
-          </mat-error>
-          <mat-error *ngIf="this.groupForm.get('adminPassphrase')?.hasError('passwordMinLength')">
-            Admin passphrase must be at least 8 characters
-          </mat-error>
-          <mat-error *ngIf="this.groupForm.get('adminPassphrase')?.hasError('passwordLetter')">
-            Admin passphrase must contain a letter
-          </mat-error>
-          <mat-error *ngIf="this.groupForm.get('adminPassphrase')?.hasError('passwordNumber')">
-            Admin passphrase must contain a number
-          </mat-error>
-          <mat-error *ngIf="this.groupForm.get('adminPassphrase')?.hasError('maxBytes')">
-            Admin passphrase is too long (max 72 bytes)
-          </mat-error>
-        </mat-form-field>
-        <mat-error *ngIf="this.groupForm.hasError('passphraseMatchesPassword')"
-                   class="self-start pl-4 mb-3">
-          Admin passphrase must be different from the group password
-        </mat-error>
+        <div class="relative" [class.mb-4]="showInlineErrors">
+          <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+            <mat-label class="!font-bold">NEW Admin Passphrase</mat-label>
+            <input matInput type="password" formControlName="adminPassphrase" placeholder="••••••••" [errorStateMatcher]="errorStateMatcher">
 
-        <!-- Member Roster -->
-        <div class="flex flex-col w-full gap-1" formArrayName="memberNames">
-          <span class="text-white font-bold mb-1">Who's in the group?</span>
-          <span class="text-primary-100 text-xs mb-2">
-            Add the names of the people expected to use the group, including your own.
-          </span>
+            <mat-hint>Unlocks group settings only.</mat-hint>
+            <mat-error *ngIf="showInlineErrors && adminPassphraseControl.invalid">{{ passphraseStatusMessage }}</mat-error>
 
-          <div *ngFor="let member of this.memberNames.controls; let i = index"
-               class="flex flex-row items-start gap-2 w-full">
-            <mat-form-field appearance="outline" floatLabel="always" class="flex-1">
-              <mat-label class="!font-bold">Member {{ i + 1 }} Name</mat-label>
-              <input matInput [formControlName]="i"
-                     [placeholder]="i === 0 ? 'Your name' : 'Member name'">
-              <mat-error *ngIf="member.hasError('required')">
-                Member name is required
-              </mat-error>
-              <mat-error *ngIf="member.hasError('blank')">
-                Member name cannot be blank
-              </mat-error>
-              <mat-error *ngIf="member.hasError('maxlength')">
-                Member name must be 50 characters or fewer
-              </mat-error>
-            </mat-form-field>
-            <button type="button"
-                    class="h-[56px] w-11 flex-shrink-0 rounded-md bg-secondary/25 text-white
-                           transition-all duration-300 disabled:opacity-25"
-                    [attr.aria-label]="'Remove member ' + (i + 1)"
-                    [disabled]="this.memberNames.length <= 1"
-                    (click)="this.removeMember(i)">
-              <i class="fa-solid fa-trash"></i>
-            </button>
+            <span matSuffix class="flex items-center">
+              <span class="flex items-center pr-4">
+                <button *ngIf="passphraseStatus === 'valid'"
+                        type="button"
+                        tabindex="-1"
+                        data-status-popover
+                        class="flex items-center bg-transparent border-0 p-0 m-0 text-secondary text-lg cursor-help"
+                        [attr.aria-label]="passphraseStatusMessage"
+                        [attr.aria-expanded]="isStatusPopoverVisible('adminPassphrase')"
+                        [attr.aria-describedby]="isStatusPopoverVisible('adminPassphrase') ? 'admin-passphrase-status-hint' : null"
+                        (pointerenter)="onStatusPointerEnter($event, 'adminPassphrase')"
+                        (pointerleave)="onStatusPointerLeave($event, 'adminPassphrase')"
+                        (pointerup)="onStatusPointerUp($event, 'adminPassphrase')">
+                  <i class="fa-solid fa-circle-check"></i>
+                </button>
+
+                <button *ngIf="passphraseStatus === 'invalid'"
+                        type="button"
+                        tabindex="-1"
+                        data-status-popover
+                        class="flex items-center bg-transparent border-0 p-0 m-0 text-red-500 text-lg cursor-pointer"
+                        [attr.aria-label]="passphraseStatusMessage"
+                        [attr.aria-expanded]="isStatusPopoverVisible('adminPassphrase')"
+                        [attr.aria-describedby]="isStatusPopoverVisible('adminPassphrase') ? 'admin-passphrase-status-hint' : null"
+                        (pointerenter)="onStatusPointerEnter($event, 'adminPassphrase')"
+                        (pointerleave)="onStatusPointerLeave($event, 'adminPassphrase')"
+                        (pointerup)="onStatusPointerUp($event, 'adminPassphrase')">
+                  <i class="fa-solid fa-circle-xmark"></i>
+                </button>
+              </span>
+            </span>
+          </mat-form-field>
+
+          <mat-error *ngIf="showInlineErrors && groupForm.hasError('passphraseMatchesPassword')"
+                     class="self-start pl-4 -mt-2 mb-2">
+            Admin passphrase must be different from the group password
+          </mat-error>
+
+          <div *ngIf="isStatusPopoverVisible('adminPassphrase')"
+               id="admin-passphrase-status-hint"
+               data-status-popover
+               (pointerenter)="onPopoverPointerEnter($event)"
+               (pointerleave)="onPopoverPointerLeave($event, 'adminPassphrase')"
+               class="absolute right-4 bottom-full z-20 mb-1 max-w-[260px] rounded-md bg-white px-2.5 py-1.5 text-xs font-semibold text-primary shadow-lg">
+            {{ passphraseStatusMessage }}
           </div>
-
-          <mat-error *ngIf="this.groupForm.hasError('duplicateMemberNames')">
-            Member names must be unique
-          </mat-error>
-
-          <button type="button"
-                  class="flex items-center justify-center gap-2 rounded-md border border-secondary
-                         text-secondary py-2 mt-1 transition-all duration-300"
-                  (click)="this.addMember()">
-            <i class="fa-solid fa-add"></i>
-            <span class="font-bold">Add member</span>
-          </button>
         </div>
+
+        <!-- Your Name Field -->
+        <div class="relative" [class.mb-4]="showInlineErrors">
+          <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+            <mat-label class="!font-bold">Your Name</mat-label>
+            <input matInput formControlName="yourName" placeholder="e.g. Mike" [errorStateMatcher]="errorStateMatcher">
+
+            <mat-hint>You can add the rest of the group on the next screen.</mat-hint>
+            <mat-error *ngIf="showInlineErrors && yourNameControl.invalid">{{ yourNameStatusMessage }}</mat-error>
+
+            <span matSuffix class="flex items-center">
+              <span class="flex items-center pr-4">
+                <button *ngIf="yourNameStatus === 'valid'"
+                        type="button"
+                        tabindex="-1"
+                        data-status-popover
+                        class="flex items-center bg-transparent border-0 p-0 m-0 text-secondary text-lg cursor-help"
+                        [attr.aria-label]="yourNameStatusMessage"
+                        [attr.aria-expanded]="isStatusPopoverVisible('yourName')"
+                        [attr.aria-describedby]="isStatusPopoverVisible('yourName') ? 'your-name-status-hint' : null"
+                        (pointerenter)="onStatusPointerEnter($event, 'yourName')"
+                        (pointerleave)="onStatusPointerLeave($event, 'yourName')"
+                        (pointerup)="onStatusPointerUp($event, 'yourName')">
+                  <i class="fa-solid fa-circle-check"></i>
+                </button>
+
+                <button *ngIf="yourNameStatus === 'invalid'"
+                        type="button"
+                        tabindex="-1"
+                        data-status-popover
+                        class="flex items-center bg-transparent border-0 p-0 m-0 text-red-500 text-lg cursor-pointer"
+                        [attr.aria-label]="yourNameStatusMessage"
+                        [attr.aria-expanded]="isStatusPopoverVisible('yourName')"
+                        [attr.aria-describedby]="isStatusPopoverVisible('yourName') ? 'your-name-status-hint' : null"
+                        (pointerenter)="onStatusPointerEnter($event, 'yourName')"
+                        (pointerleave)="onStatusPointerLeave($event, 'yourName')"
+                        (pointerup)="onStatusPointerUp($event, 'yourName')">
+                  <i class="fa-solid fa-circle-xmark"></i>
+                </button>
+              </span>
+            </span>
+          </mat-form-field>
+
+          <div *ngIf="isStatusPopoverVisible('yourName')"
+               id="your-name-status-hint"
+               data-status-popover
+               (pointerenter)="onPopoverPointerEnter($event)"
+               (pointerleave)="onPopoverPointerLeave($event, 'yourName')"
+               class="absolute right-4 bottom-full z-20 mb-1 max-w-[260px] rounded-md bg-white px-2.5 py-1.5 text-xs font-semibold text-primary shadow-lg">
+            {{ yourNameStatusMessage }}
+          </div>
+        </div>
+
+        <div class="sr-only" role="status" aria-live="polite">{{ statusAnnouncement }}</div>
 
       </form>
 
@@ -149,7 +269,7 @@
       <button class="flex transition-all duration-300 bg-secondary text-primary w-full flex-shrink-0 h-[56px]
           self-center rounded-md items-center justify-center
          gap-3 disabled:bg-secondary/25" data-testid="create-group-submit" (click)="this.continueClicked()"
-              [disabled]="!this.groupForm.valid || this.submitting || this.createdGroup">
+              [disabled]="!this.canSubmit">
         <mat-spinner *ngIf="this.submitting" diameter="20"></mat-spinner>
         <span *ngIf="!this.submitting" class="font-bold">Create NEW Group</span>
         <i *ngIf="!this.submitting" class="fa-solid fa-add"></i>

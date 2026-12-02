@@ -121,6 +121,29 @@ export function uniqueMemberNames(memberArrayName = 'memberNames'): ValidatorFn 
 }
 
 /**
+ * Verifies that the entered group name is still available (not taken) when creating a group.
+ * The check-name endpoint treats the lookup case-insensitively.
+ */
+export function groupNameAvailable(http: HttpClient): AsyncValidatorFn {
+  return (control: AbstractControl): Observable<ValidationErrors | null> => {
+    const raw = typeof control.value === 'string' ? control.value.trim() : '';
+
+    if (!raw || !GROUP_NAME_PATTERN.test(raw)) {
+      return of(null);
+    }
+
+    return timer(NAME_CHECK_DEBOUNCE_MS).pipe(
+      switchMap(() => http.get<GroupNameAvailability>(
+        `${environment.baseUrl}/api/groups/check-name`,
+        {params: {name: raw}}
+      )),
+      map((response: GroupNameAvailability) => response.exists ? {groupNameTaken: true} : null),
+      catchError(() => of({checkFailed: true}))
+    );
+  };
+}
+
+/**
  * Verifies that the entered group name exists (case-insensitively) before the password field
  * is unlocked. The endpoint treats the lookup case-insensitively.
  */

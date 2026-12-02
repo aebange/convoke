@@ -3,20 +3,24 @@
 Manual and automated test procedure for group creation from the welcome page.
 
 > **Scope:** the create-group dialog now collects a group name, group password, admin passphrase,
-> and member names, calls `POST /api/groups/create`, and on success signs the creator in and enters
-> the group. Out of scope (other issues): styling and mobile layout (CON-37), the real roster on the
-> member-selection screen (CON-20), client-side identity persistence beyond the JWT (CON-11),
-> create/login rate limiting (CON-22), the Admin page (CON-19), and group history (CON-23).
+> and the creator's own name, calls `POST /api/groups/create`, and on success signs the creator in
+> and enters the group. The rest of the member roster is added on the follow-up member-selection
+> screen (wired in CON-20). Out of scope (other issues): styling and mobile layout (CON-37), the
+> real roster on the member-selection screen (CON-20), client-side identity persistence beyond the
+> JWT (CON-11), create/login rate limiting (CON-22), the Admin page (CON-19), and group history
+> (CON-23).
 
 ## 1. Objectives
 
 Verify that:
 
-1. Submitting the dialog calls the create endpoint with name, group password, admin passphrase, and
-   member names.
-2. On success the user enters the group (JWT stored, navigated to member selection).
-3. On failure the dialog stays open and shows the error inline, without the global error dialog.
-4. Secrets are not logged by the client.
+1. The dialog uses the same icon-driven inputs as the join dialog (status icons, hover/tap popovers,
+   and a live group-name availability check).
+2. Submitting the dialog calls the create endpoint with name, group password, admin passphrase, and
+   the creator's name as the initial roster.
+3. On success the user enters the group (JWT stored, navigated to member selection).
+4. On failure the dialog stays open and shows the error inline, without the global error dialog.
+5. Secrets are not logged by the client.
 
 ## 2. Prerequisites
 
@@ -49,10 +53,11 @@ cd frontend
 CHROME_BIN=<path-to-chrome-or-chromium> npm run test:ci
 ```
 
-Expected: **24 tests, 0 failures.** The create-dialog spec covers field collection, the
-passphrase-vs-password and duplicate-member rules, the exact request body, the double-submit guard,
-the success path (login + token + navigation), and the 400/409/500/network/created-but-not-signed-in
-error messages.
+Expected: **27 tests, 0 failures.** The create-dialog spec covers field collection, the live
+group-name availability states (available / taken / check failed), the passphrase-vs-password rule,
+the exact request body (your name as the single-member roster), the double-submit guard, the success
+path (login + token + navigation), and the 400/409/500/network/created-but-not-signed-in error
+messages.
 
 Backend regression (unchanged by this issue):
 
@@ -66,11 +71,13 @@ mvn -pl backend -am test            # 49 tests
 
 1. Open `http://localhost:4200/` and click **Create new group**.
 2. Enter a unique group name (`QA-CON18-01`), a group password (`secret123`), an admin passphrase
-   (`admin4567`), and at least one member name (your own).
+   (`admin4567`), and your own name (`Mike`). Expect the status icons to turn green: the group name
+   shows a spinner then a green check because the name is available; the password and passphrase
+   show checks once they satisfy the rules.
 3. Open DevTools → Network, then click **Create NEW Group**.
 4. Expect:
    - One `POST /api/groups/create` with the body
-     `{"name":"QA-CON18-01","password":"secret123","adminPassphrase":"admin4567","memberNames":["..."]}`.
+     `{"name":"QA-CON18-01","password":"secret123","adminPassphrase":"admin4567","memberNames":["Mike"]}`.
    - The button shows a spinner while submitting.
    - On `201`, a `POST /api/auth/login` follows, and the dialog closes.
    - The app navigates to `/page/select-user/<groupId>`; `localStorage["convoke.jwt"]` is set.
@@ -95,7 +102,7 @@ mvn -pl backend -am test            # 49 tests
 
 ## 5. Exit criteria
 
-- `npm run test:ci` is green (24 tests); `mvn -pl backend -am test` is green (49 tests).
+- `npm run test:ci` is green (27 tests); `mvn -pl backend -am test` is green (49 tests).
 - `npm run build` and `mvn -Pprod clean package` succeed.
 - TC-CREATE-UI-01…04 behave as described.
 
@@ -114,7 +121,8 @@ Stop the backend and `npm start` with Ctrl-C.
 
 | Acceptance criterion | Covered by |
 |---|---|
-| Submitting calls the endpoint with name, group password, admin passphrase, member names | `create-group-dialog.component.spec.ts` (body test), TC-CREATE-UI-01 |
+| Submitting calls the endpoint with name, group password, admin passphrase, and the creator name | `create-group-dialog.component.spec.ts` (body test), TC-CREATE-UI-01 |
 | On success the user enters the group | `create-group-dialog.component.spec.ts` (login/token/navigate test), TC-CREATE-UI-01 |
 | On failure the dialog shows the error | `create-group-dialog.component.spec.ts` (400/409/500/network/sign-in-failed tests), TC-CREATE-UI-02 |
+| Icon-driven inputs with live availability check | `create-group-dialog.component.spec.ts` (availability available/taken/failed tests), TC-CREATE-UI-01 |
 | Secrets are not logged by the client | `create-group-dialog.component.spec.ts` (console-spy tests), TC-CREATE-UI-04 |
