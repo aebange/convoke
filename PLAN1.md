@@ -95,6 +95,14 @@ Branch: `con-18-wire-create-group-dialog`
 - `npm run test:ci` and `npm run build` pass.
 - Opening the dialog from the welcome page at runtime works, and Cancel closes it.
 
+**Status: DONE.** Tests: frontend 14/14 passing; dev build passes.
+- Corrections applied:
+  - Major: moved the group-level `passphraseMatchesPassword` error out of the admin-passphrase `mat-form-field` (a child control that is individually valid never renders its own `mat-error`), and added a spec assertion that the message renders.
+  - Minor: added a `maxBytes(72)` validator on both secrets and a 50-member cap in `addMember()` to mirror the backend.
+  - Minor: removed the unused `createMemberControl(value)` parameter, the redundant `updateValueAndValidity()` in `removeMember`, and the out-of-scope `mt-3` class.
+- Corrections rejected: none.
+- Note: the reviewer could not execute Karma (no Chrome in its sandbox); the 14 tests were run here headless with Playwright Chromium.
+
 ---
 
 ## Phase 3: Submit to the API, enter the group, show errors

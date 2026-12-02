@@ -1,6 +1,6 @@
 <div class="flex flex-col w-full h-full bg-primary p-10 relative">
   <!-- Cancel Button -->
-  <div class="flex gap-3 items-center absolute top-5 right-6" (click)="this.closeDialogClicked()">
+  <div class="flex gap-3 items-center absolute top-5 right-6" data-testid="create-group-cancel" (click)="this.closeDialogClicked()">
     <span class="text-white text-lg">Cancel</span>
     <i class="fa-solid fa-xmark-large text-white"></i>
   </div>
@@ -19,7 +19,8 @@
 
     <!-- Subtitle -->
     <span class="text-primary-100 text-center">
-      Enter a group name and password that your friends <span class="italic font-semibold">can probably remember.</span>
+      Pick a group name, a group password, an admin passphrase, and the names of the people
+      who will be in the group.
     </span>
 
     <!-- Form Fields -->
@@ -30,21 +31,116 @@
         <mat-form-field appearance="outline" floatLabel="always" >
           <mat-label class="!font-bold">NEW Group Name</mat-label>
           <input matInput formControlName="groupName" placeholder="e.g. MIKES-FRIENDS">
+          <mat-error *ngIf="this.groupForm.get('groupName')?.hasError('required')">
+            Group name is required
+          </mat-error>
+          <mat-error *ngIf="this.groupForm.get('groupName')?.hasError('pattern')">
+            Use only letters, numbers, hyphens, and underscores
+          </mat-error>
+          <mat-error *ngIf="this.groupForm.get('groupName')?.hasError('maxlength')">
+            Group name must be 50 characters or fewer
+          </mat-error>
         </mat-form-field>
-
 
         <!-- Password Field -->
         <mat-form-field appearance="outline" floatLabel="always" >
           <mat-label class="!font-bold">NEW Group Password</mat-label>
           <input matInput type="password" formControlName="groupPassword" placeholder="••••••••">
+          <mat-error *ngIf="this.groupForm.get('groupPassword')?.hasError('required')">
+            Group password is required
+          </mat-error>
+          <mat-error *ngIf="this.groupForm.get('groupPassword')?.hasError('passwordMinLength')">
+            Group password must be at least 8 characters
+          </mat-error>
+          <mat-error *ngIf="this.groupForm.get('groupPassword')?.hasError('passwordLetter')">
+            Group password must contain a letter
+          </mat-error>
+          <mat-error *ngIf="this.groupForm.get('groupPassword')?.hasError('passwordNumber')">
+            Group password must contain a number
+          </mat-error>
+          <mat-error *ngIf="this.groupForm.get('groupPassword')?.hasError('maxBytes')">
+            Group password is too long (max 72 bytes)
+          </mat-error>
         </mat-form-field>
+
+        <!-- Admin Passphrase Field -->
+        <mat-form-field appearance="outline" floatLabel="always" >
+          <mat-label class="!font-bold">NEW Admin Passphrase</mat-label>
+          <input matInput type="password" formControlName="adminPassphrase" placeholder="••••••••">
+          <mat-hint>Unlocks group settings only. Use something different from the group password.</mat-hint>
+          <mat-error *ngIf="this.groupForm.get('adminPassphrase')?.hasError('required')">
+            Admin passphrase is required
+          </mat-error>
+          <mat-error *ngIf="this.groupForm.get('adminPassphrase')?.hasError('passwordMinLength')">
+            Admin passphrase must be at least 8 characters
+          </mat-error>
+          <mat-error *ngIf="this.groupForm.get('adminPassphrase')?.hasError('passwordLetter')">
+            Admin passphrase must contain a letter
+          </mat-error>
+          <mat-error *ngIf="this.groupForm.get('adminPassphrase')?.hasError('passwordNumber')">
+            Admin passphrase must contain a number
+          </mat-error>
+          <mat-error *ngIf="this.groupForm.get('adminPassphrase')?.hasError('maxBytes')">
+            Admin passphrase is too long (max 72 bytes)
+          </mat-error>
+        </mat-form-field>
+        <mat-error *ngIf="this.groupForm.hasError('passphraseMatchesPassword')"
+                   class="self-start pl-4 mb-3">
+          Admin passphrase must be different from the group password
+        </mat-error>
+
+        <!-- Member Roster -->
+        <div class="flex flex-col w-full gap-1" formArrayName="memberNames">
+          <span class="text-white font-bold mb-1">Who's in the group?</span>
+          <span class="text-primary-100 text-xs mb-2">
+            Add the names of the people expected to use the group, including your own.
+          </span>
+
+          <div *ngFor="let member of this.memberNames.controls; let i = index"
+               class="flex flex-row items-start gap-2 w-full">
+            <mat-form-field appearance="outline" floatLabel="always" class="flex-1">
+              <mat-label class="!font-bold">Member {{ i + 1 }} Name</mat-label>
+              <input matInput [formControlName]="i"
+                     [placeholder]="i === 0 ? 'Your name' : 'Member name'">
+              <mat-error *ngIf="member.hasError('required')">
+                Member name is required
+              </mat-error>
+              <mat-error *ngIf="member.hasError('blank')">
+                Member name cannot be blank
+              </mat-error>
+              <mat-error *ngIf="member.hasError('maxlength')">
+                Member name must be 50 characters or fewer
+              </mat-error>
+            </mat-form-field>
+            <button type="button"
+                    class="h-[56px] w-11 flex-shrink-0 rounded-md bg-secondary/25 text-white
+                           transition-all duration-300 disabled:opacity-25"
+                    [attr.aria-label]="'Remove member ' + (i + 1)"
+                    [disabled]="this.memberNames.length <= 1"
+                    (click)="this.removeMember(i)">
+              <i class="fa-solid fa-trash"></i>
+            </button>
+          </div>
+
+          <mat-error *ngIf="this.groupForm.hasError('duplicateMemberNames')">
+            Member names must be unique
+          </mat-error>
+
+          <button type="button"
+                  class="flex items-center justify-center gap-2 rounded-md border border-secondary
+                         text-secondary py-2 mt-1 transition-all duration-300"
+                  (click)="this.addMember()">
+            <i class="fa-solid fa-add"></i>
+            <span class="font-bold">Add member</span>
+          </button>
+        </div>
 
       </form>
 
       <!-- Continue Button -->
       <button class="flex transition-all duration-300 bg-secondary text-primary w-full flex-shrink-0 h-[56px]
           self-center rounded-md items-center justify-center
-         gap-3 disabled:bg-secondary/25" (click)="this.continueClicked()" [disabled]="!this.groupForm.valid">
+         gap-3 disabled:bg-secondary/25" data-testid="create-group-submit" (click)="this.continueClicked()" [disabled]="!this.groupForm.valid">
         <span class="font-bold">Create NEW Group</span>
         <i class="fa-solid fa-add"></i>
       </button>
