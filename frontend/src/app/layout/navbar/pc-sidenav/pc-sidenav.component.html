@@ -1,1 +1,9 @@
-<p>pc-sidenav works!</p>
+<nav class="flex w-56 h-full flex-col gap-2 border-r border-border-primary bg-white p-5 text-primary">
+  <a [routerLink]="['/page', authService.groupId(), 'history']"
+     routerLinkActive="bg-primary text-white"
+     data-testid="desktop-history-link"
+     class="flex items-center gap-3 rounded-lg px-3 py-2 font-semibold transition-colors hover:bg-primary hover:text-white">
+    <i class="fa-solid fa-clock-rotate-left"></i>
+    <span>History</span>
+  </a>
+</nav>

@@ -1,0 +1,9 @@
+package com.convoke.models.history;
+
+/**
+ * Backend-defined action codes for the member-facing group activity history.
+ * Feature issues add the codes they emit; clients never supply raw action text.
+ */
+public enum GroupHistoryAction {
+    MEMBER_ADDED
+}

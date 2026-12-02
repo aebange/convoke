@@ -84,8 +84,6 @@ public class GroupService {
         GetGroupDTO group = mapRowToGetGroupDTO(rs);
         group.setMembers(insertMembers(group.getId(), memberNames));
 
-        // CON-23: record group-created history entry here
-
         return group;
     }
 

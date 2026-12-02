@@ -38,9 +38,11 @@ export class ErrorInterceptor implements HttpInterceptor {
     if (err.status < 200 || err.status >= 300) {
       // Login, group-name-check, and group-create errors are surfaced inline in the
       // relevant dialog, not in the global error dialog.
+      const requestPath = requestUrl.split('?')[0];
       const handledInline = requestUrl.includes('/api/auth/login')
         || requestUrl.includes('/api/groups/check-name')
-        || requestUrl.includes('/api/groups/create');
+        || requestUrl.includes('/api/groups/create')
+        || (requestPath.includes('/api/groups/') && requestPath.endsWith('/history'));
       return !handledInline;
     }
 

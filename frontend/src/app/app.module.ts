@@ -55,6 +55,7 @@ import { AppShellComponent } from './layout/app-shell/app-shell.component';
 import { MembersComponent } from './features/members/members.component';
 import { VotesComponent } from './features/votes/votes.component';
 import { ProfileComponent } from './features/profile/profile.component';
+import { HistoryComponent } from './features/history/history.component';
 
 // Set up the routes.  If no route is found, then take the user to the NotFoundComponent
 // NOTE:  The **ORDER** of these routes matters.  The NotFoundComponent should always be last
@@ -72,6 +73,7 @@ const appRoutes: Routes = [
       { path: 'events',  component: EventsComponent, data: { animation: 'events' } },
       { path: 'members', component: MembersComponent, data: { animation: 'members' } },
       { path: 'votes',   component: VotesComponent, data: { animation: 'votes' } },
+      { path: 'history', component: HistoryComponent, data: { animation: 'history' } },
       { path: 'profile', component: ProfileComponent, data: { animation: 'profile' } },
     ]
   },
@@ -104,6 +106,7 @@ const appRoutes: Routes = [
     AppShellComponent,
     MembersComponent,
     VotesComponent,
+    HistoryComponent,
     ProfileComponent,
   ],
   imports: [

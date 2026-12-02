@@ -13,6 +13,7 @@ describe('ErrorInterceptor', () => {
   const createUrl = `${environment.baseUrl}/api/groups/create`;
   const loginUrl = `${environment.baseUrl}/api/auth/login`;
   const checkNameUrl = `${environment.baseUrl}/api/groups/check-name`;
+  const historyUrl = `${environment.baseUrl}/api/groups/MyGroup/history`;
 
   beforeEach(() => {
     errorService = jasmine.createSpyObj<ErrorService>('ErrorService', ['addError']);
@@ -88,6 +89,14 @@ describe('ErrorInterceptor', () => {
     http.get(checkNameUrl).subscribe({error: () => undefined});
 
     httpMock.expectOne(checkNameUrl).flush('', {status: 500, statusText: 'Server Error'});
+
+    expect(errorService.addError).not.toHaveBeenCalled();
+  });
+
+  it('keeps group-history errors inline because the history view renders them', () => {
+    http.get(historyUrl).subscribe({error: () => undefined});
+
+    httpMock.expectOne(historyUrl).flush('', {status: 500, statusText: 'Server Error'});
 
     expect(errorService.addError).not.toHaveBeenCalled();
   });

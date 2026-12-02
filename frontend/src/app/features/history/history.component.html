@@ -1,0 +1,49 @@
+<div class="flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto">
+  <div class="flex flex-col gap-1">
+    <span class="text-3xl font-semibold text-primary tracking-tight">Group history</span>
+    <span class="text-primary text-sm tracking-wider">Everything that happens in your group, in one place.</span>
+  </div>
+
+  <ng-container *ngIf="state$ | async as state">
+    <div *ngIf="state.loading" data-testid="history-loading"
+         class="flex items-center justify-center gap-3 rounded-lg border border-primary bg-white p-6 text-primary">
+      <i class="fa-solid fa-circle-notch fa-spin"></i>
+      <span>Loading history...</span>
+    </div>
+
+    <div *ngIf="!state.loading && state.failed" data-testid="history-error"
+         class="flex flex-col items-start gap-3 rounded-lg border border-primary bg-white p-6 text-primary">
+      <span>Unable to load the group history.</span>
+      <button type="button" (click)="retry()"
+              class="rounded-lg bg-primary px-4 py-2 font-semibold text-white">
+        Try again
+      </button>
+    </div>
+
+    <div *ngIf="!state.loading && !state.failed && state.entries.length === 0" data-testid="history-empty"
+         class="flex flex-col gap-1 rounded-lg border border-dashed border-primary bg-white p-6 text-primary">
+      <span class="text-lg font-semibold">No activity yet.</span>
+      <span class="text-sm">Changes made in the group will appear here.</span>
+    </div>
+
+    <ol *ngIf="!state.loading && !state.failed && state.entries.length > 0" data-testid="history-list"
+        class="flex flex-col gap-3 w-full max-w-3xl">
+      <li *ngFor="let entry of state.entries; trackBy: trackById" data-testid="history-entry"
+          class="flex flex-col gap-2 rounded-lg border border-primary bg-white p-4 text-primary">
+        <div class="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+          <div class="flex flex-wrap items-baseline gap-2">
+            <span data-testid="history-actor" class="text-lg font-semibold">{{ entry.actorName }}</span>
+            <span data-testid="history-action">{{ actionLabel(entry.action) }}</span>
+          </div>
+          <time data-testid="history-timestamp" [attr.datetime]="entry.createdAt" class="text-sm text-gray-500">
+            {{ entry.createdAt | date: 'medium' }}
+          </time>
+        </div>
+
+        <p *ngIf="entry.details" data-testid="history-details" class="text-sm">
+          {{ entry.details }}
+        </p>
+      </li>
+    </ol>
+  </ng-container>
+</div>
