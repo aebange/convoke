@@ -79,10 +79,13 @@ export class AuthService {
       .post<LoginResponse>(`${environment.baseUrl}/api/auth/login`, {groupName, password})
       .pipe(
         tap((response: LoginResponse) => {
-          localStorage.setItem(TOKEN_KEY, response.token);
-          this.tokenSignal.set(response.token);
+          this.storeToken(response.token);
         })
       );
+  }
+
+  public adoptSession(response: LoginResponse): void {
+    this.storeToken(response.token);
   }
 
   public logout(): void {
@@ -92,6 +95,11 @@ export class AuthService {
 
   public getToken(): string | null {
     return this.tokenSignal();
+  }
+
+  private storeToken(token: string): void {
+    localStorage.setItem(TOKEN_KEY, token);
+    this.tokenSignal.set(token);
   }
 
   private hydrateFromStorage(): void {

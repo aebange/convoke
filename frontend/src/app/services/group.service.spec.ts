@@ -4,11 +4,17 @@ import {HttpErrorResponse} from '@angular/common/http';
 import {GroupService} from './group.service';
 import {environment} from '../../environments/environment';
 import {
+  AdminActionRequest,
+  AdminCreateMemberRequest,
+  ChangeAdminPassphraseRequest,
+  ChangeGroupPasswordRequest,
   CreateGroupRequest,
   CreateMemberRequest,
   GroupDetail,
-  GroupMember
+  GroupMember,
+  RenameGroupRequest
 } from '../models/groups/group.models';
+import {LoginResponse} from './auth.service';
 
 describe('GroupService', () => {
   let service: GroupService;
@@ -183,5 +189,108 @@ describe('GroupService', () => {
     );
 
     expect(errorResponse?.status).toBe(400);
+  });
+
+  it('verifies the admin passphrase with the encoded group URL', () => {
+    const request: AdminActionRequest = {adminPassphrase: 'admin456', actorMemberId: 101};
+
+    service.verifyAdmin('My Group', request).subscribe();
+
+    const httpRequest = httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/admin/verify`);
+    expect(httpRequest.request.method).toBe('POST');
+    expect(httpRequest.request.body).toEqual(request);
+    httpRequest.flush(null);
+  });
+
+  it('renames the group and returns the replacement session', () => {
+    const request: RenameGroupRequest = {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101,
+      newName: 'New Group'
+    };
+    const response: LoginResponse = {token: 'new-token', groupId: 5014, groupName: 'New Group'};
+    let result: LoginResponse | undefined;
+
+    service.renameGroup('Old Group', request).subscribe(value => {
+      result = value;
+    });
+
+    const httpRequest = httpMock.expectOne(`${environment.baseUrl}/api/groups/Old%20Group/admin/name`);
+    expect(httpRequest.request.method).toBe('PUT');
+    expect(httpRequest.request.body).toEqual(request);
+    httpRequest.flush(response);
+
+    expect(result).toEqual(response);
+  });
+
+  it('changes the group password and admin passphrase at their admin URLs', () => {
+    const passwordRequest: ChangeGroupPasswordRequest = {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101,
+      newPassword: 'newpass123'
+    };
+    const passphraseRequest: ChangeAdminPassphraseRequest = {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101,
+      newAdminPassphrase: 'newadmin123'
+    };
+
+    service.changeGroupPassword('My Group', passwordRequest).subscribe();
+    service.changeAdminPassphrase('My Group', passphraseRequest).subscribe();
+
+    const password = httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/admin/password`);
+    expect(password.request.method).toBe('PUT');
+    expect(password.request.body).toEqual(passwordRequest);
+    password.flush(null);
+
+    const passphrase = httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/admin/passphrase`);
+    expect(passphrase.request.method).toBe('PUT');
+    expect(passphrase.request.body).toEqual(passphraseRequest);
+    passphrase.flush(null);
+  });
+
+  it('adds and removes members through admin URLs with the acting member', () => {
+    const addRequest: AdminCreateMemberRequest = {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101,
+      displayName: 'Dana'
+    };
+    const actionRequest: AdminActionRequest = {adminPassphrase: 'admin456', actorMemberId: 101};
+    const added: GroupMember = {
+      id: 202,
+      groupId: 5014,
+      displayName: 'Dana',
+      avatar: 'default',
+      createdAt: '2026-12-01T00:00:00'
+    };
+    let result: GroupMember | undefined;
+
+    service.addMemberAsAdmin('My Group', addRequest).subscribe(value => {
+      result = value;
+    });
+    service.removeMemberAsAdmin('My Group', 202, actionRequest).subscribe();
+
+    const add = httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/admin/members`);
+    expect(add.request.method).toBe('POST');
+    expect(add.request.body).toEqual(addRequest);
+    add.flush(added);
+
+    const remove = httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/admin/members/202`);
+    expect(remove.request.method).toBe('DELETE');
+    expect(remove.request.body).toEqual(actionRequest);
+    remove.flush(null);
+
+    expect(result).toEqual(added);
+  });
+
+  it('deletes the group through the admin URL with the acting member', () => {
+    const request: AdminActionRequest = {adminPassphrase: 'admin456', actorMemberId: 101};
+
+    service.deleteGroupAsAdmin('My Group', request).subscribe();
+
+    const httpRequest = httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/admin`);
+    expect(httpRequest.request.method).toBe('DELETE');
+    expect(httpRequest.request.body).toEqual(request);
+    httpRequest.flush(null);
   });
 });
