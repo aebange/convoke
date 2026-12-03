@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -476,6 +477,197 @@ class GroupAdminLocalPostgresTest {
         assertThat(historyCount(groupA.groupId())).isZero();
     }
 
+    @Test
+    void adminAddMemberPersistsAndAttributesHistoryToActingMember() throws Exception {
+        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String addedName = "Dana-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+
+        mockMvc.perform(post("/api/groups/{name}/admin/members", groupA.groupName())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(adminCreateMemberBody(ADMIN_PASSPHRASE, groupA.memberId(), addedName)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.displayName").value(addedName));
+
+        assertThat(memberCount(groupA.groupId())).isEqualTo(2);
+        Map<String, Object> entry = onlyHistoryEntry(groupA.groupId());
+        assertThat(entry.get("actor_name")).isEqualTo(groupA.memberName());
+        assertThat(entry.get("action")).isEqualTo("MEMBER_ADDED");
+        assertThat(entry.get("details")).isEqualTo("Added " + addedName);
+    }
+
+    @Test
+    void adminRemoveMemberDeletesTheMemberAndRecordsHistory() throws Exception {
+        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String removedName = "Remove-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        int removedMemberId = addMemberDirect(groupA.groupId(), removedName);
+
+        mockMvc.perform(delete("/api/groups/{name}/admin/members/{memberId}", groupA.groupName(), removedMemberId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(adminBody(ADMIN_PASSPHRASE, groupA.memberId())))
+                .andExpect(status().isNoContent());
+
+        assertThat(memberCount(groupA.groupId())).isEqualTo(1);
+        Map<String, Object> entry = onlyHistoryEntry(groupA.groupId());
+        assertThat(entry.get("actor_name")).isEqualTo(groupA.memberName());
+        assertThat(entry.get("action")).isEqualTo("MEMBER_REMOVED");
+        assertThat(entry.get("details")).isEqualTo("Removed " + removedName);
+    }
+
+    @Test
+    void adminCannotRemoveTheActingMember() throws Exception {
+        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+
+        mockMvc.perform(delete("/api/groups/{name}/admin/members/{memberId}", groupA.groupName(), groupA.memberId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(adminBody(ADMIN_PASSPHRASE, groupA.memberId())))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("The acting member cannot be removed"));
+
+        assertThat(memberCount(groupA.groupId())).isEqualTo(1);
+        assertThat(historyCount(groupA.groupId())).isZero();
+    }
+
+    @Test
+    void adminCannotRemoveMemberWhoCreatedEvents() throws Exception {
+        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String removedName = "EventOwner-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        int removedMemberId = addMemberDirect(groupA.groupId(), removedName);
+        createEventDirect(groupA.groupId(), removedMemberId, "Event-" + removedName);
+
+        mockMvc.perform(delete("/api/groups/{name}/admin/members/{memberId}", groupA.groupName(), removedMemberId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(adminBody(ADMIN_PASSPHRASE, groupA.memberId())))
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Member cannot be removed while they have events"));
+
+        assertThat(memberCount(groupA.groupId())).isEqualTo(2);
+        assertThat(eventCount(groupA.groupId())).isEqualTo(1);
+        assertThat(historyCount(groupA.groupId())).isZero();
+    }
+
+    @Test
+    void adminDeleteGroupRemovesMembersEventsAndHistory() throws Exception {
+        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        createEventDirect(groupA.groupId(), groupA.memberId(), "Delete-" + groupA.groupName());
+        mockMvc.perform(post("/api/groups/{name}/admin/members", groupA.groupName())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(adminCreateMemberBody(
+                                ADMIN_PASSPHRASE,
+                                groupA.memberId(),
+                                "BeforeDelete-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8))))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(delete("/api/groups/{name}/admin", groupA.groupName())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(adminBody(ADMIN_PASSPHRASE, groupA.memberId())))
+                .andExpect(status().isNoContent());
+
+        assertThat(groupExists(groupA.groupId())).isZero();
+        assertThat(eventCount(groupA.groupId())).isZero();
+        assertThat(memberCount(groupA.groupId())).isZero();
+        assertThat(historyCount(groupA.groupId())).isZero();
+
+        mockMvc.perform(get("/api/groups/{name}", groupA.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void membershipAndDeleteOperationsRejectWrongOrMissingPassphraseWithoutSideEffects() throws Exception {
+        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String removedName = "Safe-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        int targetId = addMemberDirect(groupA.groupId(), removedName);
+        createEventDirect(groupA.groupId(), groupA.memberId(), "Preserve-" + groupA.groupName());
+
+        mockMvc.perform(post("/api/groups/{name}/admin/members", groupA.groupName())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(adminCreateMemberBody("Wrong12345", groupA.memberId(), "NeverAdded")))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/groups/{name}/admin/members/{memberId}", groupA.groupName(), targetId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(adminBody("Wrong12345", groupA.memberId())))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/groups/{name}/admin", groupA.groupName())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(adminBody("Wrong12345", groupA.memberId())))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/groups/{name}/admin/members", groupA.groupName())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "actorMemberId", groupA.memberId(),
+                                "displayName", "NeverAdded"))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/groups/{name}/admin/members/{memberId}", groupA.groupName(), targetId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("actorMemberId", groupA.memberId()))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(delete("/api/groups/{name}/admin", groupA.groupName())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("actorMemberId", groupA.memberId()))))
+                .andExpect(status().isForbidden());
+
+        assertThat(groupExists(groupA.groupId())).isOne();
+        assertThat(memberCount(groupA.groupId())).isEqualTo(2);
+        assertThat(eventCount(groupA.groupId())).isEqualTo(1);
+        assertThat(historyCount(groupA.groupId())).isZero();
+    }
+
+    @Test
+    void historyFailureRollsBackGroupDeletion() throws Exception {
+        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        createEventDirect(groupA.groupId(), groupA.memberId(), "Rollback-" + groupA.groupName());
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        String functionName = "forced_delete_history_failure_" + suffix;
+        String triggerName = "forced_delete_history_failure_" + suffix;
+
+        namedParameterJdbcTemplate.getJdbcTemplate().execute("""
+                CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION 'forced history failure';
+                END;
+                $$
+                """.formatted(functionName));
+        namedParameterJdbcTemplate.getJdbcTemplate().execute(
+                "CREATE TRIGGER " + triggerName
+                        + " BEFORE INSERT ON group_history FOR EACH ROW EXECUTE FUNCTION "
+                        + functionName + "()");
+
+        try {
+            mockMvc.perform(delete("/api/groups/{name}/admin", groupA.groupName())
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(adminBody(ADMIN_PASSPHRASE, groupA.memberId())))
+                    .andExpect(status().is5xxServerError());
+        } finally {
+            namedParameterJdbcTemplate.getJdbcTemplate().execute(
+                    "DROP TRIGGER IF EXISTS " + triggerName + " ON group_history");
+            namedParameterJdbcTemplate.getJdbcTemplate().execute(
+                    "DROP FUNCTION IF EXISTS " + functionName + "()");
+        }
+
+        assertThat(groupExists(groupA.groupId())).isOne();
+        assertThat(memberCount(groupA.groupId())).isEqualTo(1);
+        assertThat(eventCount(groupA.groupId())).isEqualTo(1);
+        assertThat(historyCount(groupA.groupId())).isZero();
+    }
+
     private GroupFixture createGroup(String prefix) throws Exception {
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         String groupName = prefix + "-" + suffix;
@@ -531,6 +723,44 @@ class GroupAdminLocalPostgresTest {
         return objectMapper.writeValueAsString(Map.of(
                 "groupName", groupName,
                 "password", password));
+    }
+
+    private String adminCreateMemberBody(String adminPassphrase, int actorMemberId, String displayName) throws Exception {
+        return objectMapper.writeValueAsString(Map.of(
+                "adminPassphrase", adminPassphrase,
+                "actorMemberId", actorMemberId,
+                "displayName", displayName));
+    }
+
+    private int createEventDirect(int groupId, int createdBy, String title) {
+        Integer eventId = namedParameterJdbcTemplate.queryForObject("""
+                        INSERT INTO events (group_id, created_by, title, description, status)
+                        VALUES (:groupId, :createdBy, :title, 'test event', 'PROPOSED')
+                        RETURNING id
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("groupId", groupId)
+                        .addValue("createdBy", createdBy)
+                        .addValue("title", title),
+                Integer.class);
+        assertThat(eventId).isNotNull();
+        return eventId;
+    }
+
+    private int eventCount(int groupId) {
+        Integer count = namedParameterJdbcTemplate.queryForObject(
+                "SELECT count(*) FROM events WHERE group_id = :groupId",
+                new MapSqlParameterSource("groupId", groupId),
+                Integer.class);
+        return count != null ? count : 0;
+    }
+
+    private int groupExists(int groupId) {
+        Integer count = namedParameterJdbcTemplate.queryForObject(
+                "SELECT count(*) FROM groups WHERE id = :groupId",
+                new MapSqlParameterSource("groupId", groupId),
+                Integer.class);
+        return count != null ? count : 0;
     }
 
     private String groupName(int groupId) {

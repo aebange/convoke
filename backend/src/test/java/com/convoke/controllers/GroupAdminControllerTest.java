@@ -3,10 +3,12 @@ package com.convoke.controllers;
 import com.convoke.config.AppConfig;
 import com.convoke.config.SecurityConfig;
 import com.convoke.models.groups.AdminActionDTO;
+import com.convoke.models.groups.AdminCreateMemberDTO;
 import com.convoke.models.groups.ChangeAdminPassphraseDTO;
 import com.convoke.models.groups.ChangeGroupPasswordDTO;
 import com.convoke.models.groups.GetGroupDTO;
 import com.convoke.models.groups.RenameGroupDTO;
+import com.convoke.models.members.GetMemberDTO;
 import com.convoke.security.JwtService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
@@ -30,6 +32,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -159,6 +162,63 @@ class GroupAdminControllerTest {
                 argThat(dto -> "admin456".equals(dto.getAdminPassphrase())
                         && Integer.valueOf(101).equals(dto.getActorMemberId())
                         && "newadmin123".equals(dto.getNewAdminPassphrase())));
+    }
+
+    @Test
+    void adminAddMemberUsesTokenGroupAndReturnsCreatedMember() throws Exception {
+        GetMemberDTO created = new GetMemberDTO();
+        created.setId(202);
+        created.setGroupId(7);
+        created.setDisplayName("Dana");
+        when(groupService.addMemberAsAdmin(eq("MyGroup"), eq(7), any(AdminCreateMemberDTO.class)))
+                .thenReturn(created);
+
+        mockMvc.perform(post("/api/groups/MyGroup/admin/members")
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"adminPassphrase\":\"admin456\",\"actorMemberId\":101,"
+                                + "\"displayName\":\"Dana\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(202))
+                .andExpect(jsonPath("$.displayName").value("Dana"));
+
+        verify(groupService).addMemberAsAdmin(
+                eq("MyGroup"),
+                eq(7),
+                argThat(dto -> "admin456".equals(dto.getAdminPassphrase())
+                        && Integer.valueOf(101).equals(dto.getActorMemberId())
+                        && "Dana".equals(dto.getDisplayName())));
+    }
+
+    @Test
+    void adminRemoveMemberUsesTokenGroupAndMemberId() throws Exception {
+        mockMvc.perform(delete("/api/groups/MyGroup/admin/members/202")
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"adminPassphrase\":\"admin456\",\"actorMemberId\":101}"))
+                .andExpect(status().isNoContent());
+
+        verify(groupService).removeMemberAsAdmin(
+                eq("MyGroup"),
+                eq(7),
+                eq(202),
+                argThat(dto -> "admin456".equals(dto.getAdminPassphrase())
+                        && Integer.valueOf(101).equals(dto.getActorMemberId())));
+    }
+
+    @Test
+    void adminDeleteGroupUsesTokenGroup() throws Exception {
+        mockMvc.perform(delete("/api/groups/MyGroup/admin")
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"adminPassphrase\":\"admin456\",\"actorMemberId\":101}"))
+                .andExpect(status().isNoContent());
+
+        verify(groupService).deleteGroupAsAdmin(
+                eq("MyGroup"),
+                eq(7),
+                argThat(dto -> "admin456".equals(dto.getAdminPassphrase())
+                        && Integer.valueOf(101).equals(dto.getActorMemberId())));
     }
 
     @Test

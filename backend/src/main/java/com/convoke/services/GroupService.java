@@ -460,6 +460,102 @@ public class GroupService {
                     "A group may have at most " + MEMBER_MAX_COUNT + " members");
         }
 
+        GetMemberDTO member = insertMember(group.getId(), displayName);
+        groupHistoryService.record(
+                group.getId(),
+                member.getId(),
+                GroupHistoryAction.MEMBER_ADDED,
+                "Added " + member.getDisplayName());
+        return member;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public GetMemberDTO addMemberAsAdmin(String name,
+                                         int authenticatedGroupId,
+                                         AdminCreateMemberDTO adminCreateMemberDTO) {
+        AdminGroupContext group = fetchAdminGroup(name, authenticatedGroupId, true);
+        assertAdminPassphrase(adminCreateMemberDTO, group);
+        int actorMemberId = validateActingMember(group.id(), adminCreateMemberDTO);
+
+        String displayName = normalizeMemberName(
+                adminCreateMemberDTO != null ? adminCreateMemberDTO.getDisplayName() : null);
+        if (fetchMemberCount(group.id()) >= MEMBER_MAX_COUNT) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "A group may have at most " + MEMBER_MAX_COUNT + " members");
+        }
+
+        GetMemberDTO member = insertMember(group.id(), displayName);
+        groupHistoryService.record(
+                group.id(),
+                actorMemberId,
+                GroupHistoryAction.MEMBER_ADDED,
+                "Added " + member.getDisplayName());
+        return member;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void removeMemberAsAdmin(String name,
+                                    int authenticatedGroupId,
+                                    int memberId,
+                                    AdminActionDTO adminActionDTO) {
+        AdminGroupContext group = fetchAdminGroup(name, authenticatedGroupId, true);
+        assertAdminPassphrase(adminActionDTO, group);
+        int actorMemberId = validateActingMember(group.id(), adminActionDTO);
+
+        if (memberId == actorMemberId) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The acting member cannot be removed");
+        }
+
+        String displayName = fetchMemberName(group.id(), memberId);
+        Integer eventCount = namedParameterJdbcTemplate.queryForObject(
+                "SELECT count(*) FROM events WHERE created_by = :memberId AND group_id = :groupId",
+                new MapSqlParameterSource()
+                        .addValue("memberId", memberId)
+                        .addValue("groupId", group.id()),
+                Integer.class);
+
+        if (eventCount != null && eventCount > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Member cannot be removed while they have events");
+        }
+
+        groupHistoryService.record(
+                group.id(),
+                actorMemberId,
+                GroupHistoryAction.MEMBER_REMOVED,
+                "Removed " + displayName);
+
+        namedParameterJdbcTemplate.update(
+                "DELETE FROM members WHERE id = :memberId AND group_id = :groupId",
+                new MapSqlParameterSource()
+                        .addValue("memberId", memberId)
+                        .addValue("groupId", group.id()));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteGroupAsAdmin(String name,
+                                   int authenticatedGroupId,
+                                   AdminActionDTO adminActionDTO) {
+        AdminGroupContext group = fetchAdminGroup(name, authenticatedGroupId, true);
+        assertAdminPassphrase(adminActionDTO, group);
+        int actorMemberId = validateActingMember(group.id(), adminActionDTO);
+
+        groupHistoryService.record(
+                group.id(),
+                actorMemberId,
+                GroupHistoryAction.GROUP_DELETED,
+                "Deleted group " + group.name());
+
+        namedParameterJdbcTemplate.update(
+                "DELETE FROM events WHERE group_id = :groupId",
+                new MapSqlParameterSource("groupId", group.id()));
+
+        namedParameterJdbcTemplate.update(
+                "DELETE FROM groups WHERE id = :groupId",
+                new MapSqlParameterSource("groupId", group.id()));
+    }
+
+    private GetMemberDTO insertMember(int groupId, String displayName) {
         String sql = """
                 INSERT INTO members (group_id, display_name, avatar)
                 VALUES (:groupId, :displayName, :avatar)
@@ -467,7 +563,7 @@ public class GroupService {
                 """;
 
         MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("groupId", group.getId())
+                .addValue("groupId", groupId)
                 .addValue("displayName", displayName)
                 .addValue("avatar", DEFAULT_AVATAR);
 
@@ -483,14 +579,24 @@ public class GroupService {
         if (!rs.next()) {
             throw new RuntimeException("Member insert returned no row");
         }
+        return mapRowToGetMemberDTO(rs);
+    }
 
-        GetMemberDTO member = mapRowToGetMemberDTO(rs);
-        groupHistoryService.record(
-                group.getId(),
-                member.getId(),
-                GroupHistoryAction.MEMBER_ADDED,
-                "Added " + member.getDisplayName());
-        return member;
+    private String fetchMemberName(int groupId, int memberId) {
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT display_name
+                        FROM members
+                        WHERE id = :memberId
+                          AND group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("memberId", memberId)
+                        .addValue("groupId", groupId));
+
+        if (!rs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Member not found");
+        }
+        return rs.getString("display_name");
     }
 
     private AdminGroupContext fetchAdminGroup(String name, int authenticatedGroupId, boolean forUpdate) {

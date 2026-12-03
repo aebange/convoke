@@ -2,6 +2,7 @@ package com.convoke.controllers;
 
 import com.convoke.models.LoginResponseDTO;
 import com.convoke.models.groups.AdminActionDTO;
+import com.convoke.models.groups.AdminCreateMemberDTO;
 import com.convoke.models.groups.ChangeAdminPassphraseDTO;
 import com.convoke.models.groups.ChangeGroupPasswordDTO;
 import com.convoke.models.groups.CreateGroupDTO;
@@ -76,6 +77,31 @@ public class GroupController {
                                                       @RequestBody ChangeAdminPassphraseDTO changeAdminPassphraseDTO,
                                                       @AuthenticationPrincipal GroupPrincipal principal) {
         groupService.changeAdminPassphrase(name, principal.getId(), changeAdminPassphraseDTO);
+        return ResponseEntity.noContent().build();
+    }
+
+    @RequestMapping(value = "/api/groups/{name}/admin/members", method = RequestMethod.POST)
+    public ResponseEntity<GetMemberDTO> addMemberAsAdmin(@PathVariable("name") String name,
+                                                         @RequestBody AdminCreateMemberDTO adminCreateMemberDTO,
+                                                         @AuthenticationPrincipal GroupPrincipal principal) {
+        GetMemberDTO created = groupService.addMemberAsAdmin(name, principal.getId(), adminCreateMemberDTO);
+        return ResponseEntity.status(201).body(created);
+    }
+
+    @RequestMapping(value = "/api/groups/{name}/admin/members/{memberId}", method = RequestMethod.DELETE)
+    public ResponseEntity<Void> removeMemberAsAdmin(@PathVariable("name") String name,
+                                                    @PathVariable("memberId") int memberId,
+                                                    @RequestBody AdminActionDTO adminActionDTO,
+                                                    @AuthenticationPrincipal GroupPrincipal principal) {
+        groupService.removeMemberAsAdmin(name, principal.getId(), memberId, adminActionDTO);
+        return ResponseEntity.noContent().build();
+    }
+
+    @RequestMapping(value = "/api/groups/{name}/admin", method = RequestMethod.DELETE)
+    public ResponseEntity<Void> deleteGroupAsAdmin(@PathVariable("name") String name,
+                                                   @RequestBody AdminActionDTO adminActionDTO,
+                                                   @AuthenticationPrincipal GroupPrincipal principal) {
+        groupService.deleteGroupAsAdmin(name, principal.getId(), adminActionDTO);
         return ResponseEntity.noContent().build();
     }
 
