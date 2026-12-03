@@ -6,9 +6,31 @@
   </div>
 
   <!-- App Menu -->
-  <div class="flex">
-    <button>
-      <i class="fa-solid fa-bars text-lg text-primary"></i>
+  <div #menuContainer class="relative flex">
+    <button
+      #menuTrigger
+      type="button"
+      data-testid="mobile-menu-toggle"
+      class="inline-flex h-10 w-10 items-center justify-center rounded-md text-primary hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      [attr.aria-label]="isMenuOpen ? 'Close app menu' : 'Open app menu'"
+      [attr.aria-expanded]="isMenuOpen"
+      aria-controls="mobile-app-menu"
+      (click)="toggleMenu()">
+      <i class="fa-solid fa-bars text-lg" aria-hidden="true"></i>
     </button>
+
+    <div
+      id="mobile-app-menu"
+      data-testid="mobile-menu"
+      [hidden]="!isMenuOpen"
+      class="absolute right-0 top-full z-50 mt-2 min-w-[10rem] rounded-md border border-border-primary bg-white p-1 shadow-lg">
+      <button
+        type="button"
+        data-testid="mobile-logout"
+        class="flex w-full items-center gap-3 rounded px-4 py-3 text-left text-primary hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+        <i class="fa-solid fa-arrow-right-from-bracket" aria-hidden="true"></i>
+        <span>Log out</span>
+      </button>
+    </div>
   </div>
 </div>
