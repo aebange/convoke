@@ -1,5 +1,5 @@
 import {HttpErrorResponse} from '@angular/common/http';
-import {Component, OnDestroy} from '@angular/core';
+import {Component, DestroyRef, OnDestroy} from '@angular/core';
 import {
   FormBuilder,
   FormControl,
@@ -9,9 +9,10 @@ import {
   Validators
 } from '@angular/forms';
 import {ErrorStateMatcher} from '@angular/material/core';
+import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {Router} from '@angular/router';
 import {BehaviorSubject, combineLatest, Observable, of} from 'rxjs';
-import {catchError, map, startWith, switchMap, tap} from 'rxjs/operators';
+import {catchError, distinctUntilChanged, map, shareReplay, startWith, switchMap} from 'rxjs/operators';
 import {
   AdminActionRequest,
   GroupDetail,
@@ -48,7 +49,8 @@ interface AdminViewState extends RosterState {
   deleteConfirmationVisible: boolean;
 }
 
-type FieldStatus = 'none' | 'valid' | 'invalid';
+type FieldStatus = 'none' | 'pending' | 'valid' | 'invalid';
+type PassphraseVerification = 'idle' | 'checking' | 'rejected';
 type StatusField = 'adminPassphrase' | 'newName' | 'newPassword'
   | 'newAdminPassphrase' | 'displayName' | 'confirmationName';
 
@@ -87,18 +89,27 @@ export class AdminComponent implements OnDestroy {
   private currentGroupName: string | null;
   private cachedPassphrase: string | null = null;
   private activeMemberSnapshot: GroupMember | null = null;
+  private passphraseVerification: PassphraseVerification = 'idle';
 
   public constructor(
     private formBuilder: FormBuilder,
     private groupService: GroupService,
     private authService: AuthService,
     private memberSessionService: MemberSessionService,
-    private router: Router
+    private router: Router,
+    private destroyRef: DestroyRef
   ) {
     this.currentGroupName = this.authService.claims()?.groupName ?? null;
 
     this.unlockForm = this.formBuilder.group({
-      adminPassphrase: ['', [Validators.required, nonBlank()]]
+      adminPassphrase: ['', [
+        Validators.required,
+        nonBlank(),
+        passwordMinLength(8),
+        passwordContainsLetter(),
+        passwordContainsNumber(),
+        maxBytes(72)
+      ]]
     });
     this.renameForm = this.formBuilder.group({
       newName: ['', [
@@ -135,25 +146,46 @@ export class AdminComponent implements OnDestroy {
       confirmationName: ['', [Validators.required, nonBlank()]]
     });
 
+    this.adminPassphraseControl.valueChanges
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.resetPassphraseVerification());
+
+    const roster$ = this.rosterReload$.pipe(
+      switchMap(() => this.loadRoster()),
+      shareReplay({bufferSize: 1, refCount: true})
+    );
+    const activeMemberState$ = combineLatest([
+      roster$,
+      this.memberSessionService.activeMember$
+    ]).pipe(
+      map(([roster, sessionMember]) => this.resolveActiveMember(roster, sessionMember)),
+      distinctUntilChanged((previous, current) =>
+        previous?.id === current?.id
+        && previous?.groupId === current?.groupId
+        && previous?.displayName === current?.displayName)
+    );
+
     this.view$ = combineLatest([
-      this.rosterReload$.pipe(switchMap(() => this.loadRoster())),
+      roster$,
       this.unlocked$,
       this.busy$,
       this.status$,
-      this.memberSessionService.activeMember$.pipe(
-        tap(member => this.activeMemberSnapshot = member)
-      ),
+      activeMemberState$,
       this.deleteConfirmation$
     ]).pipe(
       map(([roster, unlocked, busy, status, activeMember, deleteConfirmationVisible]) => ({
         ...roster,
         activeMember,
-        unlocked,
+        unlocked: unlocked && activeMember !== null,
         busy,
         status,
         deleteConfirmationVisible
       }))
     );
+
+    activeMemberState$
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(activeMember => this.applyActiveMember(activeMember));
   }
 
   public ngOnDestroy(): void {
@@ -185,13 +217,29 @@ export class AdminComponent implements OnDestroy {
   }
 
   public get adminPassphraseStatus(): FieldStatus {
-    return this.fieldStatus(this.adminPassphraseControl);
+    if (this.passphraseVerification === 'checking') {
+      return 'pending';
+    }
+    if (this.passphraseVerification === 'rejected') {
+      return 'invalid';
+    }
+    if (!this.hasValue(this.adminPassphraseControl)) {
+      return 'none';
+    }
+    return this.adminPassphraseControl.valid ? 'none' : 'invalid';
   }
 
   public get adminPassphraseStatusMessage(): string {
-    return this.adminPassphraseControl.valid
-      ? 'Ready to unlock'
-      : this.fieldErrorMessage(this.adminPassphraseControl, 'Admin passphrase');
+    if (this.passphraseVerification === 'checking') {
+      return 'Checking admin passphrase';
+    }
+    if (this.passphraseVerification === 'rejected') {
+      return 'Incorrect admin passphrase';
+    }
+    if (this.adminPassphraseControl.valid) {
+      return 'Enter the admin passphrase';
+    }
+    return this.fieldErrorMessage(this.adminPassphraseControl, 'Admin passphrase');
   }
 
   public get newNameStatus(): FieldStatus {
@@ -303,6 +351,7 @@ export class AdminComponent implements OnDestroy {
   public lock(): void {
     this.cachedPassphrase = null;
     this.adminPassphraseControl.reset('');
+    this.resetPassphraseVerification();
     this.unlocked$.next(false);
     this.deleteConfirmation$.next(false);
     this.openPopover = null;
@@ -325,6 +374,7 @@ export class AdminComponent implements OnDestroy {
     }
 
     const adminPassphrase = String(this.unlockForm.value.adminPassphrase ?? '');
+    this.passphraseVerification = 'checking';
     this.setBusy(true);
     this.setStatus(null);
     this.openPopover = null;
@@ -335,6 +385,7 @@ export class AdminComponent implements OnDestroy {
     }).subscribe({
       next: () => {
         this.cachedPassphrase = adminPassphrase;
+        this.passphraseVerification = 'idle';
         this.adminPassphraseControl.reset('');
         this.unlocked$.next(true);
         this.setBusy(false);
@@ -342,6 +393,11 @@ export class AdminComponent implements OnDestroy {
       },
       error: (error: HttpErrorResponse) => {
         this.setBusy(false);
+        if (error.status === 403) {
+          this.markPassphraseRejected();
+        } else {
+          this.passphraseVerification = 'idle';
+        }
         this.setStatus('error', this.errorMessage(error, 'Unable to unlock admin.'));
       }
     });
@@ -574,6 +630,61 @@ export class AdminComponent implements OnDestroy {
 
   private reloadRoster(): void {
     this.rosterReload$.next();
+  }
+
+  private applyActiveMember(activeMember: GroupMember | null): void {
+    this.activeMemberSnapshot = activeMember;
+    if (activeMember !== null) {
+      return;
+    }
+
+    const wasUnlocked = this.unlocked$.value;
+    this.cachedPassphrase = null;
+    this.passphraseVerification = 'idle';
+    if (this.deleteConfirmation$.value) {
+      this.deleteConfirmation$.next(false);
+    }
+    if (wasUnlocked) {
+      this.unlocked$.next(false);
+      this.setStatus('error', 'Choose your member name before managing the group.');
+    }
+  }
+
+  private resolveActiveMember(roster: RosterState,
+                               sessionMember: GroupMember | null): GroupMember | null {
+    if (sessionMember === null) {
+      return null;
+    }
+    if (roster.loading || roster.failed) {
+      return sessionMember;
+    }
+    return roster.members.some(member => member.id === sessionMember.id
+      && member.groupId === sessionMember.groupId)
+      ? sessionMember
+      : null;
+  }
+
+  private resetPassphraseVerification(): void {
+    this.passphraseVerification = 'idle';
+    const errors = this.adminPassphraseControl.errors;
+    if (!errors || !errors['incorrectPassphrase']) {
+      return;
+    }
+
+    const remainingErrors = {...errors};
+    delete remainingErrors['incorrectPassphrase'];
+    this.adminPassphraseControl.setErrors(
+      Object.keys(remainingErrors).length > 0 ? remainingErrors : null,
+      {emitEvent: false}
+    );
+  }
+
+  private markPassphraseRejected(): void {
+    this.passphraseVerification = 'rejected';
+    this.adminPassphraseControl.setErrors({
+      ...(this.adminPassphraseControl.errors ?? {}),
+      incorrectPassphrase: true
+    });
   }
 
   private currentAdminRequest(): AdminActionRequest | null {

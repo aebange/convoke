@@ -5,7 +5,7 @@ import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatInputModule} from '@angular/material/input';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {Router} from '@angular/router';
-import {BehaviorSubject, Observable, of, throwError} from 'rxjs';
+import {BehaviorSubject, Observable, of, Subject, throwError} from 'rxjs';
 import {AdminComponent} from './admin.component';
 import {GroupDetail, GroupMember} from '../../models/groups/group.models';
 import {AuthService, LoginResponse} from '../../services/auth.service';
@@ -139,6 +139,58 @@ describe('AdminComponent', () => {
     expect(query('admin-needs-member')).not.toBeNull();
     expect(query('admin-lock')).toBeNull();
     expect(query('admin-passphrase')).toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('[data-testid="admin-choose-member"]').length).toBe(1);
+  });
+
+  it('rejects a stale member from another group', () => {
+    activeMemberSubject.next({
+      id: 999,
+      groupId: 999,
+      displayName: 'Other Group Member',
+      avatar: 'default',
+      createdAt: '2026-12-01T00:00:00'
+    });
+    fixture.detectChanges();
+
+    expect(query('admin-acting-member')?.textContent).toContain('No member selected');
+    expect(query('admin-lock')).toBeNull();
+    expect(query('admin-passphrase')).toBeNull();
+    expect(groupService.verifyAdmin).not.toHaveBeenCalled();
+  });
+
+  it('locks and blocks actions if the session member is cleared after unlock', () => {
+    unlock();
+    expect(query('admin-unlocked')).not.toBeNull();
+
+    activeMemberSubject.next(null);
+    fixture.detectChanges();
+
+    expect(query('admin-acting-member')?.textContent).toContain('No member selected');
+    expect(query('admin-unlocked')).toBeNull();
+    expect(query('admin-needs-member')).not.toBeNull();
+    expect(query('admin-status')?.textContent).toContain('Choose your member name');
+    expect(fixture.nativeElement.textContent).not.toContain('Admin unlocked.');
+    expect(groupService.renameGroup).not.toHaveBeenCalled();
+  });
+
+  it('does not show a green verification state before the server accepts the passphrase', () => {
+    setInput('admin-passphrase', 'admin456');
+
+    expect(query('admin-adminPassphrase-status')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('Ready to unlock');
+  });
+
+  it('shows a checking state while verifying the passphrase', () => {
+    const verification = new Subject<void>();
+    groupService.verifyAdmin.and.returnValue(verification.asObservable());
+    unlock();
+
+    expect(query('admin-adminPassphrase-pending')).not.toBeNull();
+    expect(query('admin-adminPassphrase-status')).toBeNull();
+
+    verification.next();
+    verification.complete();
+    fixture.detectChanges();
   });
 
   it('submits the passphrase and acting member, then clears the visible secret', () => {
@@ -173,7 +225,7 @@ describe('AdminComponent', () => {
     expect(query('admin-unlocked')).toBeNull();
   });
 
-  it('keeps the page locked and shows inline feedback for a wrong passphrase', () => {
+  it('marks the field invalid after a rejected passphrase and clears it on edit', () => {
     groupService.verifyAdmin.and.returnValue(throwError(() => new HttpErrorResponse({
       status: 403,
       error: 'Incorrect admin passphrase'
@@ -183,6 +235,12 @@ describe('AdminComponent', () => {
 
     expect(query('admin-unlocked')).toBeNull();
     expect(query('admin-status')?.textContent).toContain('Incorrect admin passphrase');
+    expect(query('admin-adminPassphrase-status')?.getAttribute('aria-label'))
+      .toContain('Incorrect admin passphrase');
+
+    setInput('admin-passphrase', 'different456');
+
+    expect(query('admin-adminPassphrase-status')).toBeNull();
   });
 
   it('shows validation icons and popover messages for invalid fields', () => {
