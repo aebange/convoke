@@ -119,8 +119,10 @@ describe('SelectUserComponent', () => {
 
     let confirmation = fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]');
     expect(confirmation.textContent).toContain("I'm Zoe");
+    expect(fixture.nativeElement.querySelector('[data-testid="select-user-roster-step"]')).toBeNull();
 
-    (memberCards[1] as HTMLElement).click();
+    click('select-user-back');
+    (fixture.nativeElement.querySelectorAll('[data-testid="select-user-member"]')[1] as HTMLElement).click();
     fixture.detectChanges();
 
     confirmation = fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]');
@@ -156,6 +158,8 @@ describe('SelectUserComponent', () => {
     render();
 
     click('select-user-add-member');
+    expect(fixture.nativeElement.querySelector('[data-testid="select-user-roster-step"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-testid="add-member-panel"]')).not.toBeNull();
     typeMemberName('  Taylor  ');
     click('create-member-submit');
 
@@ -163,6 +167,7 @@ describe('SelectUserComponent', () => {
     expect(getGroup.calls.count()).toBe(1);
     const confirmation = fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]');
     expect(confirmation.textContent).toContain("I'm Taylor");
+    expect(fixture.nativeElement.querySelector('[data-testid="select-user-roster-step"]')).toBeNull();
   });
 
   it('discards a draft when Back is chosen and leaves the roster unchanged', () => {
@@ -269,6 +274,8 @@ describe('SelectUserComponent', () => {
   });
 
   it('ignores selection changes while a commit is in flight', async () => {
+    window.innerWidth = 500;
+    window.dispatchEvent(new Event('resize'));
     const createResponse$ = new Subject<GroupMember>();
     createMember.and.returnValue(createResponse$.asObservable());
     render();
@@ -342,6 +349,48 @@ describe('SelectUserComponent', () => {
     expect(error.textContent).toContain('Member names must be unique');
     expect(router.navigate).not.toHaveBeenCalled();
     expect(fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]')).not.toBeNull();
+  });
+
+  it('returns from the mobile confirmation step to the roster on Back', () => {
+    window.innerWidth = 500;
+    window.dispatchEvent(new Event('resize'));
+    render();
+
+    const memberCards = fixture.nativeElement.querySelectorAll('[data-testid="select-user-member"]');
+    (memberCards[0] as HTMLElement).click();
+    fixture.detectChanges();
+
+    let confirmStep = fixture.nativeElement.querySelector('[data-testid="select-user-confirm-step"]');
+    expect(confirmStep.classList.contains('translate-x-0')).toBeTrue();
+
+    click('select-user-back');
+    render();
+
+    confirmStep = fixture.nativeElement.querySelector('[data-testid="select-user-confirm-step"]');
+    const rosterStep = fixture.nativeElement.querySelector('[data-testid="select-user-roster-step"]');
+    expect(rosterStep.classList.contains('translate-x-0')).toBeTrue();
+    expect(confirmStep.classList.contains('translate-x-0')).toBeFalse();
+    expect(getGroup.calls.count()).toBe(1);
+  });
+
+  it('renders commit errors on the mobile confirmation step', () => {
+    window.innerWidth = 500;
+    window.dispatchEvent(new Event('resize'));
+    createMember.and.returnValue(throwError(() => new HttpErrorResponse({
+      status: 400,
+      error: 'Member names must be unique'
+    })));
+    render();
+
+    click('select-user-add-member');
+    typeMemberName('Taylor');
+    click('create-member-submit');
+    (fixture.nativeElement.querySelector('[data-testid="select-user-confirm"]') as HTMLElement).click();
+    fixture.detectChanges();
+
+    const error = fixture.nativeElement.querySelector('[data-testid="select-user-commit-error"]');
+    expect(error.textContent).toContain('Member names must be unique');
+    expect(router.navigate).not.toHaveBeenCalled();
   });
 
   it('shows a validation message when submitting an empty name', () => {

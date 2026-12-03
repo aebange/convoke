@@ -1,5 +1,6 @@
 import {Component, EventEmitter, Input, Output} from '@angular/core';
 import {GroupMember} from '../../../models/groups/group.models';
+import {SelectionStep} from '../../../models/select-user-page/selection.model';
 
 @Component({
   selector: 'app-pc-select-user',
@@ -8,6 +9,7 @@ import {GroupMember} from '../../../models/groups/group.models';
 })
 export class PcSelectUserComponent {
 
+  @Input() public step: SelectionStep = 'roster';
   @Input() public members: GroupMember[] = [];
   @Input() public selectedMember: GroupMember | null = null;
   @Input() public loading: boolean = false;

@@ -4,6 +4,7 @@
       <ng-container *ngIf="rosterState$ | async as state">
         <app-mobile-select-user
           *ngIf="isMobile"
+          [step]="step"
           [members]="state.members"
           [selectedMember]="selectedMember$ | async"
           [loading]="state.loading"
@@ -19,6 +20,7 @@
 
         <app-pc-select-user
           *ngIf="!isMobile"
+          [step]="step"
           [members]="state.members"
           [selectedMember]="selectedMember$ | async"
           [loading]="state.loading"

@@ -1,5 +1,6 @@
 import {Component, EventEmitter, HostListener, Input, OnInit, Output} from '@angular/core';
 import {GroupMember} from '../../../models/groups/group.models';
+import {SelectionStep} from '../../../models/select-user-page/selection.model';
 import {animate, style, transition, trigger} from '@angular/animations';
 
 @Component({
@@ -30,6 +31,7 @@ import {animate, style, transition, trigger} from '@angular/animations';
 })
 export class MobileSelectUserComponent implements OnInit {
 
+  @Input() public step: SelectionStep = 'roster';
   @Input() public members: GroupMember[] = [];
   @Input() public selectedMember: GroupMember | null = null;
   @Input() public loading: boolean = false;

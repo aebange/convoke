@@ -1,58 +1,61 @@
 <div class="flex min-h-full w-full items-center justify-center bg-primary p-10">
   <div class="flex w-full max-w-4xl flex-col gap-6 rounded-lg bg-white p-8 text-primary shadow-xl">
-    <div class="flex flex-col gap-1">
-      <span class="text-3xl font-semibold">Who are you?</span>
-      <span class="text-sm">Select your name, or add yourself if you're new here.</span>
+    <div *ngIf="step === 'roster'" data-testid="select-user-roster-step" class="flex flex-col gap-6">
+      <div class="flex flex-col gap-1">
+        <span class="text-3xl font-semibold">Who are you?</span>
+        <span class="text-sm">Select your name, or add yourself if you're new here.</span>
+      </div>
+
+      <div *ngIf="loading" data-testid="select-user-loading"
+           class="flex items-center gap-3 rounded-md border border-primary p-4">
+        <i class="fa-solid fa-circle-notch fa-spin"></i>
+        <span>Loading members...</span>
+      </div>
+
+      <div *ngIf="!loading && failed" data-testid="select-user-error"
+           class="flex items-center justify-between gap-3 rounded-md border border-primary p-4">
+        <span>Unable to load the members.</span>
+        <button type="button" data-testid="select-user-retry" (click)="retry.emit()"
+                class="rounded-md border border-primary px-4 py-2 font-semibold">
+          Try again
+        </button>
+      </div>
+
+      <div *ngIf="!loading && !failed && members.length === 0" data-testid="select-user-empty"
+           class="flex flex-col gap-1 rounded-md border border-dashed border-primary p-4">
+        <span class="text-lg font-semibold">No members yet.</span>
+        <span class="text-sm">Add yourself to get started.</span>
+      </div>
+
+      <div *ngIf="!loading && !failed" data-testid="select-user-roster"
+           class="grid grid-cols-3 gap-3 md:grid-cols-4">
+        <button type="button"
+                data-testid="select-user-add-member"
+                (click)="openAddMember()"
+                class="flex flex-col items-center gap-2 rounded-md border-2 border-dashed border-primary p-4 font-semibold">
+          <span class="flex h-14 w-14 items-center justify-center rounded-full border border-dashed border-primary">
+            <i class="fa-solid fa-plus"></i>
+          </span>
+          <span>Add Member</span>
+        </button>
+
+        <button type="button"
+                *ngFor="let member of members"
+                data-testid="select-user-member"
+                (click)="selectMember(member)"
+                class="flex flex-col items-center gap-2 rounded-md border border-primary p-4 font-semibold hover:bg-primary hover:text-white">
+          <span data-testid="select-user-member-avatar"
+                class="flex h-14 w-14 items-center justify-center rounded-full bg-secondary text-white">
+            <i class="fa-solid fa-user"></i>
+          </span>
+          <span data-testid="select-user-member-name">{{ member.displayName }}</span>
+        </button>
+      </div>
     </div>
 
-    <div *ngIf="loading" data-testid="select-user-loading"
-         class="flex items-center gap-3 rounded-md border border-primary p-4">
-      <i class="fa-solid fa-circle-notch fa-spin"></i>
-      <span>Loading members...</span>
-    </div>
-
-    <div *ngIf="!loading && failed" data-testid="select-user-error"
-         class="flex items-center justify-between gap-3 rounded-md border border-primary p-4">
-      <span>Unable to load the members.</span>
-      <button type="button" data-testid="select-user-retry" (click)="retry.emit()"
-              class="rounded-md border border-primary px-4 py-2 font-semibold">
-        Try again
-      </button>
-    </div>
-
-    <div *ngIf="!loading && !failed && members.length === 0" data-testid="select-user-empty"
-         class="flex flex-col gap-1 rounded-md border border-dashed border-primary p-4">
-      <span class="text-lg font-semibold">No members yet.</span>
-      <span class="text-sm">Add yourself to get started.</span>
-    </div>
-
-    <div *ngIf="!loading && !failed" data-testid="select-user-roster"
-         class="grid grid-cols-3 gap-3 md:grid-cols-4">
-      <button type="button"
-              data-testid="select-user-add-member"
-              (click)="openAddMember()"
-              class="flex flex-col items-center gap-2 rounded-md border-2 border-dashed border-primary p-4 font-semibold">
-        <span class="flex h-14 w-14 items-center justify-center rounded-full border border-dashed border-primary">
-          <i class="fa-solid fa-plus"></i>
-        </span>
-        <span>Add Member</span>
-      </button>
-
-      <button type="button"
-              *ngFor="let member of members"
-              data-testid="select-user-member"
-              (click)="selectMember(member)"
-              class="flex flex-col items-center gap-2 rounded-md border border-primary p-4 font-semibold hover:bg-primary hover:text-white">
-        <span data-testid="select-user-member-avatar"
-              class="flex h-14 w-14 items-center justify-center rounded-full bg-secondary text-white">
-          <i class="fa-solid fa-user"></i>
-        </span>
-        <span data-testid="select-user-member-name">{{ member.displayName }}</span>
-      </button>
-    </div>
-
-    <div *ngIf="selectedMember" data-testid="select-user-confirmation"
-         class="flex flex-col gap-4 rounded-md border border-primary p-4">
+    <div *ngIf="step === 'confirm' && selectedMember"
+         data-testid="select-user-confirm-step"
+         class="flex flex-col gap-4">
       <div class="flex flex-col gap-1">
         <span class="text-xl font-semibold">You sure?</span>
         <span>We use the <b>honor system</b> here, lying only hurts your friends.</span>

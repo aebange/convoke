@@ -1,9 +1,10 @@
 <div class="flex flex-row w-full h-full bg-primary relative overflow-hidden">
 
   <!-- Initial User Selector -->
-  <div class="flex flex-col gap-5 h-full w-full items-center absolute transition-all duration-300 justify-center"
-       [class.translate-x-0]="selectedMember === null"
-       [class.-translate-x-full]="selectedMember !== null">
+  <div data-testid="select-user-roster-step"
+       class="flex flex-col gap-5 h-full w-full items-center absolute transition-all duration-300 justify-center"
+       [class.translate-x-0]="step === 'roster'"
+       [class.-translate-x-full]="step === 'confirm'">
 
     <!-- Title -->
     <span class="text-4xl pt-10 px-10 whitespace-nowrap font-semibold text-white">Who are you?</span>
@@ -108,6 +109,7 @@
         <!-- dot indicators -->
         <div class="flex justify-center gap-2 mt-4">
           <span *ngFor="let p of totalPages | pagination"
+                data-testid="select-user-page"
                 class="w-2 h-2 rounded-full"
                 [class.bg-secondary]="p === currentPage"
                 (click)="this.goToPage(p)"
@@ -121,9 +123,10 @@
   </div>
 
   <!-- User Selection Confirmation -->
-  <div class="flex flex-col gap-5 h-full w-full items-center absolute transition-all duration-300 justify-center p-10"
-       [class.translate-x-full]="selectedMember === null"
-       [class.translate-x-0]="selectedMember !== null">
+  <div data-testid="select-user-confirm-step"
+       class="flex flex-col gap-5 h-full w-full items-center absolute transition-all duration-300 justify-center p-10"
+       [class.translate-x-full]="step === 'roster'"
+       [class.translate-x-0]="step === 'confirm'">
 
     <!-- Icon -->
     <div class="md:hidden fa-stack items-center justify-center flex">

@@ -204,6 +204,8 @@ Show one step at a time on desktop instead of expanding confirmation below the r
 
 **Done when:** desktop and mobile have the same logical steps, with presentation appropriate to each viewport.
 
+**Status: DONE.** Corrections applied: added a mobile-width Back test proving the confirmation step returns to the roster, and added a rendered mobile pagination test using the page controls. Corrections rejected: none.
+
 ## 7. Final verification
 
 Run:

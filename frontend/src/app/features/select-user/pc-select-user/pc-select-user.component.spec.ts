@@ -54,11 +54,18 @@ describe('PcSelectUserComponent', () => {
     (fixture.nativeElement.querySelector('[data-testid="select-user-member"]') as HTMLElement).click();
     expect(selected).toHaveBeenCalledWith(zoe);
 
+    const back = jasmine.createSpy('back');
+    component.back.subscribe(back);
     component.selectedMember = zoe;
+    component.step = 'confirm';
     fixture.detectChanges();
 
+    expect(fixture.nativeElement.querySelector('[data-testid="select-user-roster-step"]')).toBeNull();
     const confirmation = fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]');
     expect(confirmation.textContent).toContain("I'm Zoe");
+
+    (fixture.nativeElement.querySelector('[data-testid="select-user-back"]') as HTMLElement).click();
+    expect(back).toHaveBeenCalled();
   });
 
   it('shows empty, loading, and failure states with add available for an empty roster', () => {

@@ -24,6 +24,22 @@ describe('MobileSelectUserComponent', () => {
     createdAt: '2026-01-01T00:00:00'
   };
 
+  const mia: GroupMember = {
+    id: 43,
+    groupId: 7,
+    displayName: 'Mia',
+    avatar: 'default',
+    createdAt: '2026-01-01T00:00:00'
+  };
+
+  const noah: GroupMember = {
+    id: 44,
+    groupId: 7,
+    displayName: 'Noah',
+    avatar: 'default',
+    createdAt: '2026-01-01T00:00:00'
+  };
+
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       declarations: [MobileSelectUserComponent, PaginationPipe],
@@ -60,10 +76,13 @@ describe('MobileSelectUserComponent', () => {
     expect(selected).toHaveBeenCalledWith(zoe);
 
     component.selectedMember = zoe;
+    component.step = 'confirm';
     fixture.detectChanges();
 
     const confirmation = fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]');
     expect(confirmation.textContent).toContain("I'm Zoe");
+    expect((fixture.nativeElement.querySelector('[data-testid="select-user-confirm-step"]') as HTMLElement)
+      .classList.contains('translate-x-0')).toBeTrue();
   });
 
   it('renders avatar values as a neutral presentation, not inline CSS', () => {
@@ -89,6 +108,21 @@ describe('MobileSelectUserComponent', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[data-testid="select-user-empty"]')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('[data-testid="select-user-add-member"]')).not.toBeNull();
+  });
+
+  it('paginates the roster through the rendered page controls', async () => {
+    component.members = [zoe, sam, mia, noah];
+    fixture.detectChanges();
+
+    const pages = fixture.nativeElement.querySelectorAll('[data-testid="select-user-page"]');
+    expect(pages.length).toBeGreaterThan(1);
+
+    (pages[1] as HTMLElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Noah');
   });
 
   it('emits retry and add-member requests', () => {
