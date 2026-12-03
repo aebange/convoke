@@ -1,5 +1,6 @@
 package com.convoke.services;
 
+import com.convoke.models.groups.AdminActionDTO;
 import com.convoke.models.groups.CreateGroupDTO;
 import com.convoke.models.groups.GetGroupDTO;
 import com.convoke.models.history.GroupHistoryAction;
@@ -236,6 +237,148 @@ class GroupServiceTest {
         assertTrue(rendered.contains("memberCount=2"));
         assertFalse(rendered.contains("secret123"));
         assertFalse(rendered.contains("admin456"));
+    }
+
+    @Test
+    void adminActionDtoToStringNeverExposesPassphrase() {
+        AdminActionDTO dto = adminAction(101, "admin456");
+
+        String rendered = dto.toString();
+
+        assertTrue(rendered.contains("actorMemberId=101"));
+        assertFalse(rendered.contains("admin456"));
+        assertFalse(rendered.contains("adminPassphrase"));
+    }
+
+    // -------------------------------------------------------------- admin gate
+
+    @Test
+    void verifyAdminAcceptsCorrectPassphraseAndSameGroupActor() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(passwordEncoder.matches("admin456", "$2a$adminHash")).thenReturn(true);
+        when(namedParameterJdbcTemplate.queryForObject(
+                contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(1);
+
+        assertDoesNotThrow(() -> groupService.verifyAdmin("MyGroup", 9, adminAction(101, "admin456")));
+
+        verify(passwordEncoder).matches("admin456", "$2a$adminHash");
+
+        ArgumentCaptor<SqlParameterSource> adminParams = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(namedParameterJdbcTemplate).queryForRowSet(
+                argThat(sql -> sql.contains("admin_passphrase_hash")
+                        && sql.contains("id = :groupId")
+                        && sql.contains("lower(name) = lower(:name)")),
+                adminParams.capture());
+        assertEquals(9, adminParams.getValue().getValue("groupId"));
+        assertEquals("MyGroup", adminParams.getValue().getValue("name"));
+
+        ArgumentCaptor<SqlParameterSource> actorParams = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(namedParameterJdbcTemplate).queryForObject(
+                argThat(sql -> sql.contains("FROM members")
+                        && sql.contains("id = :actorMemberId")
+                        && sql.contains("group_id = :groupId")),
+                actorParams.capture(),
+                eq(Integer.class));
+        assertEquals(101, actorParams.getValue().getValue("actorMemberId"));
+        assertEquals(9, actorParams.getValue().getValue("groupId"));
+    }
+
+    @Test
+    void verifyAdminRejectsWrongPassphraseBeforeActorLookup() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(passwordEncoder.matches("wrong456", "$2a$adminHash")).thenReturn(false);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.verifyAdmin("MyGroup", 9, adminAction(101, "wrong456")));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(namedParameterJdbcTemplate, never()).queryForObject(
+                contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class));
+    }
+
+    @Test
+    void verifyAdminRejectsMissingPassphrase() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.verifyAdmin("MyGroup", 9, adminAction(101, null)));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(passwordEncoder);
+    }
+
+    @Test
+    void verifyAdminRejectsBlankPassphrase() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(passwordEncoder.matches("   ", "$2a$adminHash")).thenReturn(false);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.verifyAdmin("MyGroup", 9, adminAction(101, "   ")));
+
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(namedParameterJdbcTemplate, never()).queryForObject(
+                contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class));
+    }
+
+    @Test
+    void verifyAdminRejectsMissingActor() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(passwordEncoder.matches("admin456", "$2a$adminHash")).thenReturn(true);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.verifyAdmin("MyGroup", 9, adminAction(null, "admin456")));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(namedParameterJdbcTemplate, never()).queryForObject(
+                contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class));
+    }
+
+    @Test
+    void verifyAdminRejectsActorFromAnotherGroup() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(passwordEncoder.matches("admin456", "$2a$adminHash")).thenReturn(true);
+        when(namedParameterJdbcTemplate.queryForObject(
+                contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(0);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.verifyAdmin("MyGroup", 9, adminAction(101, "admin456")));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason() != null && ex.getReason().contains("acting member"));
+    }
+
+    @Test
+    void verifyAdminRejectsAnotherGroupsPathBeforeCheckingPassphrase() {
+        SqlRowSet noGroup = emptyRowSet();
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(noGroup);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.verifyAdmin("OtherGroup", 9, adminAction(101, "admin456")));
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
+        verifyNoInteractions(passwordEncoder);
     }
 
     // -------------------------------------------------------- group creation
@@ -511,6 +654,23 @@ class GroupServiceTest {
         dto.setAdminPassphrase("admin456");
         dto.setMemberNames(Arrays.asList("Alice", "Bob"));
         return dto;
+    }
+
+    private AdminActionDTO adminAction(Integer actorMemberId, String adminPassphrase) {
+        AdminActionDTO dto = new AdminActionDTO();
+        dto.setActorMemberId(actorMemberId);
+        dto.setAdminPassphrase(adminPassphrase);
+        return dto;
+    }
+
+    private SqlRowSet adminGroupRow(int id, String name, String adminPassphraseHash) {
+        SqlRowSet rs = mock(SqlRowSet.class);
+        when(rs.next()).thenReturn(true);
+        when(rs.getInt("id")).thenReturn(id);
+        when(rs.getString("name")).thenReturn(name);
+        when(rs.getString("password_hash")).thenReturn("$2a$groupHash");
+        when(rs.getString("admin_passphrase_hash")).thenReturn(adminPassphraseHash);
+        return rs;
     }
 
     private SqlRowSet emptyRowSet() {

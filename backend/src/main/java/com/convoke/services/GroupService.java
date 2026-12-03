@@ -42,6 +42,17 @@ public class GroupService {
     private final BCryptPasswordEncoder passwordEncoder;
     private final GroupHistoryService groupHistoryService;
 
+    private record AdminGroupContext(int id,
+                                     String name,
+                                     String passwordHash,
+                                     String adminPassphraseHash) {
+
+        @Override
+        public String toString() {
+            return "AdminGroupContext{id=" + id + ", name='" + name + "'}";
+        }
+    }
+
     public GroupService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
                         BCryptPasswordEncoder passwordEncoder,
                         GroupHistoryService groupHistoryService) {
@@ -119,6 +130,13 @@ public class GroupService {
         return new GetGroupNameAvailabilityDTO(trimmed, false, true, "Name is available");
     }
 
+    @Transactional(readOnly = true)
+    public void verifyAdmin(String name, int authenticatedGroupId, AdminActionDTO adminActionDTO) {
+        AdminGroupContext group = fetchAdminGroup(name, authenticatedGroupId, false);
+        assertAdminPassphrase(adminActionDTO, group);
+        validateActingMember(group.id(), adminActionDTO);
+    }
+
     // ------------------------------------------------------------------
     // Private helpers
     // ------------------------------------------------------------------
@@ -157,6 +175,37 @@ public class GroupService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Admin passphrase must be different from the group password");
         }
+    }
+
+    private void assertAdminPassphrase(AdminActionDTO adminActionDTO, AdminGroupContext group) {
+        String rawPassphrase = adminActionDTO != null ? adminActionDTO.getAdminPassphrase() : null;
+        if (rawPassphrase == null
+                || !passwordEncoder.matches(rawPassphrase, group.adminPassphraseHash())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Incorrect admin passphrase");
+        }
+    }
+
+    private int validateActingMember(int groupId, AdminActionDTO adminActionDTO) {
+        Integer actorMemberId = adminActionDTO != null ? adminActionDTO.getActorMemberId() : null;
+        if (actorMemberId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Acting member is required");
+        }
+
+        Integer count = namedParameterJdbcTemplate.queryForObject("""
+                        SELECT count(*)
+                        FROM members
+                        WHERE id = :actorMemberId
+                          AND group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("actorMemberId", actorMemberId)
+                        .addValue("groupId", groupId),
+                Integer.class);
+
+        if (count == null || count == 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid acting member");
+        }
+        return actorMemberId;
     }
 
     List<String> normalizeMemberNames(List<String> memberNames) {
@@ -321,6 +370,31 @@ public class GroupService {
                 GroupHistoryAction.MEMBER_ADDED,
                 "Added " + member.getDisplayName());
         return member;
+    }
+
+    private AdminGroupContext fetchAdminGroup(String name, int authenticatedGroupId, boolean forUpdate) {
+        String sql = """
+                SELECT id, name, password_hash, admin_passphrase_hash
+                FROM groups
+                WHERE id = :groupId
+                  AND lower(name) = lower(:name)
+                """ + (forUpdate ? " FOR UPDATE" : "");
+
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("groupId", authenticatedGroupId)
+                .addValue("name", name);
+
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet(sql, params);
+
+        if (!rs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found");
+        }
+
+        return new AdminGroupContext(
+                rs.getInt("id"),
+                rs.getString("name"),
+                rs.getString("password_hash"),
+                rs.getString("admin_passphrase_hash"));
     }
 
     private GetGroupDetailDTO fetchGroup(String name, int authenticatedGroupId) throws Exception {

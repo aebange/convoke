@@ -1,5 +1,6 @@
 package com.convoke.controllers;
 
+import com.convoke.models.groups.AdminActionDTO;
 import com.convoke.models.groups.CreateGroupDTO;
 import com.convoke.models.groups.GetGroupDTO;
 import com.convoke.models.groups.GetGroupDetailDTO;
@@ -32,6 +33,14 @@ public class GroupController {
     public ResponseEntity<GetGroupNameAvailabilityDTO> checkGroupName(@RequestParam("name") String name) throws Exception {
         GetGroupNameAvailabilityDTO result = groupService.checkGroupName(name);
         return ResponseEntity.ok(result);
+    }
+
+    @RequestMapping(value = "/api/groups/{name}/admin/verify", method = RequestMethod.POST)
+    public ResponseEntity<Void> verifyAdmin(@PathVariable("name") String name,
+                                            @RequestBody AdminActionDTO adminActionDTO,
+                                            @AuthenticationPrincipal GroupPrincipal principal) {
+        groupService.verifyAdmin(name, principal.getId(), adminActionDTO);
+        return ResponseEntity.noContent().build();
     }
 
     @RequestMapping(value = "/api/groups/{name}/members", method = RequestMethod.POST)
