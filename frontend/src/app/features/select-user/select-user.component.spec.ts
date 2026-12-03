@@ -2,13 +2,15 @@ import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {HttpErrorResponse} from '@angular/common/http';
 import {FormsModule, ReactiveFormsModule} from '@angular/forms';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
-import {of, throwError} from 'rxjs';
+import {Router} from '@angular/router';
+import {of, Subject, throwError} from 'rxjs';
 import {SelectUserComponent} from './select-user.component';
 import {MobileSelectUserComponent} from './mobile-select-user/mobile-select-user.component';
 import {PcSelectUserComponent} from './pc-select-user/pc-select-user.component';
 import {PaginationPipe} from '../../pipes/pagination.pipe';
 import {GroupService} from '../../services/group.service';
 import {AuthService} from '../../services/auth.service';
+import {MemberSessionService} from '../../services/member-session.service';
 import {GroupDetail, GroupMember} from '../../models/groups/group.models';
 
 describe('SelectUserComponent', () => {
@@ -17,6 +19,8 @@ describe('SelectUserComponent', () => {
   let fixture: ComponentFixture<SelectUserComponent>;
   let getGroup: jasmine.Spy;
   let createMember: jasmine.Spy;
+  let router: jasmine.SpyObj<Router>;
+  let memberSessionService: MemberSessionService;
 
   const zoe: GroupMember = {
     id: 41,
@@ -47,6 +51,8 @@ describe('SelectUserComponent', () => {
     window.innerWidth = 1280;
     getGroup = jasmine.createSpy('getGroup').and.returnValue(of(groupDetail([zoe, sam])));
     createMember = jasmine.createSpy('createMember').and.returnValue(of(sam));
+    router = jasmine.createSpyObj<Router>('Router', ['navigate']);
+    router.navigate.and.returnValue(Promise.resolve(true));
 
     await TestBed.configureTestingModule({
       declarations: [
@@ -63,12 +69,14 @@ describe('SelectUserComponent', () => {
         },
         {
           provide: AuthService,
-          useValue: {claims: () => ({groupName: 'My Group'})}
-        }
+          useValue: {claims: () => ({groupName: 'My Group'}), groupId: () => 7}
+        },
+        {provide: Router, useValue: router}
       ]
     }).compileComponents();
 
     fixture = TestBed.createComponent(SelectUserComponent);
+    memberSessionService = TestBed.inject(MemberSessionService);
   });
 
   afterEach(() => {
@@ -214,6 +222,126 @@ describe('SelectUserComponent', () => {
     expect(createMember).not.toHaveBeenCalled();
     expect(getGroup.calls.count()).toBe(1);
     expect(fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]')).toBeNull();
+  });
+
+  it('continues with an existing member without creating one', async () => {
+    render();
+
+    const memberCards = fixture.nativeElement.querySelectorAll('[data-testid="select-user-member"]');
+    (memberCards[0] as HTMLElement).click();
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('[data-testid="select-user-confirm"]') as HTMLElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(createMember).not.toHaveBeenCalled();
+    expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events']);
+    const activeMembers: Array<GroupMember | null> = [];
+    memberSessionService.activeMember$.subscribe(member => activeMembers.push(member));
+    expect(activeMembers[activeMembers.length - 1]).toEqual(zoe);
+  });
+
+  it('commits a draft on Continue, activates it, refreshes, and navigates', async () => {
+    let roster = [zoe];
+    getGroup.and.callFake(() => of(groupDetail(roster)));
+    createMember.and.callFake(() => {
+      roster = [...roster, sam];
+      return of(sam);
+    });
+    render();
+
+    click('select-user-add-member');
+    typeMemberName('Taylor');
+    click('create-member-submit');
+    (fixture.nativeElement.querySelector('[data-testid="select-user-confirm"]') as HTMLElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(createMember).toHaveBeenCalledWith('My Group', {displayName: 'Taylor'});
+    expect(createMember.calls.count()).toBe(1);
+    expect(getGroup.calls.count()).toBe(2);
+    expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events']);
+    const activeMembers: Array<GroupMember | null> = [];
+    memberSessionService.activeMember$.subscribe(member => activeMembers.push(member));
+    expect(activeMembers[activeMembers.length - 1]).toEqual(sam);
+  });
+
+  it('ignores selection changes while a commit is in flight', async () => {
+    const createResponse$ = new Subject<GroupMember>();
+    createMember.and.returnValue(createResponse$.asObservable());
+    render();
+
+    click('select-user-add-member');
+    typeMemberName('Taylor');
+    click('create-member-submit');
+    (fixture.nativeElement.querySelector('[data-testid="select-user-confirm"]') as HTMLElement).click();
+    fixture.detectChanges();
+
+    const memberCards = fixture.nativeElement.querySelectorAll('[data-testid="select-user-member"]');
+    (memberCards[0] as HTMLElement).click();
+    fixture.detectChanges();
+
+    expect(createMember.calls.count()).toBe(1);
+    let confirmation = fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]');
+    expect(confirmation.textContent).toContain("I'm Taylor");
+
+    createResponse$.next(sam);
+    createResponse$.complete();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events']);
+    const activeMembers: Array<GroupMember | null> = [];
+    memberSessionService.activeMember$.subscribe(member => activeMembers.push(member));
+    expect(activeMembers[activeMembers.length - 1]).toEqual(sam);
+  });
+
+  it('shows a generic server error and retries the preserved draft', async () => {
+    createMember.and.returnValues(
+      throwError(() => new HttpErrorResponse({status: 500, error: 'boom'})),
+      of(sam)
+    );
+    render();
+
+    click('select-user-add-member');
+    typeMemberName('Taylor');
+    click('create-member-submit');
+    (fixture.nativeElement.querySelector('[data-testid="select-user-confirm"]') as HTMLElement).click();
+    fixture.detectChanges();
+
+    let error = fixture.nativeElement.querySelector('[data-testid="select-user-commit-error"]');
+    expect(error.textContent).toContain('Unable to add member. Please try again.');
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(createMember.calls.count()).toBe(1);
+
+    (fixture.nativeElement.querySelector('[data-testid="select-user-confirm"]') as HTMLElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(createMember.calls.count()).toBe(2);
+    expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events']);
+  });
+
+  it('shows a commit error and stays on confirmation without navigating', () => {
+    createMember.and.returnValue(throwError(() => new HttpErrorResponse({
+      status: 400,
+      error: 'Member names must be unique'
+    })));
+    render();
+
+    click('select-user-add-member');
+    typeMemberName('Taylor');
+    click('create-member-submit');
+    (fixture.nativeElement.querySelector('[data-testid="select-user-confirm"]') as HTMLElement).click();
+    fixture.detectChanges();
+
+    const error = fixture.nativeElement.querySelector('[data-testid="select-user-commit-error"]');
+    expect(error.textContent).toContain('Member names must be unique');
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]')).not.toBeNull();
   });
 
   it('shows a validation message when submitting an empty name', () => {

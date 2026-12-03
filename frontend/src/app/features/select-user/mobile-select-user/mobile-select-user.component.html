@@ -139,11 +139,17 @@
       We use the <b>honor system</b> here, lying only hurts your friends.
     </span>
 
+    <p *ngIf="submitting" data-testid="select-user-commit-submitting"
+       class="text-primary-100 text-center">Signing in...</p>
+    <p *ngIf="commitError" data-testid="select-user-commit-error"
+       class="text-center text-red-200 font-semibold">{{ commitError }}</p>
+
     <!-- Continue Button -->
     <button data-testid="select-user-confirm"
+            [disabled]="submitting"
             class="flex transition-all duration-300 bg-secondary text-primary w-full flex-shrink-0 h-[56px]
           self-center rounded-md items-center justify-center
-         gap-3 disabled:bg-secondary/25" (click)="this.openUserSession()">
+         gap-3 disabled:bg-secondary/25" (click)="this.continueSession()">
       <span data-testid="select-user-confirmation-name" class="font-bold">I'm {{ selectedMember?.displayName }}</span>
       <i class="fa-solid fa-check"></i>
     </button>
@@ -151,7 +157,8 @@
     <!-- Back Button -->
     <div class="flex gap-3 w-full flex-shrink-0 h-[56px] self-center">
       <button data-testid="select-user-back"
-              class="flex border-secondary border w-full h-[56px] self-center rounded-md items-center justify-center gap-3 text-secondary"
+              [disabled]="submitting"
+              class="flex border-secondary border w-full h-[56px] self-center rounded-md items-center justify-center gap-3 text-secondary disabled:opacity-50"
               (click)="this.goBackToUserSelection()">
         <i class="fa-solid fa-arrow-left"></i>
         <span class="font-bold">Back</span>

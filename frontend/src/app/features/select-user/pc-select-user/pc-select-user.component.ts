@@ -12,11 +12,14 @@ export class PcSelectUserComponent {
   @Input() public selectedMember: GroupMember | null = null;
   @Input() public loading: boolean = false;
   @Input() public failed: boolean = false;
+  @Input() public submitting: boolean = false;
+  @Input() public commitError: string | null = null;
 
   @Output() public memberSelected = new EventEmitter<GroupMember>();
   @Output() public back = new EventEmitter<void>();
   @Output() public retry = new EventEmitter<void>();
   @Output() public addRequested = new EventEmitter<void>();
+  @Output() public continueRequested = new EventEmitter<void>();
 
   public selectMember(member: GroupMember): void {
     this.memberSelected.emit(member);
@@ -26,6 +29,7 @@ export class PcSelectUserComponent {
     this.addRequested.emit();
   }
 
-  public openUserSession(): void {
+  public continueSession(): void {
+    this.continueRequested.emit();
   }
 }

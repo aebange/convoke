@@ -1,9 +1,21 @@
 import {Component, HostListener, OnDestroy} from '@angular/core';
 import {FormControl, Validators} from '@angular/forms';
-import {BehaviorSubject, Observable, of, Subject} from 'rxjs';
-import {catchError, map, shareReplay, startWith, switchMap, takeUntil} from 'rxjs/operators';
+import {HttpErrorResponse} from '@angular/common/http';
+import {BehaviorSubject, from, merge, Observable, of, Subject} from 'rxjs';
+import {
+  catchError,
+  finalize,
+  map,
+  shareReplay,
+  startWith,
+  switchMap,
+  takeUntil,
+  tap
+} from 'rxjs/operators';
+import {Router} from '@angular/router';
 import {AuthService} from '../../services/auth.service';
 import {GroupService} from '../../services/group.service';
+import {MemberSessionService} from '../../services/member-session.service';
 import {GroupMember} from '../../models/groups/group.models';
 import {
   SelectionCandidate,
@@ -14,6 +26,11 @@ interface RosterState {
   members: GroupMember[];
   loading: boolean;
   failed: boolean;
+}
+
+interface CommitState {
+  submitting: boolean;
+  error: string | null;
 }
 
 @Component({
@@ -34,8 +51,12 @@ export class SelectUserComponent implements OnDestroy {
   public readonly selectedMember$: Observable<GroupMember | null>;
   public readonly step$: Observable<SelectionStep>;
   public readonly addFormError$: Observable<string | null>;
+  public readonly commitState$: Observable<CommitState>;
 
   private readonly reloadRequests$ = new BehaviorSubject<void>(undefined);
+  private readonly continueRequests$ = new Subject<SelectionCandidate>();
+  private readonly commitResetRequests$ = new Subject<void>();
+  private commitInFlight: boolean = false;
   private readonly stepSubject = new BehaviorSubject<SelectionStep>('roster');
   private readonly candidateSubject = new BehaviorSubject<SelectionCandidate | null>(null);
   private readonly addFormErrorSubject = new BehaviorSubject<string | null>(null);
@@ -45,6 +66,8 @@ export class SelectUserComponent implements OnDestroy {
   public constructor(
     private groupService: GroupService,
     private authService: AuthService,
+    private router: Router,
+    private memberSessionService: MemberSessionService,
   ) {
     this.step$ = this.stepSubject.asObservable();
     this.addFormError$ = this.addFormErrorSubject.asObservable();
@@ -56,6 +79,14 @@ export class SelectUserComponent implements OnDestroy {
       switchMap(() => this.requestRoster()),
       takeUntil(this.destroySubject),
       shareReplay({bufferSize: 1, refCount: false})
+    );
+    this.commitState$ = merge(
+      this.commitResetRequests$.pipe(map(() => ({submitting: false, error: null}))),
+      this.continueRequests$.pipe(
+        switchMap(candidate => this.commitCandidate(candidate))
+      )
+    ).pipe(
+      startWith({submitting: false, error: null})
     );
   }
 
@@ -74,18 +105,30 @@ export class SelectUserComponent implements OnDestroy {
   }
 
   public selectMember(member: GroupMember): void {
+    if (this.commitInFlight) {
+      return;
+    }
+    this.commitResetRequests$.next();
     this.addFormErrorSubject.next(null);
     this.candidateSubject.next({kind: 'existing', member});
     this.stepSubject.next('confirm');
   }
 
   public clearSelection(): void {
+    if (this.commitInFlight) {
+      return;
+    }
+    this.commitResetRequests$.next();
     this.candidateSubject.next(null);
     this.addFormErrorSubject.next(null);
     this.stepSubject.next('roster');
   }
 
   public openAddMember(): void {
+    if (this.commitInFlight) {
+      return;
+    }
+    this.commitResetRequests$.next();
     this.memberNameControl.reset();
     this.addFormErrorSubject.next(null);
     this.stepSubject.next('add');
@@ -96,6 +139,9 @@ export class SelectUserComponent implements OnDestroy {
   }
 
   public submitMember(): void {
+    if (this.commitInFlight) {
+      return;
+    }
     const displayName = this.memberNameControl.value.trim();
     if (this.memberNameControl.invalid || !displayName) {
       this.memberNameControl.markAsTouched();
@@ -110,6 +156,18 @@ export class SelectUserComponent implements OnDestroy {
     this.memberNameControl.reset();
     this.candidateSubject.next({kind: 'draft', displayName});
     this.stepSubject.next('confirm');
+  }
+
+  public continueSelection(): void {
+    if (this.commitInFlight) {
+      return;
+    }
+    const candidate = this.candidateSubject.getValue();
+    if (candidate) {
+      this.commitResetRequests$.next();
+      this.commitInFlight = true;
+      this.continueRequests$.next(candidate);
+    }
   }
 
   public retry(): void {
@@ -139,6 +197,57 @@ export class SelectUserComponent implements OnDestroy {
       avatar: 'default',
       createdAt: ''
     };
+  }
+
+  private commitCandidate(candidate: SelectionCandidate): Observable<CommitState> {
+    const groupId = this.authService.groupId();
+    if (groupId === null) {
+      return of({submitting: false, error: 'Unable to continue right now.'});
+    }
+
+    if (candidate.kind === 'existing') {
+      this.memberSessionService.setActiveMember(candidate.member);
+      return from(this.router.navigate(['/page', groupId, 'events'])).pipe(
+        map(() => ({submitting: false, error: null})),
+        startWith({submitting: true, error: null}),
+        catchError(() => of({submitting: false, error: 'Unable to continue right now.'})),
+        finalize(() => this.commitInFlight = false)
+      );
+    }
+
+    const groupName = this.authService.claims()?.groupName;
+    if (!groupName) {
+      return of({submitting: false, error: 'Unable to add member right now.'});
+    }
+
+    return this.groupService.createMember(groupName, {displayName: candidate.displayName}).pipe(
+      tap(member => {
+        this.memberSessionService.setActiveMember(member);
+        this.candidateSubject.next({kind: 'existing', member});
+        this.reloadRequests$.next();
+      }),
+      switchMap(() => from(this.router.navigate(['/page', groupId, 'events'])).pipe(
+        map(() => ({submitting: false, error: null})),
+        catchError(() => of({
+          submitting: false,
+          error: 'Member added, but the group could not be opened. Please try again.'
+        }))
+      )),
+      startWith({submitting: true, error: null}),
+      catchError(error => of({submitting: false, error: this.errorMessage(error)})),
+      finalize(() => this.commitInFlight = false)
+    );
+  }
+
+  private errorMessage(error: unknown): string {
+    if (error instanceof HttpErrorResponse
+      && error.status >= 400
+      && error.status < 500
+      && typeof error.error === 'string'
+      && error.error.trim()) {
+      return error.error;
+    }
+    return 'Unable to add member. Please try again.';
   }
 
   private requestRoster(): Observable<RosterState> {

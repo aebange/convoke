@@ -1,29 +1,37 @@
 <ng-container *ngIf="step$ | async as step">
   <ng-container *ngIf="step !== 'add'">
-    <ng-container *ngIf="rosterState$ | async as state">
-      <app-mobile-select-user
-        *ngIf="isMobile"
-        [members]="state.members"
-        [selectedMember]="selectedMember$ | async"
-        [loading]="state.loading"
-        [failed]="state.failed"
-        (memberSelected)="selectMember($event)"
-        (back)="clearSelection()"
-        (retry)="retry()"
-        (addRequested)="openAddMember()">
-      </app-mobile-select-user>
+    <ng-container *ngIf="commitState$ | async as commitState">
+      <ng-container *ngIf="rosterState$ | async as state">
+        <app-mobile-select-user
+          *ngIf="isMobile"
+          [members]="state.members"
+          [selectedMember]="selectedMember$ | async"
+          [loading]="state.loading"
+          [failed]="state.failed"
+          [submitting]="commitState.submitting"
+          [commitError]="commitState.error"
+          (memberSelected)="selectMember($event)"
+          (back)="clearSelection()"
+          (retry)="retry()"
+          (addRequested)="openAddMember()"
+          (continueRequested)="continueSelection()">
+        </app-mobile-select-user>
 
-      <app-pc-select-user
-        *ngIf="!isMobile"
-        [members]="state.members"
-        [selectedMember]="selectedMember$ | async"
-        [loading]="state.loading"
-        [failed]="state.failed"
-        (memberSelected)="selectMember($event)"
-        (back)="clearSelection()"
-        (retry)="retry()"
-        (addRequested)="openAddMember()">
-      </app-pc-select-user>
+        <app-pc-select-user
+          *ngIf="!isMobile"
+          [members]="state.members"
+          [selectedMember]="selectedMember$ | async"
+          [loading]="state.loading"
+          [failed]="state.failed"
+          [submitting]="commitState.submitting"
+          [commitError]="commitState.error"
+          (memberSelected)="selectMember($event)"
+          (back)="clearSelection()"
+          (retry)="retry()"
+          (addRequested)="openAddMember()"
+          (continueRequested)="continueSelection()">
+        </app-pc-select-user>
+      </ng-container>
     </ng-container>
   </ng-container>
 

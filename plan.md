@@ -161,6 +161,8 @@ Make Continue the single commitment point for both existing and new members.
 
 **Done when:** a new user can complete the flow, and Back before commitment is genuinely side-effect free.
 
+**Status: DONE.** Corrections applied: guard selection/add/continue while a commit is in flight; separate navigation failures from creation failures; return generic messages for 5xx errors; assert exactly one POST; add in-flight selection and retry-after-server-error tests. Corrections rejected: none. Mobile commit/error rendering is verified in Phase 3.
+
 ## 6. Phase 3 — Make desktop a step flow and align mobile
 
 ### Goal

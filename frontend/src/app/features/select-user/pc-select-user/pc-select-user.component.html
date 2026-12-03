@@ -57,13 +57,21 @@
         <span class="text-xl font-semibold">You sure?</span>
         <span>We use the <b>honor system</b> here, lying only hurts your friends.</span>
       </div>
+      <p *ngIf="submitting" data-testid="select-user-commit-submitting" class="text-sm font-semibold">
+        Signing in...
+      </p>
+      <p *ngIf="commitError" data-testid="select-user-commit-error" class="text-sm font-semibold text-red-700">
+        {{ commitError }}
+      </p>
       <div class="flex gap-3">
         <button type="button" data-testid="select-user-back" (click)="back.emit()"
-                class="rounded-md border border-primary px-4 py-2 font-semibold">
+                [disabled]="submitting"
+                class="rounded-md border border-primary px-4 py-2 font-semibold disabled:opacity-50">
           Back
         </button>
-        <button type="button" data-testid="select-user-confirm" (click)="openUserSession()"
-                class="flex flex-1 items-center justify-center gap-2 rounded-md bg-secondary px-4 py-2 font-bold text-primary">
+        <button type="button" data-testid="select-user-confirm" (click)="continueSession()"
+                [disabled]="submitting"
+                class="flex flex-1 items-center justify-center gap-2 rounded-md bg-secondary px-4 py-2 font-bold text-primary disabled:opacity-50">
           <span data-testid="select-user-confirmation-name">I'm {{ selectedMember.displayName }}</span>
           <i class="fa-solid fa-check"></i>
         </button>
