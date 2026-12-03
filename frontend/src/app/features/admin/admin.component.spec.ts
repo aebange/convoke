@@ -1,8 +1,11 @@
 import {HttpErrorResponse} from '@angular/common/http';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {ReactiveFormsModule} from '@angular/forms';
+import {MatFormFieldModule} from '@angular/material/form-field';
+import {MatInputModule} from '@angular/material/input';
+import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {Router} from '@angular/router';
-import {Observable, of, throwError} from 'rxjs';
+import {BehaviorSubject, Observable, of, throwError} from 'rxjs';
 import {AdminComponent} from './admin.component';
 import {GroupDetail, GroupMember} from '../../models/groups/group.models';
 import {AuthService, LoginResponse} from '../../services/auth.service';
@@ -21,6 +24,7 @@ describe('AdminComponent', () => {
     activeMember$: Observable<GroupMember | null>;
     clearActiveMember: jasmine.Spy;
   };
+  let activeMemberSubject: BehaviorSubject<GroupMember | null>;
   let router: jasmine.SpyObj<Router>;
 
   const actor: GroupMember = {
@@ -68,8 +72,9 @@ describe('AdminComponent', () => {
       adoptSession: jasmine.createSpy('adoptSession'),
       logout: jasmine.createSpy('logout')
     };
+    activeMemberSubject = new BehaviorSubject<GroupMember | null>(actor);
     memberSessionService = {
-      activeMember$: of(null),
+      activeMember$: activeMemberSubject.asObservable(),
       clearActiveMember: jasmine.createSpy('clearActiveMember')
     };
     router = jasmine.createSpyObj<Router>('Router', ['navigate']);
@@ -77,7 +82,7 @@ describe('AdminComponent', () => {
 
     TestBed.configureTestingModule({
       declarations: [AdminComponent],
-      imports: [ReactiveFormsModule],
+      imports: [ReactiveFormsModule, MatFormFieldModule, MatInputModule, NoopAnimationsModule],
       providers: [
         {provide: GroupService, useValue: groupService},
         {provide: AuthService, useValue: authService},
@@ -106,16 +111,6 @@ describe('AdminComponent', () => {
     fixture.detectChanges();
   }
 
-  function chooseActor(memberId: number): void {
-    const select = query<HTMLSelectElement>('admin-actor-select');
-    expect(select).not.toBeNull();
-    const option = Array.from(select!.options).find(item => item.textContent?.includes(memberId === 101 ? 'Alice' : 'Bob'));
-    expect(option).toBeDefined();
-    select!.value = option!.value;
-    select!.dispatchEvent(new Event('change'));
-    fixture.detectChanges();
-  }
-
   function click(testId: string): void {
     const button = query<HTMLButtonElement>(testId);
     expect(button).not.toBeNull();
@@ -124,16 +119,26 @@ describe('AdminComponent', () => {
   }
 
   function unlock(): void {
-    chooseActor(101);
     setInput('admin-passphrase', 'admin456');
     click('admin-unlock');
   }
 
-  it('shows the lock state and no admin operations before unlock', () => {
+  it('shows the signed-in member read-only and no admin operations before unlock', () => {
     expect(query('admin-lock')).not.toBeNull();
     expect(query('admin-unlocked')).toBeNull();
-    expect(query('admin-actor-select')).not.toBeNull();
+    expect(query('admin-acting-member')?.textContent).toContain('Alice');
+    expect(query('admin-actor-select')).toBeNull();
     expect(query('admin-passphrase')).not.toBeNull();
+  });
+
+  it('requires a selected member before admin can be unlocked', () => {
+    activeMemberSubject.next(null);
+    fixture.detectChanges();
+
+    expect(query('admin-acting-member')?.textContent).toContain('No member selected');
+    expect(query('admin-needs-member')).not.toBeNull();
+    expect(query('admin-lock')).toBeNull();
+    expect(query('admin-passphrase')).toBeNull();
   });
 
   it('submits the passphrase and acting member, then clears the visible secret', () => {
@@ -178,6 +183,21 @@ describe('AdminComponent', () => {
 
     expect(query('admin-unlocked')).toBeNull();
     expect(query('admin-status')?.textContent).toContain('Incorrect admin passphrase');
+  });
+
+  it('shows validation icons and popover messages for invalid fields', () => {
+    unlock();
+
+    setInput('admin-new-name', 'bad name!');
+
+    const status = query<HTMLButtonElement>('admin-newName-status');
+    expect(status).not.toBeNull();
+    expect(status?.getAttribute('aria-label')).toContain('Use letters, numbers, hyphens, or underscores');
+
+    status!.dispatchEvent(new PointerEvent('pointerup', {pointerType: 'touch', bubbles: true}));
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('Use letters, numbers, hyphens, or underscores');
   });
 
   it('renames the group, adopts the fresh session, and refreshes the displayed name', () => {
@@ -271,7 +291,7 @@ describe('AdminComponent', () => {
     const selfButton = query<HTMLButtonElement>('admin-remove-member-101');
     const otherButton = query<HTMLButtonElement>('admin-remove-member-102');
     expect(selfButton?.disabled).toBeTrue();
-    expect(selfButton?.textContent).toContain('Acting member');
+    expect(selfButton?.textContent).toContain('Signed in');
     expect(otherButton?.disabled).toBeFalse();
 
     click('admin-remove-member-102');

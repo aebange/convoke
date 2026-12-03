@@ -1,10 +1,41 @@
 <div class="flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto">
   <div class="flex flex-col gap-1">
     <span class="text-3xl font-semibold text-primary tracking-tight">Group admin</span>
-    <span class="text-primary text-sm tracking-wider">
-      Manage the group itself. Events never require the admin passphrase.
-    </span>
+    <span class="text-primary text-sm tracking-wider">Manage this group's name, members, and access.</span>
   </div>
+
+  <ng-template #fieldStatusIcon let-field="field" let-status="status" let-message="message">
+    <span class="relative flex items-center pr-4"
+          (pointerenter)="onStatusPointerEnter($event, field)"
+          (pointerleave)="onStatusPointerLeave($event, field)">
+      <button *ngIf="status === 'valid'"
+              type="button"
+              tabindex="-1"
+              [attr.data-testid]="'admin-' + field + '-status'"
+              class="flex items-center bg-transparent border-0 p-0 m-0 text-secondary text-lg cursor-help"
+              [attr.aria-label]="message"
+              [attr.aria-expanded]="isStatusPopoverVisible(field)"
+              (pointerup)="onStatusPointerUp($event, field)">
+        <i class="fa-solid fa-circle-check"></i>
+      </button>
+
+      <button *ngIf="status === 'invalid'"
+              type="button"
+              tabindex="-1"
+              [attr.data-testid]="'admin-' + field + '-status'"
+              class="flex items-center bg-transparent border-0 p-0 m-0 text-red-500 text-lg cursor-pointer"
+              [attr.aria-label]="message"
+              [attr.aria-expanded]="isStatusPopoverVisible(field)"
+              (pointerup)="onStatusPointerUp($event, field)">
+        <i class="fa-solid fa-circle-xmark"></i>
+      </button>
+
+      <div *ngIf="isStatusPopoverVisible(field)"
+           class="absolute right-0 bottom-full z-20 mb-1 w-max max-w-[260px] rounded-md bg-white px-2.5 py-1.5 text-xs font-semibold text-primary shadow-lg">
+        {{ message }}
+      </div>
+    </span>
+  </ng-template>
 
   <ng-container *ngIf="view$ | async as view">
     <div *ngIf="view.loading" data-testid="admin-loading"
@@ -28,37 +59,51 @@
         <span data-testid="admin-group-name" class="text-2xl font-semibold text-primary">{{ view.groupName }}</span>
       </div>
 
+      <div class="flex flex-col gap-2 rounded-lg border border-primary bg-white p-5 text-primary">
+        <span class="text-sm uppercase tracking-wider text-gray-500">Signed in as</span>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <span data-testid="admin-acting-member" class="text-xl font-semibold">
+            {{ view.activeMember?.displayName || 'No member selected' }}
+          </span>
+          <button *ngIf="!view.activeMember" type="button" data-testid="admin-choose-member"
+                  (click)="chooseMember()"
+                  class="rounded-lg border border-primary px-4 py-2 font-semibold text-primary">
+            Choose member
+          </button>
+        </div>
+        <span class="text-sm">Admin actions are recorded under this member name.</span>
+      </div>
+
       <div *ngIf="view.status" data-testid="admin-status"
            class="rounded-lg border bg-white p-4 text-sm"
            [ngClass]="view.status.tone === 'success' ? 'border-green-600 text-green-700' : 'border-red-600 text-red-700'">
         {{ view.status.message }}
       </div>
 
-      <section *ngIf="!view.unlocked" data-testid="admin-lock"
+      <section *ngIf="!view.unlocked && view.activeMember" data-testid="admin-lock"
                class="flex flex-col gap-4 rounded-lg border border-primary bg-white p-5 text-primary">
         <div class="flex flex-col gap-1">
           <span class="text-xl font-semibold">Unlock admin</span>
-          <span class="text-sm">Choose who is acting, then enter the admin passphrase. It stays on this page only.</span>
+          <span class="text-sm">Enter the admin passphrase. It stays on this page only.</span>
         </div>
 
         <form [formGroup]="unlockForm" (ngSubmit)="unlock()" class="flex flex-col gap-4">
-          <label class="flex flex-col gap-1 text-sm font-semibold">
-            Acting member
-            <select formControlName="actorMemberId" data-testid="admin-actor-select"
-                    class="rounded-lg border border-primary bg-white px-3 py-2 font-normal text-primary">
-              <option [ngValue]="null" disabled>Select a member</option>
-              <option *ngFor="let member of view.members; trackBy: trackMemberById" [ngValue]="member.id">
-                {{ member.displayName }}
-              </option>
-            </select>
-          </label>
-
-          <label class="flex flex-col gap-1 text-sm font-semibold">
-            Admin passphrase
-            <input type="password" formControlName="adminPassphrase" name="adminPassphrase"
+          <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+            <mat-label class="!font-bold">Admin passphrase</mat-label>
+            <input matInput type="password" formControlName="adminPassphrase" name="adminPassphrase"
                    autocomplete="off" data-testid="admin-passphrase"
-                   class="rounded-lg border border-primary px-3 py-2 font-normal text-primary"/>
-          </label>
+                   [errorStateMatcher]="errorStateMatcher"/>
+
+            <mat-error *ngIf="adminPassphraseControl.invalid">{{ adminPassphraseStatusMessage }}</mat-error>
+
+            <span matSuffix class="flex items-center">
+              <ng-container *ngTemplateOutlet="fieldStatusIcon; context: {
+                field: 'adminPassphrase',
+                status: adminPassphraseStatus,
+                message: adminPassphraseStatusMessage
+              }"></ng-container>
+            </span>
+          </mat-form-field>
 
           <button type="submit" data-testid="admin-unlock"
                   [disabled]="view.busy"
@@ -67,6 +112,16 @@
           </button>
         </form>
       </section>
+
+      <div *ngIf="!view.unlocked && !view.activeMember" data-testid="admin-needs-member"
+           class="flex flex-col items-start gap-3 rounded-lg border border-primary bg-white p-5 text-primary">
+        <span class="text-lg font-semibold">Choose your member name first.</span>
+        <span class="text-sm">Admin actions must be recorded under the member you are using.</span>
+        <button type="button" (click)="chooseMember()"
+                class="rounded-lg bg-primary px-4 py-2 font-semibold text-white">
+          Choose member
+        </button>
+      </div>
 
       <div *ngIf="view.unlocked" data-testid="admin-unlocked" class="flex flex-col gap-5">
         <div class="flex items-center justify-between gap-3 rounded-lg border border-primary bg-white p-5 text-primary">
@@ -82,15 +137,29 @@
 
         <div class="flex flex-col gap-2 rounded-lg border border-primary bg-white p-5 text-primary">
           <span class="text-xl font-semibold">Rename group</span>
-          <form [formGroup]="renameForm" (ngSubmit)="renameGroup()" class="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <label class="flex flex-1 flex-col gap-1 text-sm font-semibold">
-              New group name
-              <input type="text" formControlName="newName" name="newName" data-testid="admin-new-name"
-                     class="rounded-lg border border-primary px-3 py-2 font-normal text-primary"/>
-            </label>
+          <form [formGroup]="renameForm" (ngSubmit)="renameGroup()" class="flex flex-col gap-2">
+            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+              <mat-label class="!font-bold">New group name</mat-label>
+              <input matInput formControlName="newName" name="newName" data-testid="admin-new-name"
+                     [errorStateMatcher]="errorStateMatcher"/>
+
+              <mat-hint class="admin-danger-hint">
+                Renaming changes the name everyone uses to connect. Members will need the new name.
+              </mat-hint>
+              <mat-error *ngIf="newNameControl.invalid">{{ newNameStatusMessage }}</mat-error>
+
+              <span matSuffix class="flex items-center">
+                <ng-container *ngTemplateOutlet="fieldStatusIcon; context: {
+                  field: 'newName',
+                  status: newNameStatus,
+                  message: newNameStatusMessage
+                }"></ng-container>
+              </span>
+            </mat-form-field>
+
             <button type="submit" data-testid="admin-rename"
                     [disabled]="view.busy"
-                    class="rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
+                    class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
               Rename
             </button>
           </form>
@@ -98,16 +167,30 @@
 
         <div class="flex flex-col gap-2 rounded-lg border border-primary bg-white p-5 text-primary">
           <span class="text-xl font-semibold">Change group password</span>
-          <form [formGroup]="passwordForm" (ngSubmit)="changeGroupPassword()" class="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <label class="flex flex-1 flex-col gap-1 text-sm font-semibold">
-              New group password
-              <input type="password" formControlName="newPassword" name="newPassword" autocomplete="new-password"
-                     data-testid="admin-new-password"
-                     class="rounded-lg border border-primary px-3 py-2 font-normal text-primary"/>
-            </label>
+          <form [formGroup]="passwordForm" (ngSubmit)="changeGroupPassword()" class="flex flex-col gap-2">
+            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+              <mat-label class="!font-bold">New group password</mat-label>
+              <input matInput type="password" formControlName="newPassword" name="newPassword"
+                     autocomplete="new-password" data-testid="admin-new-password"
+                     [errorStateMatcher]="errorStateMatcher"/>
+
+              <mat-hint class="admin-danger-hint">
+                Everyone must use this new password the next time they log in.
+              </mat-hint>
+              <mat-error *ngIf="newPasswordControl.invalid">{{ newPasswordStatusMessage }}</mat-error>
+
+              <span matSuffix class="flex items-center">
+                <ng-container *ngTemplateOutlet="fieldStatusIcon; context: {
+                  field: 'newPassword',
+                  status: newPasswordStatus,
+                  message: newPasswordStatusMessage
+                }"></ng-container>
+              </span>
+            </mat-form-field>
+
             <button type="submit" data-testid="admin-change-password"
                     [disabled]="view.busy"
-                    class="rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
+                    class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
               Change password
             </button>
           </form>
@@ -115,17 +198,30 @@
 
         <div class="flex flex-col gap-2 rounded-lg border border-primary bg-white p-5 text-primary">
           <span class="text-xl font-semibold">Change admin passphrase</span>
-          <form [formGroup]="adminPassphraseForm" (ngSubmit)="changeAdminPassphrase()"
-                class="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <label class="flex flex-1 flex-col gap-1 text-sm font-semibold">
-              New admin passphrase
-              <input type="password" formControlName="newAdminPassphrase" name="newAdminPassphrase"
+          <form [formGroup]="adminPassphraseForm" (ngSubmit)="changeAdminPassphrase()" class="flex flex-col gap-2">
+            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+              <mat-label class="!font-bold">New admin passphrase</mat-label>
+              <input matInput type="password" formControlName="newAdminPassphrase" name="newAdminPassphrase"
                      autocomplete="new-password" data-testid="admin-new-passphrase"
-                     class="rounded-lg border border-primary px-3 py-2 font-normal text-primary"/>
-            </label>
+                     [errorStateMatcher]="errorStateMatcher"/>
+
+              <mat-hint class="admin-danger-hint">
+                Everyone who manages this group will need the new passphrase.
+              </mat-hint>
+              <mat-error *ngIf="newAdminPassphraseControl.invalid">{{ newAdminPassphraseStatusMessage }}</mat-error>
+
+              <span matSuffix class="flex items-center">
+                <ng-container *ngTemplateOutlet="fieldStatusIcon; context: {
+                  field: 'newAdminPassphrase',
+                  status: newAdminPassphraseStatus,
+                  message: newAdminPassphraseStatusMessage
+                }"></ng-container>
+              </span>
+            </mat-form-field>
+
             <button type="submit" data-testid="admin-change-passphrase"
                     [disabled]="view.busy"
-                    class="rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
+                    class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
               Change passphrase
             </button>
           </form>
@@ -134,20 +230,36 @@
         <div class="flex flex-col gap-3 rounded-lg border border-primary bg-white p-5 text-primary">
           <span class="text-xl font-semibold">Members</span>
 
-          <form [formGroup]="addMemberForm" (ngSubmit)="addMember()"
-                class="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <label class="flex flex-1 flex-col gap-1 text-sm font-semibold">
-              New member name
-              <input type="text" formControlName="displayName" name="displayName"
+          <form [formGroup]="addMemberForm" (ngSubmit)="addMember()" class="flex flex-col gap-2">
+            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+              <mat-label class="!font-bold">New member name</mat-label>
+              <input matInput formControlName="displayName" name="displayName"
                      data-testid="admin-new-member"
-                     class="rounded-lg border border-primary px-3 py-2 font-normal text-primary"/>
-            </label>
+                     [errorStateMatcher]="errorStateMatcher"/>
+
+              <mat-hint>New members can be selected by the group immediately.</mat-hint>
+              <mat-error *ngIf="displayNameControl.invalid">{{ displayNameStatusMessage }}</mat-error>
+
+              <span matSuffix class="flex items-center">
+                <ng-container *ngTemplateOutlet="fieldStatusIcon; context: {
+                  field: 'displayName',
+                  status: displayNameStatus,
+                  message: displayNameStatusMessage
+                }"></ng-container>
+              </span>
+            </mat-form-field>
+
             <button type="submit" data-testid="admin-add-member"
                     [disabled]="view.busy"
-                    class="rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
+                    class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
               Add member
             </button>
           </form>
+
+          <p class="text-sm font-bold text-red-700">
+            Removing a member also removes their votes, RSVPs, comments, and availability.
+            Members who created events cannot be removed yet.
+          </p>
 
           <ul data-testid="admin-member-list" class="flex flex-col divide-y divide-border-primary">
             <li *ngFor="let member of view.members; trackBy: trackMemberById"
@@ -156,10 +268,10 @@
               <span class="font-semibold">{{ member.displayName }}</span>
               <button type="button"
                       [attr.data-testid]="'admin-remove-member-' + member.id"
-                      [disabled]="view.busy || member.id === view.actorMemberId"
+                      [disabled]="view.busy || member.id === view.activeMember?.id"
                       (click)="removeMember(member)"
                       class="rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-40">
-                {{ member.id === view.actorMemberId ? 'Acting member' : 'Remove' }}
+                {{ member.id === view.activeMember?.id ? 'Signed in' : 'Remove' }}
               </button>
             </li>
           </ul>
@@ -167,7 +279,7 @@
 
         <div class="flex flex-col gap-3 rounded-lg border border-red-600 bg-white p-5 text-red-700">
           <span class="text-xl font-semibold">Delete group</span>
-          <span class="text-sm">
+          <span class="text-sm font-bold">
             This permanently deletes the group, its members, events, and history. It cannot be undone.
           </span>
 
@@ -180,13 +292,27 @@
 
           <form *ngIf="view.deleteConfirmationVisible" [formGroup]="deleteForm" (ngSubmit)="deleteGroup()"
                 data-testid="admin-delete-confirmation"
-                class="flex flex-col gap-3 rounded-lg border border-red-300 p-4">
-            <label class="flex flex-col gap-1 text-sm font-semibold">
-              Type "{{ view.groupName }}" to confirm
-              <input type="text" formControlName="confirmationName" name="confirmationName"
+                class="flex flex-col gap-2 rounded-lg border border-red-300 p-4">
+            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+              <mat-label class="!font-bold">Type "{{ view.groupName }}" to confirm</mat-label>
+              <input matInput formControlName="confirmationName" name="confirmationName"
                      data-testid="admin-delete-confirmation-name"
-                     class="rounded-lg border border-red-600 px-3 py-2 font-normal text-primary"/>
-            </label>
+                     [errorStateMatcher]="errorStateMatcher"/>
+
+              <mat-hint class="admin-danger-hint">
+                This is permanent. Every member, event, and history entry will be deleted.
+              </mat-hint>
+              <mat-error *ngIf="confirmationNameControl.invalid">{{ confirmationNameStatusMessage }}</mat-error>
+
+              <span matSuffix class="flex items-center">
+                <ng-container *ngTemplateOutlet="fieldStatusIcon; context: {
+                  field: 'confirmationName',
+                  status: confirmationNameStatus,
+                  message: confirmationNameStatusMessage
+                }"></ng-container>
+              </span>
+            </mat-form-field>
+
             <div class="flex flex-wrap gap-3">
               <button type="submit" data-testid="admin-confirm-delete"
                       [disabled]="view.busy"

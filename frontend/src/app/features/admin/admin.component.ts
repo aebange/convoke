@@ -1,9 +1,17 @@
 import {HttpErrorResponse} from '@angular/common/http';
 import {Component, OnDestroy} from '@angular/core';
-import {FormBuilder, FormGroup, Validators} from '@angular/forms';
+import {
+  FormBuilder,
+  FormControl,
+  FormGroup,
+  FormGroupDirective,
+  NgForm,
+  Validators
+} from '@angular/forms';
+import {ErrorStateMatcher} from '@angular/material/core';
 import {Router} from '@angular/router';
 import {BehaviorSubject, combineLatest, Observable, of} from 'rxjs';
-import {catchError, map, startWith, switchMap, take} from 'rxjs/operators';
+import {catchError, map, startWith, switchMap, tap} from 'rxjs/operators';
 import {
   AdminActionRequest,
   GroupDetail,
@@ -33,14 +41,24 @@ interface AdminStatus {
 }
 
 interface AdminViewState extends RosterState {
+  activeMember: GroupMember | null;
   unlocked: boolean;
   busy: boolean;
   status: AdminStatus | null;
-  actorMemberId: number | null;
   deleteConfirmationVisible: boolean;
 }
 
+type FieldStatus = 'none' | 'valid' | 'invalid';
+type StatusField = 'adminPassphrase' | 'newName' | 'newPassword'
+  | 'newAdminPassphrase' | 'displayName' | 'confirmationName';
+
 const GROUP_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
+
+class ShowOnDirtyErrorStateMatcher implements ErrorStateMatcher {
+  public isErrorState(control: FormControl | null, form: FormGroupDirective | NgForm | null): boolean {
+    return !!control && control.invalid && (control.dirty || control.touched || !!form?.submitted);
+  }
+}
 
 @Component({
   selector: 'app-admin',
@@ -56,16 +74,19 @@ export class AdminComponent implements OnDestroy {
   public readonly addMemberForm: FormGroup;
   public readonly deleteForm: FormGroup;
   public readonly view$: Observable<AdminViewState>;
+  public readonly errorStateMatcher = new ShowOnDirtyErrorStateMatcher();
+
+  public openPopover: StatusField | null = null;
 
   private readonly rosterReload$ = new BehaviorSubject<void>(undefined);
   private readonly unlocked$ = new BehaviorSubject<boolean>(false);
   private readonly busy$ = new BehaviorSubject<boolean>(false);
   private readonly status$ = new BehaviorSubject<AdminStatus | null>(null);
-  private readonly selectedActor$ = new BehaviorSubject<number | null>(null);
   private readonly deleteConfirmation$ = new BehaviorSubject<boolean>(false);
 
   private currentGroupName: string | null;
   private cachedPassphrase: string | null = null;
+  private activeMemberSnapshot: GroupMember | null = null;
 
   public constructor(
     private formBuilder: FormBuilder,
@@ -77,7 +98,6 @@ export class AdminComponent implements OnDestroy {
     this.currentGroupName = this.authService.claims()?.groupName ?? null;
 
     this.unlockForm = this.formBuilder.group({
-      actorMemberId: [null, Validators.required],
       adminPassphrase: ['', [Validators.required, nonBlank()]]
     });
     this.renameForm = this.formBuilder.group({
@@ -115,26 +135,22 @@ export class AdminComponent implements OnDestroy {
       confirmationName: ['', [Validators.required, nonBlank()]]
     });
 
-    this.memberSessionService.activeMember$.pipe(take(1)).subscribe(member => {
-      if (member) {
-        this.unlockForm.patchValue({actorMemberId: member.id});
-      }
-    });
-
     this.view$ = combineLatest([
       this.rosterReload$.pipe(switchMap(() => this.loadRoster())),
       this.unlocked$,
       this.busy$,
       this.status$,
-      this.selectedActor$,
+      this.memberSessionService.activeMember$.pipe(
+        tap(member => this.activeMemberSnapshot = member)
+      ),
       this.deleteConfirmation$
     ]).pipe(
-      map(([roster, unlocked, busy, status, actorMemberId, deleteConfirmationVisible]) => ({
+      map(([roster, unlocked, busy, status, activeMember, deleteConfirmationVisible]) => ({
         ...roster,
+        activeMember,
         unlocked,
         busy,
         status,
-        actorMemberId,
         deleteConfirmationVisible
       }))
     );
@@ -144,17 +160,163 @@ export class AdminComponent implements OnDestroy {
     this.cachedPassphrase = null;
   }
 
+  public get adminPassphraseControl(): FormControl {
+    return this.unlockForm.get('adminPassphrase') as FormControl;
+  }
+
+  public get newNameControl(): FormControl {
+    return this.renameForm.get('newName') as FormControl;
+  }
+
+  public get newPasswordControl(): FormControl {
+    return this.passwordForm.get('newPassword') as FormControl;
+  }
+
+  public get newAdminPassphraseControl(): FormControl {
+    return this.adminPassphraseForm.get('newAdminPassphrase') as FormControl;
+  }
+
+  public get displayNameControl(): FormControl {
+    return this.addMemberForm.get('displayName') as FormControl;
+  }
+
+  public get confirmationNameControl(): FormControl {
+    return this.deleteForm.get('confirmationName') as FormControl;
+  }
+
+  public get adminPassphraseStatus(): FieldStatus {
+    return this.fieldStatus(this.adminPassphraseControl);
+  }
+
+  public get adminPassphraseStatusMessage(): string {
+    return this.adminPassphraseControl.valid
+      ? 'Ready to unlock'
+      : this.fieldErrorMessage(this.adminPassphraseControl, 'Admin passphrase');
+  }
+
+  public get newNameStatus(): FieldStatus {
+    return this.fieldStatus(this.newNameControl);
+  }
+
+  public get newNameStatusMessage(): string {
+    if (this.newNameControl.valid) {
+      return 'Group name looks good';
+    }
+    if (this.newNameControl.hasError('required')) {
+      return 'Group name is required';
+    }
+    if (this.newNameControl.hasError('blank')) {
+      return 'Group name cannot be blank';
+    }
+    if (this.newNameControl.hasError('maxlength')) {
+      return 'Group name must be 50 characters or fewer';
+    }
+    if (this.newNameControl.hasError('pattern')) {
+      return 'Use letters, numbers, hyphens, or underscores';
+    }
+    return '';
+  }
+
+  public get newPasswordStatus(): FieldStatus {
+    return this.fieldStatus(this.newPasswordControl);
+  }
+
+  public get newPasswordStatusMessage(): string {
+    return this.newPasswordControl.valid
+      ? 'Password meets the requirements'
+      : this.fieldErrorMessage(this.newPasswordControl, 'Group password');
+  }
+
+  public get newAdminPassphraseStatus(): FieldStatus {
+    return this.fieldStatus(this.newAdminPassphraseControl);
+  }
+
+  public get newAdminPassphraseStatusMessage(): string {
+    return this.newAdminPassphraseControl.valid
+      ? 'Passphrase meets the requirements'
+      : this.fieldErrorMessage(this.newAdminPassphraseControl, 'Admin passphrase');
+  }
+
+  public get displayNameStatus(): FieldStatus {
+    return this.fieldStatus(this.displayNameControl);
+  }
+
+  public get displayNameStatusMessage(): string {
+    if (this.displayNameControl.valid) {
+      return 'Member name looks good';
+    }
+    if (this.displayNameControl.hasError('blank')) {
+      return 'Member name cannot be blank';
+    }
+    if (this.displayNameControl.hasError('maxlength')) {
+      return 'Member name must be 50 characters or fewer';
+    }
+    return 'Member name is required';
+  }
+
+  public get confirmationNameStatus(): FieldStatus {
+    if (!this.hasValue(this.confirmationNameControl)) {
+      return 'none';
+    }
+    return this.confirmationMatchesGroupName() ? 'valid' : 'invalid';
+  }
+
+  public get confirmationNameStatusMessage(): string {
+    if (this.confirmationNameControl.hasError('required')
+      || this.confirmationNameControl.hasError('blank')) {
+      return 'Group name is required';
+    }
+    return this.confirmationMatchesGroupName()
+      ? 'Group name matches'
+      : 'Type the group name exactly';
+  }
+
+  public isStatusPopoverVisible(field: StatusField): boolean {
+    return this.openPopover === field;
+  }
+
+  public onStatusPointerEnter(event: PointerEvent, field: StatusField): void {
+    if (event.pointerType === 'mouse') {
+      this.openPopover = field;
+    }
+  }
+
+  public onStatusPointerLeave(event: PointerEvent, field: StatusField): void {
+    if (event.pointerType === 'mouse' && this.openPopover === field) {
+      this.openPopover = null;
+    }
+  }
+
+  public onStatusPointerUp(event: PointerEvent, field: StatusField): void {
+    if (event.pointerType !== 'mouse') {
+      this.openPopover = this.openPopover === field ? null : field;
+    }
+  }
+
+  public chooseMember(): void {
+    const groupId = this.authService.groupId();
+    if (groupId !== null) {
+      this.router.navigate(['/page/select-user', groupId]);
+    }
+  }
+
   public lock(): void {
     this.cachedPassphrase = null;
-    this.unlockForm.get('adminPassphrase')?.reset('');
+    this.adminPassphraseControl.reset('');
     this.unlocked$.next(false);
     this.deleteConfirmation$.next(false);
+    this.openPopover = null;
     this.setStatus('success', 'Admin locked.');
   }
 
   public unlock(): void {
+    const activeMember = this.activeMemberSnapshot;
     if (!this.currentGroupName) {
       this.setStatus('error', 'Unable to identify the current group.');
+      return;
+    }
+    if (!activeMember) {
+      this.setStatus('error', 'Choose your member name before opening Admin.');
       return;
     }
     if (this.unlockForm.invalid) {
@@ -162,26 +324,27 @@ export class AdminComponent implements OnDestroy {
       return;
     }
 
-    const actorMemberId = Number(this.unlockForm.value.actorMemberId);
     const adminPassphrase = String(this.unlockForm.value.adminPassphrase ?? '');
     this.setBusy(true);
     this.setStatus(null);
+    this.openPopover = null;
 
-    this.groupService.verifyAdmin(this.currentGroupName, {adminPassphrase, actorMemberId})
-      .subscribe({
-        next: () => {
-          this.cachedPassphrase = adminPassphrase;
-          this.selectedActor$.next(actorMemberId);
-          this.unlockForm.get('adminPassphrase')?.reset('');
-          this.unlocked$.next(true);
-          this.setBusy(false);
-          this.setStatus('success', 'Admin unlocked.');
-        },
-        error: (error: HttpErrorResponse) => {
-          this.setBusy(false);
-          this.setStatus('error', this.errorMessage(error, 'Unable to unlock admin.'));
-        }
-      });
+    this.groupService.verifyAdmin(this.currentGroupName, {
+      adminPassphrase,
+      actorMemberId: activeMember.id
+    }).subscribe({
+      next: () => {
+        this.cachedPassphrase = adminPassphrase;
+        this.adminPassphraseControl.reset('');
+        this.unlocked$.next(true);
+        this.setBusy(false);
+        this.setStatus('success', 'Admin unlocked.');
+      },
+      error: (error: HttpErrorResponse) => {
+        this.setBusy(false);
+        this.setStatus('error', this.errorMessage(error, 'Unable to unlock admin.'));
+      }
+    });
   }
 
   public renameGroup(): void {
@@ -197,6 +360,7 @@ export class AdminComponent implements OnDestroy {
     const newName = String(this.renameForm.value.newName ?? '').trim();
     this.setBusy(true);
     this.setStatus(null);
+    this.openPopover = null;
 
     this.groupService.renameGroup(this.currentGroupName, {...request, newName}).subscribe({
       next: response => {
@@ -227,6 +391,7 @@ export class AdminComponent implements OnDestroy {
     const newPassword = String(this.passwordForm.value.newPassword ?? '');
     this.setBusy(true);
     this.setStatus(null);
+    this.openPopover = null;
 
     this.groupService.changeGroupPassword(this.currentGroupName, {...request, newPassword}).subscribe({
       next: () => {
@@ -254,12 +419,13 @@ export class AdminComponent implements OnDestroy {
     const newAdminPassphrase = String(this.adminPassphraseForm.value.newAdminPassphrase ?? '');
     this.setBusy(true);
     this.setStatus(null);
+    this.openPopover = null;
 
     this.groupService.changeAdminPassphrase(this.currentGroupName, {...request, newAdminPassphrase}).subscribe({
       next: () => {
         this.cachedPassphrase = null;
         this.adminPassphraseForm.reset();
-        this.unlockForm.get('adminPassphrase')?.reset('');
+        this.adminPassphraseControl.reset('');
         this.unlocked$.next(false);
         this.deleteConfirmation$.next(false);
         this.setBusy(false);
@@ -285,6 +451,7 @@ export class AdminComponent implements OnDestroy {
     const displayName = String(this.addMemberForm.value.displayName ?? '').trim();
     this.setBusy(true);
     this.setStatus(null);
+    this.openPopover = null;
 
     this.groupService.addMemberAsAdmin(this.currentGroupName, {...request, displayName}).subscribe({
       next: () => {
@@ -308,6 +475,7 @@ export class AdminComponent implements OnDestroy {
 
     this.setBusy(true);
     this.setStatus(null);
+    this.openPopover = null;
 
     this.groupService.removeMemberAsAdmin(this.currentGroupName, member.id, request).subscribe({
       next: () => {
@@ -330,6 +498,7 @@ export class AdminComponent implements OnDestroy {
   public cancelDelete(): void {
     this.deleteConfirmation$.next(false);
     this.deleteForm.reset();
+    this.openPopover = null;
   }
 
   public deleteGroup(): void {
@@ -343,13 +512,14 @@ export class AdminComponent implements OnDestroy {
     }
 
     const confirmationName = String(this.deleteForm.value.confirmationName ?? '').trim();
-    if (confirmationName !== this.currentGroupName) {
+    if (!this.confirmationMatchesGroupName()) {
       this.setStatus('error', 'Type the group name exactly to confirm deletion.');
       return;
     }
 
     this.setBusy(true);
     this.setStatus(null);
+    this.openPopover = null;
 
     this.groupService.deleteGroupAsAdmin(this.currentGroupName, request).subscribe({
       next: () => {
@@ -411,12 +581,12 @@ export class AdminComponent implements OnDestroy {
       this.setStatus('error', 'Unlock admin before making changes.');
       return null;
     }
-    const actorMemberId = this.selectedActor$.value;
-    if (actorMemberId === null) {
-      this.setStatus('error', 'Select the acting member before making changes.');
+    const activeMember = this.activeMemberSnapshot;
+    if (activeMember === null) {
+      this.setStatus('error', 'Choose your member name before making changes.');
       return null;
     }
-    return {adminPassphrase: this.cachedPassphrase, actorMemberId};
+    return {adminPassphrase: this.cachedPassphrase, actorMemberId: activeMember.id};
   }
 
   private setBusy(busy: boolean): void {
@@ -425,6 +595,44 @@ export class AdminComponent implements OnDestroy {
 
   private setStatus(tone: 'success' | 'error' | null, message = ''): void {
     this.status$.next(tone ? {tone, message} : null);
+  }
+
+  private fieldStatus(control: FormControl): FieldStatus {
+    if (!this.hasValue(control)) {
+      return 'none';
+    }
+    return control.valid ? 'valid' : 'invalid';
+  }
+
+  private hasValue(control: FormControl): boolean {
+    return typeof control.value === 'string' && control.value.length > 0;
+  }
+
+  private fieldErrorMessage(control: FormControl, label: string): string {
+    if (control.hasError('required')) {
+      return `${label} is required`;
+    }
+    if (control.hasError('blank')) {
+      return `${label} cannot be blank`;
+    }
+    if (control.hasError('passwordMinLength')) {
+      return `${label} must be at least 8 characters`;
+    }
+    if (control.hasError('passwordLetter')) {
+      return `${label} must include a letter`;
+    }
+    if (control.hasError('passwordNumber')) {
+      return `${label} must include a number`;
+    }
+    if (control.hasError('maxBytes')) {
+      return `${label} is too long (max 72 bytes)`;
+    }
+    return '';
+  }
+
+  private confirmationMatchesGroupName(): boolean {
+    return typeof this.confirmationNameControl.value === 'string'
+      && this.confirmationNameControl.value.trim() === this.currentGroupName;
   }
 
   private errorMessage(error: HttpErrorResponse, fallback: string): string {
