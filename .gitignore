@@ -71,3 +71,6 @@ testem.log
 # System files
 .DS_Store
 Thumbs.db
+
+# Local implementation plan scratch file
+plan.md
