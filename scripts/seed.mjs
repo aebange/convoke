@@ -182,12 +182,28 @@ async function apiSeed() {
 
     let id = '?';
     try {
-      id = JSON.parse(body).id ?? id;
+      const parsed = JSON.parse(body);
+      if (Number.isInteger(parsed.id)) {
+        id = parsed.id;
+      }
     } catch {
       // Non-JSON success body; keep the placeholder id.
     }
     info(`create ${group.name} (id=${id})`);
     created++;
+  }
+
+  const psql = locatePsql();
+  if (psql) {
+    runPsql(
+      psql,
+      historyForSeedGroupsSql(),
+      'could not seed group history',
+    );
+    info(`history ensured for ${groups.length} seeded group(s)`);
+  } else {
+    info('warn  group history was not seeded because psql could not be found ' +
+      '(use --sql or set PSQL to enable it)');
   }
 
   info(`done: ${created} created, ${skipped} already present`);
@@ -237,6 +253,64 @@ function quote(value) {
   return `'${String(value).replace(/'/g, "''")}'`;
 }
 
+function runPsql(psql, sql, failureMessage) {
+  const result = spawnSync(
+    psql,
+    [
+      '-h', db.host,
+      '-p', db.port,
+      '-U', db.user,
+      '-d', db.name,
+      '-v', 'ON_ERROR_STOP=1',
+      '-X',
+      '-q',
+      '-f', '-',
+    ],
+    {
+      input: sql,
+      encoding: 'utf8',
+      env: {...process.env, PGPASSWORD: db.password},
+    },
+  );
+
+  if (result.error) {
+    fail(`could not run psql: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    const detail = (result.stderr || result.stdout || '').trim();
+    fail(`${failureMessage}: psql exited with ${result.status}${detail ? `:\n${detail}` : ''}\n` +
+      '       If the schema/tables are missing, start the backend once so Flyway migrates first.');
+  }
+}
+
+function historyInsertStatements() {
+  const names = groups.map((group) => group.name.toLowerCase());
+  return [
+    'insert into group_history (group_id, actor_member_id, actor_name, action, details)',
+    "select m.group_id, m.id, m.display_name, 'MEMBER_ADDED', 'Added ' || m.display_name",
+    'from members m',
+    'join groups g on g.id = m.group_id',
+    `where lower(g.name) in (${names.map(quote).join(', ')})`,
+    '  and not exists (',
+    '    select 1',
+    '    from group_history h',
+    '    where h.group_id = m.group_id',
+    '      and h.actor_member_id = m.id',
+    "      and h.action = 'MEMBER_ADDED'",
+    '  );',
+  ];
+}
+
+function historyForSeedGroupsSql() {
+  return [
+    `set search_path to "${db.schema.replace(/"/g, '""')}";`,
+    'begin;',
+    ...historyInsertStatements(),
+    'commit;',
+    '',
+  ].join('\n');
+}
+
 function sqlSeed(psql) {
   const names = groups.map((group) => group.name.toLowerCase());
   const missingHashes = groups
@@ -264,40 +338,14 @@ function sqlSeed(psql) {
       ') as v(group_name, display_name)',
       'join groups g on lower(g.name) = lower(v.group_name);',
     ] : []),
+    ...historyInsertStatements(),
     'commit;',
     '',
   ];
   const sql = statements.join('\n');
 
   info(`seeding via ${psql}`);
-  const result = spawnSync(
-    psql,
-    [
-      '-h', db.host,
-      '-p', db.port,
-      '-U', db.user,
-      '-d', db.name,
-      '-v', 'ON_ERROR_STOP=1',
-      '-X',
-      '-q',
-      '-f', '-',
-    ],
-    {
-      input: sql,
-      encoding: 'utf8',
-      env: {...process.env, PGPASSWORD: db.password},
-    },
-  );
-
-  if (result.error) {
-    fail(`could not run psql: ${result.error.message}`);
-  }
-  if (result.status !== 0) {
-    const detail = (result.stderr || result.stdout || '').trim();
-    fail(`psql exited with ${result.status}${detail ? `:\n${detail}` : ''}\n` +
-      '       If the schema/tables are missing, start the backend once so Flyway migrates first.');
-  }
-
+  runPsql(psql, sql, 'seed failed');
   info(`done: reset ${groups.length} group(s)`);
   console.log(`\nTest credentials:\n${groups.map((g) => `  ${g.name} / ${g.password}  (admin: ${g.adminPassphrase})`).join('\n')}\n`);
 }

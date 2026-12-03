@@ -11,7 +11,9 @@ safe: groups whose names are already present are skipped in API mode and reset i
 
 - Node 18+ (already required for the frontend).
 - **API mode (default):** the backend must be running, because the seed goes through
-  `POST /api/groups/create` and the backend applies the Flyway schema on startup.
+  `POST /api/groups/create` and the backend applies the Flyway schema on startup. If `psql`
+  is available, the script also seeds `MEMBER_ADDED` history entries for the created members;
+  otherwise groups and members are still created and a warning is printed.
 - **`--sql` mode:** a reachable PostgreSQL and `psql`. On Windows, `psql.exe` is located
   automatically even when it is not on `PATH`.
 
@@ -35,6 +37,9 @@ node scripts/seed.mjs --list
 # Seed just one scenario
 node scripts/seed.mjs --only MIKES-FRIENDS
 ```
+
+Both modes write `MEMBER_ADDED` history entries for every seeded member so the group history
+view has useful initial activity. API mode uses `psql` only for that final history insert.
 
 ### Default scenarios
 
