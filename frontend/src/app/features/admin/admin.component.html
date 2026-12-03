@@ -88,7 +88,7 @@
         </div>
 
         <form [formGroup]="unlockForm" (ngSubmit)="unlock()" class="flex flex-col gap-4">
-          <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+          <mat-form-field appearance="outline" floatLabel="always" subscriptSizing="dynamic" class="w-full">
             <mat-label class="!font-bold">Admin passphrase</mat-label>
             <input matInput type="password" formControlName="adminPassphrase" name="adminPassphrase"
                    autocomplete="off" data-testid="admin-passphrase"
@@ -106,7 +106,7 @@
           </mat-form-field>
 
           <button type="submit" data-testid="admin-unlock"
-                  [disabled]="view.busy"
+                  [disabled]="view.busy || unlockForm.invalid"
                   class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
             Unlock admin
           </button>
@@ -138,13 +138,13 @@
         <div class="flex flex-col gap-2 rounded-lg border border-primary bg-white p-5 text-primary">
           <span class="text-xl font-semibold">Rename group</span>
           <form [formGroup]="renameForm" (ngSubmit)="renameGroup()" class="flex flex-col gap-2">
-            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+            <mat-form-field appearance="outline" floatLabel="always" subscriptSizing="dynamic" class="w-full">
               <mat-label class="!font-bold">New group name</mat-label>
               <input matInput formControlName="newName" name="newName" data-testid="admin-new-name"
                      [errorStateMatcher]="errorStateMatcher"/>
 
               <mat-hint class="admin-danger-hint">
-                Renaming changes the name everyone uses to connect. Members will need the new name.
+                Changes the name everyone uses to sign in.
               </mat-hint>
               <mat-error *ngIf="newNameControl.invalid">{{ newNameStatusMessage }}</mat-error>
 
@@ -158,7 +158,7 @@
             </mat-form-field>
 
             <button type="submit" data-testid="admin-rename"
-                    [disabled]="view.busy"
+                    [disabled]="view.busy || renameForm.invalid"
                     class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
               Rename
             </button>
@@ -168,14 +168,14 @@
         <div class="flex flex-col gap-2 rounded-lg border border-primary bg-white p-5 text-primary">
           <span class="text-xl font-semibold">Change group password</span>
           <form [formGroup]="passwordForm" (ngSubmit)="changeGroupPassword()" class="flex flex-col gap-2">
-            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+            <mat-form-field appearance="outline" floatLabel="always" subscriptSizing="dynamic" class="w-full">
               <mat-label class="!font-bold">New group password</mat-label>
               <input matInput type="password" formControlName="newPassword" name="newPassword"
                      autocomplete="new-password" data-testid="admin-new-password"
                      [errorStateMatcher]="errorStateMatcher"/>
 
               <mat-hint class="admin-danger-hint">
-                Everyone must use this new password the next time they log in.
+                Changes the password everyone uses to sign in.
               </mat-hint>
               <mat-error *ngIf="newPasswordControl.invalid">{{ newPasswordStatusMessage }}</mat-error>
 
@@ -189,7 +189,7 @@
             </mat-form-field>
 
             <button type="submit" data-testid="admin-change-password"
-                    [disabled]="view.busy"
+                    [disabled]="view.busy || passwordForm.invalid"
                     class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
               Change password
             </button>
@@ -199,14 +199,14 @@
         <div class="flex flex-col gap-2 rounded-lg border border-primary bg-white p-5 text-primary">
           <span class="text-xl font-semibold">Change admin passphrase</span>
           <form [formGroup]="adminPassphraseForm" (ngSubmit)="changeAdminPassphrase()" class="flex flex-col gap-2">
-            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+            <mat-form-field appearance="outline" floatLabel="always" subscriptSizing="dynamic" class="w-full">
               <mat-label class="!font-bold">New admin passphrase</mat-label>
               <input matInput type="password" formControlName="newAdminPassphrase" name="newAdminPassphrase"
                      autocomplete="new-password" data-testid="admin-new-passphrase"
                      [errorStateMatcher]="errorStateMatcher"/>
 
               <mat-hint class="admin-danger-hint">
-                Everyone who manages this group will need the new passphrase.
+                Changes who can manage this group.
               </mat-hint>
               <mat-error *ngIf="newAdminPassphraseControl.invalid">{{ newAdminPassphraseStatusMessage }}</mat-error>
 
@@ -220,7 +220,7 @@
             </mat-form-field>
 
             <button type="submit" data-testid="admin-change-passphrase"
-                    [disabled]="view.busy"
+                    [disabled]="view.busy || adminPassphraseForm.invalid"
                     class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
               Change passphrase
             </button>
@@ -231,13 +231,13 @@
           <span class="text-xl font-semibold">Members</span>
 
           <form [formGroup]="addMemberForm" (ngSubmit)="addMember()" class="flex flex-col gap-2">
-            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+            <mat-form-field appearance="outline" floatLabel="always" subscriptSizing="dynamic" class="w-full">
               <mat-label class="!font-bold">New member name</mat-label>
               <input matInput formControlName="displayName" name="displayName"
                      data-testid="admin-new-member"
                      [errorStateMatcher]="errorStateMatcher"/>
 
-              <mat-hint>New members can be selected by the group immediately.</mat-hint>
+              <mat-hint>Adds a selectable group member.</mat-hint>
               <mat-error *ngIf="displayNameControl.invalid">{{ displayNameStatusMessage }}</mat-error>
 
               <span matSuffix class="flex items-center">
@@ -250,14 +250,14 @@
             </mat-form-field>
 
             <button type="submit" data-testid="admin-add-member"
-                    [disabled]="view.busy"
+                    [disabled]="view.busy || addMemberForm.invalid"
                     class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
               Add member
             </button>
           </form>
 
           <p class="text-sm font-bold text-red-700">
-            Removing a member also removes their votes, RSVPs, comments, and availability.
+            Removes the member's votes, RSVPs, comments, and availability. History attribution remains.
             Members who created events cannot be removed yet.
           </p>
 
@@ -293,14 +293,14 @@
           <form *ngIf="view.deleteConfirmationVisible" [formGroup]="deleteForm" (ngSubmit)="deleteGroup()"
                 data-testid="admin-delete-confirmation"
                 class="flex flex-col gap-2 rounded-lg border border-red-300 p-4">
-            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+            <mat-form-field appearance="outline" floatLabel="always" subscriptSizing="dynamic" class="w-full">
               <mat-label class="!font-bold">Type "{{ view.groupName }}" to confirm</mat-label>
               <input matInput formControlName="confirmationName" name="confirmationName"
                      data-testid="admin-delete-confirmation-name"
                      [errorStateMatcher]="errorStateMatcher"/>
 
               <mat-hint class="admin-danger-hint">
-                This is permanent. Every member, event, and history entry will be deleted.
+                Permanently deletes all group data.
               </mat-hint>
               <mat-error *ngIf="confirmationNameControl.invalid">{{ confirmationNameStatusMessage }}</mat-error>
 
@@ -315,7 +315,7 @@
 
             <div class="flex flex-wrap gap-3">
               <button type="submit" data-testid="admin-confirm-delete"
-                      [disabled]="view.busy"
+                      [disabled]="view.busy || deleteForm.invalid"
                       class="rounded-lg bg-red-700 px-4 py-2 font-semibold text-white disabled:opacity-50">
                 Permanently delete
               </button>

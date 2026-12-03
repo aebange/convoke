@@ -1,11 +1,13 @@
 import {HttpErrorResponse} from '@angular/common/http';
 import {Component, DestroyRef, OnDestroy} from '@angular/core';
 import {
+  AbstractControl,
   FormBuilder,
   FormControl,
   FormGroup,
   FormGroupDirective,
   NgForm,
+  ValidationErrors,
   Validators
 } from '@angular/forms';
 import {ErrorStateMatcher} from '@angular/material/core';
@@ -90,6 +92,12 @@ export class AdminComponent implements OnDestroy {
   private cachedPassphrase: string | null = null;
   private activeMemberSnapshot: GroupMember | null = null;
   private passphraseVerification: PassphraseVerification = 'idle';
+  private readonly confirmationNameValidator = (control: AbstractControl): ValidationErrors | null => {
+    if (control.value === null || control.value === undefined || control.value === '') {
+      return null;
+    }
+    return control.value === this.currentGroupName ? null : {confirmationMismatch: true};
+  };
 
   public constructor(
     private formBuilder: FormBuilder,
@@ -143,7 +151,11 @@ export class AdminComponent implements OnDestroy {
       displayName: ['', [Validators.required, nonBlank(), Validators.maxLength(50)]]
     });
     this.deleteForm = this.formBuilder.group({
-      confirmationName: ['', [Validators.required, nonBlank()]]
+      confirmationName: ['', [
+        Validators.required,
+        nonBlank(),
+        this.confirmationNameValidator
+      ]]
     });
 
     this.adminPassphraseControl.valueChanges
@@ -314,9 +326,11 @@ export class AdminComponent implements OnDestroy {
       || this.confirmationNameControl.hasError('blank')) {
       return 'Group name is required';
     }
-    return this.confirmationMatchesGroupName()
-      ? 'Group name matches'
-      : 'Type the group name exactly';
+    if (this.confirmationNameControl.hasError('confirmationMismatch')
+      || !this.confirmationMatchesGroupName()) {
+      return 'Type the group name exactly';
+    }
+    return 'Group name matches';
   }
 
   public isStatusPopoverVisible(field: StatusField): boolean {
@@ -423,6 +437,7 @@ export class AdminComponent implements OnDestroy {
         this.authService.adoptSession(response);
         this.currentGroupName = response.groupName;
         this.renameForm.reset();
+        this.confirmationNameControl.updateValueAndValidity({emitEvent: false});
         this.reloadRoster();
         this.setBusy(false);
         this.setStatus('success', 'Group renamed.');
@@ -564,12 +579,6 @@ export class AdminComponent implements OnDestroy {
     }
     if (this.deleteForm.invalid) {
       this.deleteForm.markAllAsTouched();
-      return;
-    }
-
-    const confirmationName = String(this.deleteForm.value.confirmationName ?? '').trim();
-    if (!this.confirmationMatchesGroupName()) {
-      this.setStatus('error', 'Type the group name exactly to confirm deletion.');
       return;
     }
 
@@ -743,7 +752,7 @@ export class AdminComponent implements OnDestroy {
 
   private confirmationMatchesGroupName(): boolean {
     return typeof this.confirmationNameControl.value === 'string'
-      && this.confirmationNameControl.value.trim() === this.currentGroupName;
+      && this.confirmationNameControl.value === this.currentGroupName;
   }
 
   private errorMessage(error: HttpErrorResponse, fallback: string): string {

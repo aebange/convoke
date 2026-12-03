@@ -243,19 +243,41 @@ describe('AdminComponent', () => {
     expect(query('admin-adminPassphrase-status')).toBeNull();
   });
 
-  it('shows validation icons and popover messages for invalid fields', () => {
+  it('shows validation icons and popover messages for every editable field', () => {
     unlock();
 
-    setInput('admin-new-name', 'bad name!');
+    const invalidFields: Array<[string, string, string]> = [
+      ['admin-new-name', 'bad name!', 'Use letters, numbers, hyphens, or underscores'],
+      ['admin-new-password', 'short', 'Group password must be at least 8 characters'],
+      ['admin-new-passphrase', 'short', 'Admin passphrase must be at least 8 characters'],
+      ['admin-new-member', '   ', 'Member name cannot be blank']
+    ];
 
-    const status = query<HTMLButtonElement>('admin-newName-status');
-    expect(status).not.toBeNull();
-    expect(status?.getAttribute('aria-label')).toContain('Use letters, numbers, hyphens, or underscores');
+    for (const [testId, value, message] of invalidFields) {
+      setInput(testId, value);
+      const status = query<HTMLButtonElement>(
+        `admin-${testId === 'admin-new-name' ? 'newName'
+          : testId === 'admin-new-password' ? 'newPassword'
+            : testId === 'admin-new-passphrase' ? 'newAdminPassphrase'
+              : 'displayName'}-status`
+      );
+      expect(status).not.toBeNull();
+      expect(status?.getAttribute('aria-label')).toContain(message);
 
-    status!.dispatchEvent(new PointerEvent('pointerup', {pointerType: 'touch', bubbles: true}));
-    fixture.detectChanges();
+      status!.dispatchEvent(new PointerEvent('pointerup', {pointerType: 'touch', bubbles: true}));
+      fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).toContain('Use letters, numbers, hyphens, or underscores');
+      expect(fixture.nativeElement.textContent).toContain(message);
+    }
+  });
+
+  it('renders concise gravity hints and the member-removal warning', () => {
+    unlock();
+
+    expect(fixture.nativeElement.textContent).toContain('Changes the name everyone uses to sign in.');
+    expect(fixture.nativeElement.textContent).toContain('Changes the password everyone uses to sign in.');
+    expect(fixture.nativeElement.textContent).toContain('Changes who can manage this group.');
+    expect(fixture.nativeElement.textContent).toContain('Removes the member\'s votes, RSVPs, comments, and availability.');
   });
 
   it('renames the group, adopts the fresh session, and refreshes the displayed name', () => {
@@ -367,12 +389,17 @@ describe('AdminComponent', () => {
     click('admin-delete-group');
 
     expect(query('admin-delete-confirmation')).not.toBeNull();
+    setInput('admin-delete-confirmation-name', ' MyGroup ');
+    expect(query<HTMLButtonElement>('admin-confirm-delete')?.disabled).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('Type the group name exactly');
+
     setInput('admin-delete-confirmation-name', 'WrongName');
     click('admin-confirm-delete');
     expect(groupService.deleteGroupAsAdmin).not.toHaveBeenCalled();
-    expect(query('admin-status')?.textContent).toContain('Type the group name exactly');
+    expect(query<HTMLButtonElement>('admin-confirm-delete')?.disabled).toBeTrue();
 
     setInput('admin-delete-confirmation-name', 'MyGroup');
+    expect(query<HTMLButtonElement>('admin-confirm-delete')?.disabled).toBeFalse();
     click('admin-confirm-delete');
 
     expect(groupService.deleteGroupAsAdmin).toHaveBeenCalledWith('MyGroup', {
