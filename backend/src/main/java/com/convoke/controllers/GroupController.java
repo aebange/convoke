@@ -1,13 +1,18 @@
 package com.convoke.controllers;
 
+import com.convoke.models.LoginResponseDTO;
 import com.convoke.models.groups.AdminActionDTO;
+import com.convoke.models.groups.ChangeAdminPassphraseDTO;
+import com.convoke.models.groups.ChangeGroupPasswordDTO;
 import com.convoke.models.groups.CreateGroupDTO;
 import com.convoke.models.groups.GetGroupDTO;
 import com.convoke.models.groups.GetGroupDetailDTO;
 import com.convoke.models.groups.GetGroupNameAvailabilityDTO;
+import com.convoke.models.groups.RenameGroupDTO;
 import com.convoke.models.members.CreateMemberDTO;
 import com.convoke.models.members.GetMemberDTO;
 import com.convoke.security.GroupPrincipal;
+import com.convoke.security.JwtService;
 import com.convoke.services.GroupService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -18,9 +23,11 @@ import org.springframework.web.bind.annotation.*;
 public class GroupController {
 
     private final GroupService groupService;
+    private final JwtService jwtService;
 
-    public GroupController(GroupService groupService) {
+    public GroupController(GroupService groupService, JwtService jwtService) {
         this.groupService = groupService;
+        this.jwtService = jwtService;
     }
 
     @RequestMapping(value = "/api/groups/create", method = RequestMethod.POST)
@@ -40,6 +47,35 @@ public class GroupController {
                                             @RequestBody AdminActionDTO adminActionDTO,
                                             @AuthenticationPrincipal GroupPrincipal principal) {
         groupService.verifyAdmin(name, principal.getId(), adminActionDTO);
+        return ResponseEntity.noContent().build();
+    }
+
+    @RequestMapping(value = "/api/groups/{name}/admin/name", method = RequestMethod.PUT)
+    public ResponseEntity<LoginResponseDTO> renameGroup(@PathVariable("name") String name,
+                                                        @RequestBody RenameGroupDTO renameGroupDTO,
+                                                        @AuthenticationPrincipal GroupPrincipal principal) {
+        GetGroupDTO renamed = groupService.renameGroup(name, principal.getId(), renameGroupDTO);
+
+        LoginResponseDTO response = new LoginResponseDTO();
+        response.setToken(jwtService.issue(renamed.getId(), renamed.getName()));
+        response.setGroupId(renamed.getId());
+        response.setGroupName(renamed.getName());
+        return ResponseEntity.ok(response);
+    }
+
+    @RequestMapping(value = "/api/groups/{name}/admin/password", method = RequestMethod.PUT)
+    public ResponseEntity<Void> changeGroupPassword(@PathVariable("name") String name,
+                                                    @RequestBody ChangeGroupPasswordDTO changeGroupPasswordDTO,
+                                                    @AuthenticationPrincipal GroupPrincipal principal) {
+        groupService.changeGroupPassword(name, principal.getId(), changeGroupPasswordDTO);
+        return ResponseEntity.noContent().build();
+    }
+
+    @RequestMapping(value = "/api/groups/{name}/admin/passphrase", method = RequestMethod.PUT)
+    public ResponseEntity<Void> changeAdminPassphrase(@PathVariable("name") String name,
+                                                      @RequestBody ChangeAdminPassphraseDTO changeAdminPassphraseDTO,
+                                                      @AuthenticationPrincipal GroupPrincipal principal) {
+        groupService.changeAdminPassphrase(name, principal.getId(), changeAdminPassphraseDTO);
         return ResponseEntity.noContent().build();
     }
 

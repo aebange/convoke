@@ -3,6 +3,10 @@ package com.convoke.controllers;
 import com.convoke.config.AppConfig;
 import com.convoke.config.SecurityConfig;
 import com.convoke.models.groups.AdminActionDTO;
+import com.convoke.models.groups.ChangeAdminPassphraseDTO;
+import com.convoke.models.groups.ChangeGroupPasswordDTO;
+import com.convoke.models.groups.GetGroupDTO;
+import com.convoke.models.groups.RenameGroupDTO;
 import com.convoke.security.JwtService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
@@ -20,11 +24,15 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.server.ResponseStatusException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = GroupController.class)
@@ -91,5 +99,80 @@ class GroupAdminControllerTest {
                 .isEqualTo("Incorrect admin passphrase")
                 .doesNotContain("admin456")
                 .doesNotContain("Hash");
+    }
+
+    @Test
+    void renameGroupReturnsFreshSessionForNewName() throws Exception {
+        GetGroupDTO renamed = new GetGroupDTO();
+        renamed.setId(7);
+        renamed.setName("RenamedGroup");
+        when(groupService.renameGroup(eq("MyGroup"), eq(7), any(RenameGroupDTO.class)))
+                .thenReturn(renamed);
+
+        mockMvc.perform(put("/api/groups/MyGroup/admin/name")
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"adminPassphrase\":\"admin456\",\"actorMemberId\":101,"
+                                + "\"newName\":\"RenamedGroup\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.groupId").value(7))
+                .andExpect(jsonPath("$.groupName").value("RenamedGroup"));
+
+        verify(groupService).renameGroup(
+                eq("MyGroup"),
+                eq(7),
+                argThat(dto -> "admin456".equals(dto.getAdminPassphrase())
+                        && Integer.valueOf(101).equals(dto.getActorMemberId())
+                        && "RenamedGroup".equals(dto.getNewName())));
+    }
+
+    @Test
+    void changeGroupPasswordUsesTokenGroupAndReturnsNoContent() throws Exception {
+        mockMvc.perform(put("/api/groups/MyGroup/admin/password")
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"adminPassphrase\":\"admin456\",\"actorMemberId\":101,"
+                                + "\"newPassword\":\"newpass123\"}"))
+                .andExpect(status().isNoContent());
+
+        verify(groupService).changeGroupPassword(
+                eq("MyGroup"),
+                eq(7),
+                argThat(dto -> "admin456".equals(dto.getAdminPassphrase())
+                        && Integer.valueOf(101).equals(dto.getActorMemberId())
+                        && "newpass123".equals(dto.getNewPassword())));
+    }
+
+    @Test
+    void changeAdminPassphraseUsesTokenGroupAndReturnsNoContent() throws Exception {
+        mockMvc.perform(put("/api/groups/MyGroup/admin/passphrase")
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"adminPassphrase\":\"admin456\",\"actorMemberId\":101,"
+                                + "\"newAdminPassphrase\":\"newadmin123\"}"))
+                .andExpect(status().isNoContent());
+
+        verify(groupService).changeAdminPassphrase(
+                eq("MyGroup"),
+                eq(7),
+                argThat(dto -> "admin456".equals(dto.getAdminPassphrase())
+                        && Integer.valueOf(101).equals(dto.getActorMemberId())
+                        && "newadmin123".equals(dto.getNewAdminPassphrase())));
+    }
+
+    @Test
+    void adminCredentialChangesRequireAuthentication() throws Exception {
+        mockMvc.perform(put("/api/groups/MyGroup/admin/password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"adminPassphrase\":\"admin456\",\"actorMemberId\":101,"
+                                + "\"newPassword\":\"newpass123\"}"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(put("/api/groups/MyGroup/admin/passphrase")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"adminPassphrase\":\"admin456\",\"actorMemberId\":101,"
+                                + "\"newAdminPassphrase\":\"newadmin123\"}"))
+                .andExpect(status().isUnauthorized());
     }
 }

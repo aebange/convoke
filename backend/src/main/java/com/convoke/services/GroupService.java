@@ -137,6 +137,102 @@ public class GroupService {
         validateActingMember(group.id(), adminActionDTO);
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    public GetGroupDTO renameGroup(String name, int authenticatedGroupId, RenameGroupDTO renameGroupDTO) {
+        AdminGroupContext group = fetchAdminGroup(name, authenticatedGroupId, true);
+        assertAdminPassphrase(renameGroupDTO, group);
+        int actorMemberId = validateActingMember(group.id(), renameGroupDTO);
+        String newName = validateGroupName(renameGroupDTO.getNewName());
+
+        assertRenamedGroupNameAvailable(newName, group.id());
+
+        try {
+            namedParameterJdbcTemplate.update("""
+                            UPDATE groups
+                            SET name = :newName
+                            WHERE id = :groupId
+                            """,
+                    new MapSqlParameterSource()
+                            .addValue("newName", newName)
+                            .addValue("groupId", group.id()));
+        } catch (DuplicateKeyException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A group with that name already exists");
+        }
+
+        groupHistoryService.record(
+                group.id(),
+                actorMemberId,
+                GroupHistoryAction.GROUP_RENAMED,
+                "Renamed group from " + group.name() + " to " + newName);
+
+        GetGroupDTO updated = new GetGroupDTO();
+        updated.setId(group.id());
+        updated.setName(newName);
+        return updated;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void changeGroupPassword(String name,
+                                    int authenticatedGroupId,
+                                    ChangeGroupPasswordDTO changeGroupPasswordDTO) {
+        AdminGroupContext group = fetchAdminGroup(name, authenticatedGroupId, true);
+        assertAdminPassphrase(changeGroupPasswordDTO, group);
+        int actorMemberId = validateActingMember(group.id(), changeGroupPasswordDTO);
+
+        String newPassword = changeGroupPasswordDTO.getNewPassword();
+        validateSecret(newPassword, "Group password");
+        if (passwordEncoder.matches(newPassword, group.adminPassphraseHash())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Admin passphrase must be different from the group password");
+        }
+
+        namedParameterJdbcTemplate.update("""
+                        UPDATE groups
+                        SET password_hash = :passwordHash
+                        WHERE id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("passwordHash", passwordEncoder.encode(newPassword))
+                        .addValue("groupId", group.id()));
+
+        groupHistoryService.record(
+                group.id(),
+                actorMemberId,
+                GroupHistoryAction.GROUP_PASSWORD_CHANGED,
+                "Changed the group password");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void changeAdminPassphrase(String name,
+                                      int authenticatedGroupId,
+                                      ChangeAdminPassphraseDTO changeAdminPassphraseDTO) {
+        AdminGroupContext group = fetchAdminGroup(name, authenticatedGroupId, true);
+        assertAdminPassphrase(changeAdminPassphraseDTO, group);
+        int actorMemberId = validateActingMember(group.id(), changeAdminPassphraseDTO);
+
+        String newAdminPassphrase = changeAdminPassphraseDTO.getNewAdminPassphrase();
+        validateSecret(newAdminPassphrase, "Admin passphrase");
+        if (passwordEncoder.matches(newAdminPassphrase, group.passwordHash())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Admin passphrase must be different from the group password");
+        }
+
+        namedParameterJdbcTemplate.update("""
+                        UPDATE groups
+                        SET admin_passphrase_hash = :adminPassphraseHash
+                        WHERE id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("adminPassphraseHash", passwordEncoder.encode(newAdminPassphrase))
+                        .addValue("groupId", group.id()));
+
+        groupHistoryService.record(
+                group.id(),
+                actorMemberId,
+                GroupHistoryAction.ADMIN_PASSPHRASE_CHANGED,
+                "Changed the admin passphrase");
+    }
+
     // ------------------------------------------------------------------
     // Private helpers
     // ------------------------------------------------------------------
@@ -242,22 +338,47 @@ public class GroupService {
     }
 
     private void validateCreateGroupDTO(CreateGroupDTO dto) throws Exception {
-        String name = dto.getName() != null ? dto.getName().trim() : "";
+        validateGroupName(dto.getName());
+        validateSecret(dto.getPassword(), "Group password");
+        validateSecret(dto.getAdminPassphrase(), "Admin passphrase");
+        validateSecretsDiffer(dto.getPassword(), dto.getAdminPassphrase());
+        normalizeMemberNames(dto.getMemberNames());
+    }
+
+    private String validateGroupName(String rawName) {
+        String name = rawName != null ? rawName.trim() : "";
 
         if (name.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Group name is required");
         }
         if (name.length() > NAME_MAX_LENGTH) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Group name must be " + NAME_MAX_LENGTH + " characters or fewer");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Group name must be " + NAME_MAX_LENGTH + " characters or fewer");
         }
         if (!NAME_PATTERN.matcher(name).matches()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Group name may only contain letters, numbers, hyphens, and underscores");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Group name may only contain letters, numbers, hyphens, and underscores");
         }
+        return name;
+    }
 
-        validateSecret(dto.getPassword(), "Group password");
-        validateSecret(dto.getAdminPassphrase(), "Admin passphrase");
-        validateSecretsDiffer(dto.getPassword(), dto.getAdminPassphrase());
-        normalizeMemberNames(dto.getMemberNames());
+    private void assertRenamedGroupNameAvailable(String name, int groupId) {
+        String sql = """
+                SELECT id
+                FROM groups
+                WHERE lower(name) = lower(:name)
+                  AND id <> :groupId
+                """;
+
+        MapSqlParameterSource params = new MapSqlParameterSource()
+                .addValue("name", name)
+                .addValue("groupId", groupId);
+
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet(sql, params);
+
+        if (rs.next()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A group with that name already exists");
+        }
     }
 
     private void assertGroupNameAvailable(String name) throws Exception {

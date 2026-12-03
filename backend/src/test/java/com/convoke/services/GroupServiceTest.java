@@ -1,8 +1,11 @@
 package com.convoke.services;
 
 import com.convoke.models.groups.AdminActionDTO;
+import com.convoke.models.groups.ChangeAdminPassphraseDTO;
+import com.convoke.models.groups.ChangeGroupPasswordDTO;
 import com.convoke.models.groups.CreateGroupDTO;
 import com.convoke.models.groups.GetGroupDTO;
+import com.convoke.models.groups.RenameGroupDTO;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.CreateMemberDTO;
 import com.convoke.models.members.GetMemberDTO;
@@ -381,6 +384,187 @@ class GroupServiceTest {
         verifyNoInteractions(passwordEncoder);
     }
 
+    // ------------------------------------------------------ admin mutations
+
+    @Test
+    void renameGroupUpdatesNameAndRecordsHistory() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("SELECT id, name, password_hash, admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(passwordEncoder.matches("admin456", "$2a$adminHash")).thenReturn(true);
+        when(namedParameterJdbcTemplate.queryForObject(
+                contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(1);
+        SqlRowSet noConflict = emptyRowSet();
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                argThat(sql -> sql.contains("lower(name) = lower(:name)")
+                        && !sql.contains("admin_passphrase_hash")),
+                any(SqlParameterSource.class)))
+                .thenReturn(noConflict);
+
+        RenameGroupDTO dto = new RenameGroupDTO();
+        dto.setActorMemberId(101);
+        dto.setAdminPassphrase("admin456");
+        dto.setNewName("  NewGroup  ");
+
+        GetGroupDTO result = groupService.renameGroup("MyGroup", 9, dto);
+
+        assertEquals(9, result.getId());
+        assertEquals("NewGroup", result.getName());
+
+        ArgumentCaptor<SqlParameterSource> updateParams = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(namedParameterJdbcTemplate).update(
+                argThat(sql -> sql.contains("UPDATE groups") && sql.contains("SET name")),
+                updateParams.capture());
+        assertEquals("NewGroup", updateParams.getValue().getValue("newName"));
+        assertEquals(9, updateParams.getValue().getValue("groupId"));
+
+        verify(groupHistoryService).record(
+                9, 101, GroupHistoryAction.GROUP_RENAMED, "Renamed group from MyGroup to NewGroup");
+    }
+
+    @Test
+    void renameGroupRejectsUnavailableNameWithoutUpdateOrHistory() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("SELECT id, name, password_hash, admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(passwordEncoder.matches("admin456", "$2a$adminHash")).thenReturn(true);
+        when(namedParameterJdbcTemplate.queryForObject(
+                contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(1);
+        SqlRowSet conflict = rowWithNextTrue();
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                argThat(sql -> sql.contains("lower(name) = lower(:name)")
+                        && !sql.contains("admin_passphrase_hash")),
+                any(SqlParameterSource.class)))
+                .thenReturn(conflict);
+
+        RenameGroupDTO dto = new RenameGroupDTO();
+        dto.setActorMemberId(101);
+        dto.setAdminPassphrase("admin456");
+        dto.setNewName("TakenGroup");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.renameGroup("MyGroup", 9, dto));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(namedParameterJdbcTemplate, never()).update(contains("UPDATE groups"), any(SqlParameterSource.class));
+        verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
+    }
+
+    @Test
+    void changeGroupPasswordUpdatesHashAndRecordsHistory() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(passwordEncoder.matches("admin456", "$2a$adminHash")).thenReturn(true);
+        when(passwordEncoder.matches("newpass123", "$2a$adminHash")).thenReturn(false);
+        when(passwordEncoder.encode("newpass123")).thenReturn("$2a$newGroupHash");
+        when(namedParameterJdbcTemplate.queryForObject(
+                contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(1);
+
+        ChangeGroupPasswordDTO dto = new ChangeGroupPasswordDTO();
+        dto.setActorMemberId(101);
+        dto.setAdminPassphrase("admin456");
+        dto.setNewPassword("newpass123");
+
+        groupService.changeGroupPassword("MyGroup", 9, dto);
+
+        ArgumentCaptor<SqlParameterSource> updateParams = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(namedParameterJdbcTemplate).update(
+                argThat(sql -> sql.contains("UPDATE groups") && sql.contains("SET password_hash")),
+                updateParams.capture());
+        assertEquals("$2a$newGroupHash", updateParams.getValue().getValue("passwordHash"));
+        assertEquals(9, updateParams.getValue().getValue("groupId"));
+
+        verify(groupHistoryService).record(
+                9, 101, GroupHistoryAction.GROUP_PASSWORD_CHANGED, "Changed the group password");
+    }
+
+    @Test
+    void changeGroupPasswordRejectsAdminPassphraseValueWithoutUpdateOrHistory() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(passwordEncoder.matches("samepass123", "$2a$adminHash")).thenReturn(true);
+        when(namedParameterJdbcTemplate.queryForObject(
+                contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(1);
+
+        ChangeGroupPasswordDTO dto = new ChangeGroupPasswordDTO();
+        dto.setActorMemberId(101);
+        dto.setAdminPassphrase("samepass123");
+        dto.setNewPassword("samepass123");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.changeGroupPassword("MyGroup", 9, dto));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(namedParameterJdbcTemplate, never()).update(contains("UPDATE groups"), any(SqlParameterSource.class));
+        verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
+    }
+
+    @Test
+    void changeAdminPassphraseUpdatesHashAndRecordsHistory() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(passwordEncoder.matches("admin456", "$2a$adminHash")).thenReturn(true);
+        when(passwordEncoder.matches("newadmin123", "$2a$groupHash")).thenReturn(false);
+        when(passwordEncoder.encode("newadmin123")).thenReturn("$2a$newAdminHash");
+        when(namedParameterJdbcTemplate.queryForObject(
+                contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(1);
+
+        ChangeAdminPassphraseDTO dto = new ChangeAdminPassphraseDTO();
+        dto.setActorMemberId(101);
+        dto.setAdminPassphrase("admin456");
+        dto.setNewAdminPassphrase("newadmin123");
+
+        groupService.changeAdminPassphrase("MyGroup", 9, dto);
+
+        ArgumentCaptor<SqlParameterSource> updateParams = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(namedParameterJdbcTemplate).update(
+                argThat(sql -> sql.contains("UPDATE groups") && sql.contains("admin_passphrase_hash")),
+                updateParams.capture());
+        assertEquals("$2a$newAdminHash", updateParams.getValue().getValue("adminPassphraseHash"));
+        assertEquals(9, updateParams.getValue().getValue("groupId"));
+
+        verify(groupHistoryService).record(
+                9, 101, GroupHistoryAction.ADMIN_PASSPHRASE_CHANGED, "Changed the admin passphrase");
+    }
+
+    @Test
+    void changeAdminPassphraseRejectsGroupPasswordValueWithoutUpdateOrHistory() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(passwordEncoder.matches("admin456", "$2a$adminHash")).thenReturn(true);
+        when(passwordEncoder.matches("newadmin123", "$2a$groupHash")).thenReturn(true);
+        when(namedParameterJdbcTemplate.queryForObject(
+                contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(1);
+
+        ChangeAdminPassphraseDTO dto = new ChangeAdminPassphraseDTO();
+        dto.setActorMemberId(101);
+        dto.setAdminPassphrase("admin456");
+        dto.setNewAdminPassphrase("newadmin123");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.changeAdminPassphrase("MyGroup", 9, dto));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(namedParameterJdbcTemplate, never()).update(contains("UPDATE groups"), any(SqlParameterSource.class));
+        verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
+    }
+
     // -------------------------------------------------------- group creation
 
     @Test
@@ -676,6 +860,12 @@ class GroupServiceTest {
     private SqlRowSet emptyRowSet() {
         SqlRowSet rs = mock(SqlRowSet.class);
         when(rs.next()).thenReturn(false);
+        return rs;
+    }
+
+    private SqlRowSet rowWithNextTrue() {
+        SqlRowSet rs = mock(SqlRowSet.class);
+        when(rs.next()).thenReturn(true);
         return rs;
     }
 
