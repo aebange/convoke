@@ -212,6 +212,8 @@ All component tests must interact through rendered DOM controls and assertions, 
 - `npm --prefix frontend run test:ci`, `npm --prefix frontend run build`, and `mvn -pl backend -am test` pass.
 - The real PostgreSQL `GroupMembersLocalPostgresTest` passes against a database whose name ends in `_test`.
 
+**Status: DONE.** Corrections applied: added roster and member-creation paths to the error interceptor's inline handling; added DOM-level selection-change and mobile-container tests; added the mobile service-roster test; disabled cancel while a create request is in flight; made mobile hide the roster during loading/failed states like desktop; added empty-name validation feedback; and added the desktop avatar-safety assertion. Corrections rejected: none.
+
 ## Assumptions
 
 - CON-17 and CON-23 are complete; their existing member validation and history mechanisms are the foundations for this work.
