@@ -56,6 +56,7 @@ import { MembersComponent } from './features/members/members.component';
 import { VotesComponent } from './features/votes/votes.component';
 import { ProfileComponent } from './features/profile/profile.component';
 import { HistoryComponent } from './features/history/history.component';
+import { AdminComponent } from './features/admin/admin.component';
 
 // Set up the routes.  If no route is found, then take the user to the NotFoundComponent
 // NOTE:  The **ORDER** of these routes matters.  The NotFoundComponent should always be last
@@ -74,6 +75,7 @@ const appRoutes: Routes = [
       { path: 'members', component: MembersComponent, data: { animation: 'members' } },
       { path: 'votes',   component: VotesComponent, data: { animation: 'votes' } },
       { path: 'history', component: HistoryComponent, data: { animation: 'history' } },
+      { path: 'admin',   component: AdminComponent, data: { animation: 'admin' } },
       { path: 'profile', component: ProfileComponent, data: { animation: 'profile' } },
     ]
   },
@@ -107,6 +109,7 @@ const appRoutes: Routes = [
     MembersComponent,
     VotesComponent,
     HistoryComponent,
+    AdminComponent,
     ProfileComponent,
   ],
   imports: [

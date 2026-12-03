@@ -5,5 +5,10 @@ package com.convoke.models.history;
  * Feature issues add the codes they emit; clients never supply raw action text.
  */
 public enum GroupHistoryAction {
-    MEMBER_ADDED
+    MEMBER_ADDED,
+    GROUP_RENAMED,
+    GROUP_PASSWORD_CHANGED,
+    ADMIN_PASSPHRASE_CHANGED,
+    MEMBER_REMOVED,
+    GROUP_DELETED
 }

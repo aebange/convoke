@@ -3,11 +3,17 @@ import {HttpClient} from '@angular/common/http';
 import {Observable} from 'rxjs';
 import {environment} from '../../environments/environment';
 import {
+  AdminActionRequest,
+  AdminCreateMemberRequest,
+  ChangeAdminPassphraseRequest,
+  ChangeGroupPasswordRequest,
   CreateGroupRequest,
   CreateMemberRequest,
   GroupDetail,
-  GroupMember
+  GroupMember,
+  RenameGroupRequest
 } from '../models/groups/group.models';
+import {LoginResponse} from './auth.service';
 
 @Injectable({
   providedIn: 'root'
@@ -32,5 +38,43 @@ export class GroupService {
       `${environment.baseUrl}/api/groups/${encodedGroupName}/members`,
       request
     );
+  }
+
+  public verifyAdmin(groupName: string, request: AdminActionRequest): Observable<void> {
+    return this.http.post<void>(this.adminUrl(groupName, 'verify'), request);
+  }
+
+  public renameGroup(groupName: string, request: RenameGroupRequest): Observable<LoginResponse> {
+    return this.http.put<LoginResponse>(this.adminUrl(groupName, 'name'), request);
+  }
+
+  public changeGroupPassword(groupName: string, request: ChangeGroupPasswordRequest): Observable<void> {
+    return this.http.put<void>(this.adminUrl(groupName, 'password'), request);
+  }
+
+  public changeAdminPassphrase(groupName: string, request: ChangeAdminPassphraseRequest): Observable<void> {
+    return this.http.put<void>(this.adminUrl(groupName, 'passphrase'), request);
+  }
+
+  public addMemberAsAdmin(groupName: string, request: AdminCreateMemberRequest): Observable<GroupMember> {
+    return this.http.post<GroupMember>(this.adminUrl(groupName, 'members'), request);
+  }
+
+  public removeMemberAsAdmin(groupName: string, memberId: number, request: AdminActionRequest): Observable<void> {
+    return this.http.request<void>(
+      'DELETE',
+      this.adminUrl(groupName, `members/${memberId}`),
+      {body: request}
+    );
+  }
+
+  public deleteGroupAsAdmin(groupName: string, request: AdminActionRequest): Observable<void> {
+    return this.http.request<void>('DELETE', this.adminUrl(groupName), {body: request});
+  }
+
+  private adminUrl(groupName: string, suffix?: string): string {
+    const encodedGroupName = encodeURIComponent(groupName);
+    const base = `${environment.baseUrl}/api/groups/${encodedGroupName}/admin`;
+    return suffix ? `${base}/${suffix}` : base;
   }
 }
