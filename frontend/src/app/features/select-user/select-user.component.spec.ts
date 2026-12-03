@@ -144,41 +144,76 @@ describe('SelectUserComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="select-user-add-member"]')).not.toBeNull();
   });
 
-  it('creates a name-only member, refreshes the roster, and selects the returned member', () => {
-    let roster = [zoe];
-    getGroup.and.callFake(() => of(groupDetail(roster)));
-    createMember.and.callFake(() => {
-      roster = [...roster, sam];
-      return of(sam);
-    });
+  it('stages a draft and shows confirmation without creating or reloading', () => {
     render();
 
     click('select-user-add-member');
-    typeMemberName('  Sam  ');
+    typeMemberName('  Taylor  ');
     click('create-member-submit');
-    render();
 
-    expect(createMember).toHaveBeenCalledWith('My Group', {displayName: 'Sam'});
-    expect(getGroup.calls.count()).toBe(2);
-    const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('Sam');
-    expect(text).toContain("I'm Sam");
+    expect(createMember).not.toHaveBeenCalled();
+    expect(getGroup.calls.count()).toBe(1);
+    const confirmation = fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]');
+    expect(confirmation.textContent).toContain("I'm Taylor");
   });
 
-  it('renders the backend duplicate-name error inline without adding a member', () => {
-    createMember.and.returnValue(throwError(() => new HttpErrorResponse({
-      status: 400,
-      error: 'Member names must be unique'
-    })));
+  it('discards a draft when Back is chosen and leaves the roster unchanged', () => {
     render();
 
     click('select-user-add-member');
-    typeMemberName('Zoe');
+    typeMemberName('Taylor');
+    click('create-member-submit');
+    click('select-user-back');
+    render();
+
+    expect(createMember).not.toHaveBeenCalled();
+    expect(getGroup.calls.count()).toBe(1);
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).not.toContain('Taylor');
+    expect(fixture.nativeElement.querySelector('[data-testid="select-user-add-member"]')).not.toBeNull();
+  });
+
+  it('discards a draft when Cancel is chosen from the Add step', () => {
+    render();
+
+    click('select-user-add-member');
+    typeMemberName('Taylor');
+    click('create-member-cancel');
+    render();
+
+    expect(createMember).not.toHaveBeenCalled();
+    expect(getGroup.calls.count()).toBe(1);
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).not.toContain('Taylor');
+    expect(fixture.nativeElement.querySelector('[data-testid="select-user-add-member"]')).not.toBeNull();
+  });
+
+  it('does not create anything when Back is chosen after selecting an existing member', () => {
+    render();
+
+    const memberCards = fixture.nativeElement.querySelectorAll('[data-testid="select-user-member"]');
+    (memberCards[0] as HTMLElement).click();
+    fixture.detectChanges();
+    click('select-user-back');
+    render();
+
+    expect(createMember).not.toHaveBeenCalled();
+    expect(getGroup.calls.count()).toBe(1);
+    expect(fixture.nativeElement.querySelector('[data-testid="select-user-add-member"]')).not.toBeNull();
+  });
+
+  it('rejects a name already present in the loaded roster without creating a member', () => {
+    render();
+
+    click('select-user-add-member');
+    typeMemberName('zoe');
     click('create-member-submit');
 
     const error = fixture.nativeElement.querySelector('[data-testid="create-member-error"]');
     expect(error.textContent).toContain('Member names must be unique');
+    expect(createMember).not.toHaveBeenCalled();
     expect(getGroup.calls.count()).toBe(1);
+    expect(fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]')).toBeNull();
   });
 
   it('shows a validation message when submitting an empty name', () => {
@@ -190,5 +225,6 @@ describe('SelectUserComponent', () => {
     const error = fixture.nativeElement.querySelector('[data-testid="create-member-name-error"]');
     expect(error.textContent).toContain('Enter a member name.');
     expect(createMember).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]')).toBeNull();
   });
 });

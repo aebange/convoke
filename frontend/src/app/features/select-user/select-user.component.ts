@@ -1,11 +1,14 @@
-import {Component, HostListener} from '@angular/core';
+import {Component, HostListener, OnDestroy} from '@angular/core';
 import {FormControl, Validators} from '@angular/forms';
-import {HttpErrorResponse} from '@angular/common/http';
 import {BehaviorSubject, Observable, of, Subject} from 'rxjs';
-import {catchError, map, startWith, switchMap, tap} from 'rxjs/operators';
+import {catchError, map, shareReplay, startWith, switchMap, takeUntil} from 'rxjs/operators';
 import {AuthService} from '../../services/auth.service';
 import {GroupService} from '../../services/group.service';
 import {GroupMember} from '../../models/groups/group.models';
+import {
+  SelectionCandidate,
+  SelectionStep
+} from '../../models/select-user-page/selection.model';
 
 interface RosterState {
   members: GroupMember[];
@@ -13,17 +16,12 @@ interface RosterState {
   failed: boolean;
 }
 
-interface AddMemberState {
-  submitting: boolean;
-  error: string | null;
-}
-
 @Component({
   selector: 'app-select-user',
   templateUrl: './select-user.component.html',
   styleUrls: ['./select-user.component.scss'],
 })
-export class SelectUserComponent {
+export class SelectUserComponent implements OnDestroy {
   public isMobile: boolean = false;
 
   public readonly memberNameControl = new FormControl('', {
@@ -32,28 +30,38 @@ export class SelectUserComponent {
   });
 
   public readonly rosterState$: Observable<RosterState>;
+  public readonly candidate$: Observable<SelectionCandidate | null>;
   public readonly selectedMember$: Observable<GroupMember | null>;
-  public readonly addMemberState$: Observable<AddMemberState>;
-  public readonly showAddMember$: Observable<boolean>;
+  public readonly step$: Observable<SelectionStep>;
+  public readonly addFormError$: Observable<string | null>;
 
   private readonly reloadRequests$ = new BehaviorSubject<void>(undefined);
-  private readonly addMemberRequests$ = new Subject<string>();
-  private readonly selectedMemberSubject = new BehaviorSubject<GroupMember | null>(null);
-  private readonly showAddMemberSubject = new BehaviorSubject<boolean>(false);
+  private readonly stepSubject = new BehaviorSubject<SelectionStep>('roster');
+  private readonly candidateSubject = new BehaviorSubject<SelectionCandidate | null>(null);
+  private readonly addFormErrorSubject = new BehaviorSubject<string | null>(null);
+  private readonly destroySubject = new Subject<void>();
+  private latestMembers: GroupMember[] = [];
 
   public constructor(
     private groupService: GroupService,
     private authService: AuthService,
   ) {
-    this.selectedMember$ = this.selectedMemberSubject.asObservable();
-    this.showAddMember$ = this.showAddMemberSubject.asObservable();
+    this.step$ = this.stepSubject.asObservable();
+    this.addFormError$ = this.addFormErrorSubject.asObservable();
+    this.candidate$ = this.candidateSubject.asObservable();
+    this.selectedMember$ = this.candidateSubject.pipe(
+      map(candidate => this.toDisplayMember(candidate))
+    );
     this.rosterState$ = this.reloadRequests$.pipe(
-      switchMap(() => this.requestRoster())
+      switchMap(() => this.requestRoster()),
+      takeUntil(this.destroySubject),
+      shareReplay({bufferSize: 1, refCount: false})
     );
-    this.addMemberState$ = this.addMemberRequests$.pipe(
-      switchMap(displayName => this.createMember(displayName)),
-      startWith({submitting: false, error: null})
-    );
+  }
+
+  public ngOnDestroy(): void {
+    this.destroySubject.next();
+    this.destroySubject.complete();
   }
 
   public ngOnInit(): void {
@@ -66,20 +74,25 @@ export class SelectUserComponent {
   }
 
   public selectMember(member: GroupMember): void {
-    this.selectedMemberSubject.next(member);
+    this.addFormErrorSubject.next(null);
+    this.candidateSubject.next({kind: 'existing', member});
+    this.stepSubject.next('confirm');
   }
 
   public clearSelection(): void {
-    this.selectedMemberSubject.next(null);
+    this.candidateSubject.next(null);
+    this.addFormErrorSubject.next(null);
+    this.stepSubject.next('roster');
   }
 
   public openAddMember(): void {
     this.memberNameControl.reset();
-    this.showAddMemberSubject.next(true);
+    this.addFormErrorSubject.next(null);
+    this.stepSubject.next('add');
   }
 
   public cancelAddMember(): void {
-    this.showAddMemberSubject.next(false);
+    this.clearSelection();
   }
 
   public submitMember(): void {
@@ -88,7 +101,15 @@ export class SelectUserComponent {
       this.memberNameControl.markAsTouched();
       return;
     }
-    this.addMemberRequests$.next(displayName);
+    if (this.isKnownMember(displayName)) {
+      this.addFormErrorSubject.next('Member names must be unique');
+      return;
+    }
+
+    this.addFormErrorSubject.next(null);
+    this.memberNameControl.reset();
+    this.candidateSubject.next({kind: 'draft', displayName});
+    this.stepSubject.next('confirm');
   }
 
   public retry(): void {
@@ -99,6 +120,27 @@ export class SelectUserComponent {
     this.isMobile = window.innerWidth < 1024;
   }
 
+  private isKnownMember(displayName: string): boolean {
+    const normalized = displayName.toLowerCase();
+    return this.latestMembers.some(member => member.displayName.trim().toLowerCase() === normalized);
+  }
+
+  private toDisplayMember(candidate: SelectionCandidate | null): GroupMember | null {
+    if (!candidate) {
+      return null;
+    }
+    if (candidate.kind === 'existing') {
+      return candidate.member;
+    }
+    return {
+      id: -1,
+      groupId: 0,
+      displayName: candidate.displayName,
+      avatar: 'default',
+      createdAt: ''
+    };
+  }
+
   private requestRoster(): Observable<RosterState> {
     const groupName = this.authService.claims()?.groupName;
     if (!groupName) {
@@ -106,39 +148,17 @@ export class SelectUserComponent {
     }
 
     return this.groupService.getGroup(groupName).pipe(
-      map(group => ({
-        members: group.members ?? [],
-        loading: false,
-        failed: false
-      })),
+      map(group => {
+        const members = group.members ?? [];
+        this.latestMembers = members;
+        return {
+          members,
+          loading: false,
+          failed: false
+        };
+      }),
       startWith({members: [], loading: true, failed: false}),
       catchError(() => of({members: [], loading: false, failed: true}))
     );
-  }
-
-  private createMember(displayName: string): Observable<AddMemberState> {
-    const groupName = this.authService.claims()?.groupName;
-    if (!groupName) {
-      return of({submitting: false, error: 'Unable to add member right now.'});
-    }
-
-    return this.groupService.createMember(groupName, {displayName}).pipe(
-      tap(member => {
-        this.selectedMemberSubject.next(member);
-        this.showAddMemberSubject.next(false);
-        this.memberNameControl.reset();
-        this.reloadRequests$.next();
-      }),
-      map(() => ({submitting: false, error: null})),
-      startWith({submitting: true, error: null}),
-      catchError(error => of({submitting: false, error: this.errorMessage(error)}))
-    );
-  }
-
-  private errorMessage(error: unknown): string {
-    if (error instanceof HttpErrorResponse && typeof error.error === 'string' && error.error.trim()) {
-      return error.error;
-    }
-    return 'Unable to add member. Please try again.';
   }
 }
