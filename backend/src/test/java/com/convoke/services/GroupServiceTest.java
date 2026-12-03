@@ -2,6 +2,9 @@ package com.convoke.services;
 
 import com.convoke.models.groups.CreateGroupDTO;
 import com.convoke.models.groups.GetGroupDTO;
+import com.convoke.models.history.GroupHistoryAction;
+import com.convoke.models.members.CreateMemberDTO;
+import com.convoke.models.members.GetMemberDTO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -25,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,8 +36,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -47,6 +55,9 @@ class GroupServiceTest {
 
     @Mock
     private BCryptPasswordEncoder passwordEncoder;
+
+    @Mock
+    private GroupHistoryService groupHistoryService;
 
     @InjectMocks
     private GroupService groupService;
@@ -357,6 +368,130 @@ class GroupServiceTest {
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         assertFalse(ex.getReason() != null && ex.getReason().contains("admin456"));
         assertFalse(ex.getReason() != null && ex.getReason().contains("$2a$adminHash"));
+    }
+
+    // ------------------------------------------------------------ add member
+
+    @Test
+    void addMemberPersistsDefaultAvatarAndRecordsHistory() {
+        CreateMemberDTO dto = new CreateMemberDTO();
+        dto.setDisplayName("  Alice  ");
+
+        SqlRowSet group = groupRow(9, "MyGroup");
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("FROM groups"), any(SqlParameterSource.class)))
+                .thenReturn(group);
+        when(namedParameterJdbcTemplate.queryForObject(
+                contains("SELECT count(*) FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(2);
+        SqlRowSet inserted = memberRow(101, 9, "Alice");
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("INSERT INTO members"), any(SqlParameterSource.class)))
+                .thenReturn(inserted);
+
+        GetMemberDTO result = groupService.addMember("MyGroup", 9, dto);
+
+        assertEquals(101, result.getId());
+        assertEquals("Alice", result.getDisplayName());
+        assertEquals("default", result.getAvatar());
+
+        verify(namedParameterJdbcTemplate).queryForRowSet(
+                argThat(sql -> sql.contains("FROM groups") && sql.contains("FOR UPDATE")),
+                any(SqlParameterSource.class));
+
+        ArgumentCaptor<SqlParameterSource> insertParams = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(namedParameterJdbcTemplate).queryForRowSet(contains("INSERT INTO members"), insertParams.capture());
+        assertEquals("Alice", insertParams.getValue().getValue("displayName"));
+        assertEquals("default", insertParams.getValue().getValue("avatar"));
+
+        verify(groupHistoryService).record(9, 101, GroupHistoryAction.MEMBER_ADDED, "Added Alice");
+    }
+
+    @Test
+    void addMemberRejectsBlankNameWithoutInsertOrHistory() {
+        CreateMemberDTO dto = new CreateMemberDTO();
+        dto.setDisplayName("   ");
+
+        SqlRowSet group = groupRow(9, "MyGroup");
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("FROM groups"), any(SqlParameterSource.class)))
+                .thenReturn(group);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.addMember("MyGroup", 9, dto));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(namedParameterJdbcTemplate, never()).queryForRowSet(
+                contains("INSERT INTO members"), any(SqlParameterSource.class));
+        verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
+    }
+
+    @Test
+    void addMemberRejectsNameLongerThan50CharactersWithoutInsertOrHistory() {
+        CreateMemberDTO dto = new CreateMemberDTO();
+        dto.setDisplayName("a".repeat(51));
+
+        SqlRowSet group = groupRow(9, "MyGroup");
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("FROM groups"), any(SqlParameterSource.class)))
+                .thenReturn(group);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.addMember("MyGroup", 9, dto));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(namedParameterJdbcTemplate, never()).queryForRowSet(
+                contains("INSERT INTO members"), any(SqlParameterSource.class));
+        verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
+    }
+
+    @Test
+    void addMemberRejectsFullGroupWithoutInsertOrHistory() {
+        CreateMemberDTO dto = new CreateMemberDTO();
+        dto.setDisplayName("Alice");
+
+        SqlRowSet group = groupRow(9, "MyGroup");
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("FROM groups"), any(SqlParameterSource.class)))
+                .thenReturn(group);
+        when(namedParameterJdbcTemplate.queryForObject(
+                contains("SELECT count(*) FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(50);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.addMember("MyGroup", 9, dto));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(namedParameterJdbcTemplate, never()).queryForRowSet(
+                contains("INSERT INTO members"), any(SqlParameterSource.class));
+        verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
+    }
+
+    @Test
+    void addMemberMapsDuplicateNameToClientErrorWithoutHistory() {
+        CreateMemberDTO dto = new CreateMemberDTO();
+        dto.setDisplayName("Alice");
+
+        SqlRowSet group = groupRow(9, "MyGroup");
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("FROM groups"), any(SqlParameterSource.class)))
+                .thenReturn(group);
+        when(namedParameterJdbcTemplate.queryForObject(
+                contains("SELECT count(*) FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
+                .thenReturn(2);
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("INSERT INTO members"), any(SqlParameterSource.class)))
+                .thenThrow(new DuplicateKeyException("duplicate"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.addMember("MyGroup", 9, dto));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertTrue(ex.getReason() != null && ex.getReason().contains("unique"));
+        verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
+    }
+
+    @Test
+    void addMemberIsTransactional() {
+        Method method = assertDoesNotThrow(() -> GroupService.class.getMethod(
+                "addMember", String.class, int.class, CreateMemberDTO.class));
+
+        Transactional transactional = method.getAnnotation(Transactional.class);
+        assertNotNull(transactional);
+        assertArrayEquals(new Class<?>[]{Exception.class}, transactional.rollbackFor());
     }
 
     // -------------------------------------------------------------- fixtures

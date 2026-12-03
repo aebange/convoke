@@ -1,2 +1,86 @@
-<app-mobile-select-user *ngIf="isMobile"></app-mobile-select-user>
-<app-pc-select-user *ngIf="!isMobile"></app-pc-select-user>
+<ng-container *ngIf="step$ | async as step">
+  <ng-container *ngIf="step !== 'add'">
+    <ng-container *ngIf="commitState$ | async as commitState">
+      <ng-container *ngIf="rosterState$ | async as state">
+        <app-mobile-select-user
+          *ngIf="isMobile"
+          [step]="step"
+          [members]="state.members"
+          [selectedMember]="selectedMember$ | async"
+          [loading]="state.loading"
+          [failed]="state.failed"
+          [submitting]="commitState.submitting"
+          [commitError]="commitState.error"
+          (memberSelected)="selectMember($event)"
+          (back)="clearSelection()"
+          (retry)="retry()"
+          (addRequested)="openAddMember()"
+          (continueRequested)="continueSelection()">
+        </app-mobile-select-user>
+
+        <app-pc-select-user
+          *ngIf="!isMobile"
+          [step]="step"
+          [members]="state.members"
+          [selectedMember]="selectedMember$ | async"
+          [loading]="state.loading"
+          [failed]="state.failed"
+          [submitting]="commitState.submitting"
+          [commitError]="commitState.error"
+          (memberSelected)="selectMember($event)"
+          (back)="clearSelection()"
+          (retry)="retry()"
+          (addRequested)="openAddMember()"
+          (continueRequested)="continueSelection()">
+        </app-pc-select-user>
+      </ng-container>
+    </ng-container>
+  </ng-container>
+
+  <div *ngIf="step === 'add'"
+       data-testid="add-member-panel"
+       class="flex min-h-full w-full items-center justify-center bg-primary p-5">
+    <form (ngSubmit)="submitMember()"
+          class="flex w-full max-w-md flex-col gap-4 rounded-lg bg-white p-6 text-primary shadow-xl">
+      <div class="flex flex-col gap-1">
+        <span class="text-2xl font-semibold">Add yourself</span>
+        <span class="text-sm">Enter the name your friends will see in the group.</span>
+      </div>
+
+      <label for="create-member-name" class="text-sm font-semibold">Member name</label>
+      <input id="create-member-name"
+             data-testid="create-member-name"
+             type="text"
+             maxlength="50"
+             autocomplete="off"
+             [formControl]="memberNameControl"
+             class="rounded-md border border-primary px-4 py-3 text-base outline-none focus:border-secondary">
+
+      <p *ngIf="memberNameControl.invalid && memberNameControl.touched"
+         data-testid="create-member-name-error"
+         class="text-sm font-semibold text-red-700">
+        Enter a member name.
+      </p>
+
+      <p *ngIf="addFormError$ | async as addError"
+         data-testid="create-member-error"
+         class="text-sm font-semibold text-red-700">
+        {{ addError }}
+      </p>
+
+      <div class="flex gap-3">
+        <button type="button"
+                data-testid="create-member-cancel"
+                (click)="cancelAddMember()"
+                class="flex h-12 flex-1 items-center justify-center rounded-md border border-primary font-semibold">
+          Cancel
+        </button>
+        <button type="submit"
+                data-testid="create-member-submit"
+                class="flex h-12 flex-1 items-center justify-center rounded-md bg-secondary font-bold text-primary">
+          Continue
+        </button>
+      </div>
+    </form>
+  </div>
+</ng-container>

@@ -4,6 +4,8 @@ import com.convoke.models.groups.CreateGroupDTO;
 import com.convoke.models.groups.GetGroupDTO;
 import com.convoke.models.groups.GetGroupDetailDTO;
 import com.convoke.models.groups.GetGroupNameAvailabilityDTO;
+import com.convoke.models.members.CreateMemberDTO;
+import com.convoke.models.members.GetMemberDTO;
 import com.convoke.security.GroupPrincipal;
 import com.convoke.services.GroupService;
 import org.springframework.http.ResponseEntity;
@@ -30,6 +32,14 @@ public class GroupController {
     public ResponseEntity<GetGroupNameAvailabilityDTO> checkGroupName(@RequestParam("name") String name) throws Exception {
         GetGroupNameAvailabilityDTO result = groupService.checkGroupName(name);
         return ResponseEntity.ok(result);
+    }
+
+    @RequestMapping(value = "/api/groups/{name}/members", method = RequestMethod.POST)
+    public ResponseEntity<GetMemberDTO> addMember(@PathVariable("name") String name,
+                                                  @RequestBody CreateMemberDTO createMemberDTO,
+                                                  @AuthenticationPrincipal GroupPrincipal principal) throws Exception {
+        GetMemberDTO created = groupService.addMember(name, principal.getId(), createMemberDTO);
+        return ResponseEntity.status(201).body(created);
     }
 
     @ResponseBody

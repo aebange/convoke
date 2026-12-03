@@ -1,6 +1,7 @@
-import {Component, HostListener, OnInit} from '@angular/core';
-import {UserItem} from "../../../models/select-user-page/user-item";
-import {animate, style, transition, trigger} from "@angular/animations";
+import {Component, EventEmitter, HostListener, Input, OnInit, Output} from '@angular/core';
+import {GroupMember} from '../../../models/groups/group.models';
+import {SelectionStep} from '../../../models/select-user-page/selection.model';
+import {animate, style, transition, trigger} from '@angular/animations';
 
 @Component({
   selector: 'app-mobile-select-user',
@@ -30,13 +31,24 @@ import {animate, style, transition, trigger} from "@angular/animations";
 })
 export class MobileSelectUserComponent implements OnInit {
 
+  @Input() public step: SelectionStep = 'roster';
+  @Input() public members: GroupMember[] = [];
+  @Input() public selectedMember: GroupMember | null = null;
+  @Input() public loading: boolean = false;
+  @Input() public failed: boolean = false;
+  @Input() public submitting: boolean = false;
+  @Input() public commitError: string | null = null;
+
+  @Output() public memberSelected = new EventEmitter<GroupMember>();
+  @Output() public back = new EventEmitter<void>();
+  @Output() public retry = new EventEmitter<void>();
+  @Output() public addRequested = new EventEmitter<void>();
+  @Output() public continueRequested = new EventEmitter<void>();
+
   public touchStartX: number = 0;
 
   private readonly BREAKPOINT_MD: number = 768;
   private readonly BREAKPOINT_XL: number = 1280;
-
-  public memberSelected: boolean = false;
-  public selectedMember: UserItem | null = null;
 
   // Page 0 always has one fewer slot for the Add Member button
   private readonly FIRST_PAGE_REDUCTION: number = 1;
@@ -49,22 +61,9 @@ export class MobileSelectUserComponent implements OnInit {
 
   public initialized: boolean = false;
 
-  // Page 0 holds one fewer member to accommodate the hardcoded Add Member button
+  // Page 0 holds one fewer member to accommodate the Add Member button
   private firstPageSize: number = 3;
   private defaultPageSize: number = 4;
-
-
-  public members: UserItem[] = [
-    {id: 1, displayName: 'Andrew', avatar: '#22C55E'},
-    {id: 2, displayName: 'Will', avatar: '#22C55E'},
-    {id: 3, displayName: 'Derek', avatar: '#22C55E'},
-    {id: 4, displayName: 'Maddie', avatar: '#22C55E'},
-    {id: 5, displayName: 'Mike', avatar: '#22C55E'},
-    {id: 6, displayName: 'Alex', avatar: '#22C55E'},
-    {id: 7, displayName: 'Hana', avatar: '#22C55E'},
-    {id: 8, displayName: 'Kent', avatar: '#22C55E'},
-    {id: 9, displayName: 'Gillian', avatar: '#22C55E'},
-  ];
 
   private getColumnsForCurrentBreakpoint(): number {
     const width: number = window.innerWidth;
@@ -87,7 +86,7 @@ export class MobileSelectUserComponent implements OnInit {
     }
   }
 
-  private getMembersForPage(page: number): UserItem[] {
+  private getMembersForPage(page: number): GroupMember[] {
     if (page === 0) {
       return this.members.slice(0, this.firstPageSize);
     }
@@ -95,15 +94,16 @@ export class MobileSelectUserComponent implements OnInit {
     return this.members.slice(start, start + this.defaultPageSize);
   }
 
-  public ngOnInit() {
+  public ngOnInit(): void {
     this.updatePageSize();
     setTimeout(() => this.initialized = true, 0);
   }
 
   public openAddMember(): void {
+    this.addRequested.emit();
   }
 
-  public get pagedMembers(): UserItem[] {
+  public get pagedMembers(): GroupMember[] {
     return this.getMembersForPage(this.displayPage);
   }
 
@@ -146,19 +146,16 @@ export class MobileSelectUserComponent implements OnInit {
     this.incomingVisible = true;
   }
 
-
-  public selectMember(member: UserItem): void {
-    this.selectedMember = member;
-    this.memberSelected = true;
+  public selectMember(member: GroupMember): void {
+    this.memberSelected.emit(member);
   }
 
   public goBackToUserSelection(): void {
-    this.memberSelected = false;
-    this.selectedMember = null;
+    this.back.emit();
   }
 
-  public openUserSession(): void {
-
+  public continueSession(): void {
+    this.continueRequested.emit();
   }
 
   @HostListener('window:resize')

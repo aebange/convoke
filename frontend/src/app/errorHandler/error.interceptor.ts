@@ -39,10 +39,14 @@ export class ErrorInterceptor implements HttpInterceptor {
       // Login, group-name-check, and group-create errors are surfaced inline in the
       // relevant dialog, not in the global error dialog.
       const requestPath = requestUrl.split('?')[0];
+      const isGroupRoster = /\/api\/groups\/[^/]+$/.test(requestPath);
+      const isGroupMemberCreation = /\/api\/groups\/[^/]+\/members$/.test(requestPath);
       const handledInline = requestUrl.includes('/api/auth/login')
         || requestUrl.includes('/api/groups/check-name')
         || requestUrl.includes('/api/groups/create')
-        || (requestPath.includes('/api/groups/') && requestPath.endsWith('/history'));
+        || (requestPath.includes('/api/groups/') && requestPath.endsWith('/history'))
+        || isGroupRoster
+        || isGroupMemberCreation;
       return !handledInline;
     }
 

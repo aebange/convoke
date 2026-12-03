@@ -5,6 +5,10 @@ export interface CreateGroupRequest {
   memberNames: string[];
 }
 
+export interface CreateMemberRequest {
+  displayName: string;
+}
+
 export interface GroupMember {
   id: number;
   groupId: number;

@@ -14,6 +14,8 @@ describe('ErrorInterceptor', () => {
   const loginUrl = `${environment.baseUrl}/api/auth/login`;
   const checkNameUrl = `${environment.baseUrl}/api/groups/check-name`;
   const historyUrl = `${environment.baseUrl}/api/groups/MyGroup/history`;
+  const rosterUrl = `${environment.baseUrl}/api/groups/MyGroup`;
+  const createMemberUrl = `${environment.baseUrl}/api/groups/MyGroup/members`;
 
   beforeEach(() => {
     errorService = jasmine.createSpyObj<ErrorService>('ErrorService', ['addError']);
@@ -97,6 +99,25 @@ describe('ErrorInterceptor', () => {
     http.get(historyUrl).subscribe({error: () => undefined});
 
     httpMock.expectOne(historyUrl).flush('', {status: 500, statusText: 'Server Error'});
+
+    expect(errorService.addError).not.toHaveBeenCalled();
+  });
+
+  it('keeps roster errors inline because the selection view renders them', () => {
+    http.get(rosterUrl).subscribe({error: () => undefined});
+
+    httpMock.expectOne(rosterUrl).flush('', {status: 500, statusText: 'Server Error'});
+
+    expect(errorService.addError).not.toHaveBeenCalled();
+  });
+
+  it('keeps member-creation errors inline because the selection view renders them', () => {
+    http.post(createMemberUrl, {displayName: 'Zoe'}).subscribe({error: () => undefined});
+
+    httpMock.expectOne(createMemberUrl).flush(
+      'Member names must be unique',
+      {status: 400, statusText: 'Bad Request'}
+    );
 
     expect(errorService.addError).not.toHaveBeenCalled();
   });
