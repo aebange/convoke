@@ -1,0 +1,206 @@
+<div class="flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto">
+  <div class="flex flex-col gap-1">
+    <span class="text-3xl font-semibold text-primary tracking-tight">Group admin</span>
+    <span class="text-primary text-sm tracking-wider">
+      Manage the group itself. Events never require the admin passphrase.
+    </span>
+  </div>
+
+  <ng-container *ngIf="view$ | async as view">
+    <div *ngIf="view.loading" data-testid="admin-loading"
+         class="flex items-center justify-center gap-3 rounded-lg border border-primary bg-white p-6 text-primary">
+      <i class="fa-solid fa-circle-notch fa-spin"></i>
+      <span>Loading group admin...</span>
+    </div>
+
+    <div *ngIf="!view.loading && view.failed" data-testid="admin-load-error"
+         class="flex flex-col items-start gap-3 rounded-lg border border-primary bg-white p-6 text-primary">
+      <span>Unable to load the group admin data.</span>
+      <button type="button" data-testid="admin-retry" (click)="retry()"
+              class="rounded-lg bg-primary px-4 py-2 font-semibold text-white">
+        Try again
+      </button>
+    </div>
+
+    <div *ngIf="!view.loading && !view.failed" class="flex w-full max-w-3xl flex-col gap-5">
+      <div class="flex flex-col gap-1">
+        <span class="text-sm uppercase tracking-wider text-gray-500">Group</span>
+        <span data-testid="admin-group-name" class="text-2xl font-semibold text-primary">{{ view.groupName }}</span>
+      </div>
+
+      <div *ngIf="view.status" data-testid="admin-status"
+           class="rounded-lg border bg-white p-4 text-sm"
+           [ngClass]="view.status.tone === 'success' ? 'border-green-600 text-green-700' : 'border-red-600 text-red-700'">
+        {{ view.status.message }}
+      </div>
+
+      <section *ngIf="!view.unlocked" data-testid="admin-lock"
+               class="flex flex-col gap-4 rounded-lg border border-primary bg-white p-5 text-primary">
+        <div class="flex flex-col gap-1">
+          <span class="text-xl font-semibold">Unlock admin</span>
+          <span class="text-sm">Choose who is acting, then enter the admin passphrase. It stays on this page only.</span>
+        </div>
+
+        <form [formGroup]="unlockForm" (ngSubmit)="unlock()" class="flex flex-col gap-4">
+          <label class="flex flex-col gap-1 text-sm font-semibold">
+            Acting member
+            <select formControlName="actorMemberId" data-testid="admin-actor-select"
+                    class="rounded-lg border border-primary bg-white px-3 py-2 font-normal text-primary">
+              <option [ngValue]="null" disabled>Select a member</option>
+              <option *ngFor="let member of view.members; trackBy: trackMemberById" [ngValue]="member.id">
+                {{ member.displayName }}
+              </option>
+            </select>
+          </label>
+
+          <label class="flex flex-col gap-1 text-sm font-semibold">
+            Admin passphrase
+            <input type="password" formControlName="adminPassphrase" name="adminPassphrase"
+                   autocomplete="off" data-testid="admin-passphrase"
+                   class="rounded-lg border border-primary px-3 py-2 font-normal text-primary"/>
+          </label>
+
+          <button type="submit" data-testid="admin-unlock"
+                  [disabled]="view.busy"
+                  class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
+            Unlock admin
+          </button>
+        </form>
+      </section>
+
+      <div *ngIf="view.unlocked" data-testid="admin-unlocked" class="flex flex-col gap-5">
+        <div class="flex items-center justify-between gap-3 rounded-lg border border-primary bg-white p-5 text-primary">
+          <div class="flex flex-col gap-1">
+            <span class="text-xl font-semibold">Admin unlocked</span>
+            <span class="text-sm">The passphrase stays only in this page's memory.</span>
+          </div>
+          <button type="button" data-testid="admin-lock-button" (click)="lock()"
+                  class="rounded-lg border border-primary px-4 py-2 font-semibold text-primary">
+            Lock
+          </button>
+        </div>
+
+        <div class="flex flex-col gap-2 rounded-lg border border-primary bg-white p-5 text-primary">
+          <span class="text-xl font-semibold">Rename group</span>
+          <form [formGroup]="renameForm" (ngSubmit)="renameGroup()" class="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <label class="flex flex-1 flex-col gap-1 text-sm font-semibold">
+              New group name
+              <input type="text" formControlName="newName" name="newName" data-testid="admin-new-name"
+                     class="rounded-lg border border-primary px-3 py-2 font-normal text-primary"/>
+            </label>
+            <button type="submit" data-testid="admin-rename"
+                    [disabled]="view.busy"
+                    class="rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
+              Rename
+            </button>
+          </form>
+        </div>
+
+        <div class="flex flex-col gap-2 rounded-lg border border-primary bg-white p-5 text-primary">
+          <span class="text-xl font-semibold">Change group password</span>
+          <form [formGroup]="passwordForm" (ngSubmit)="changeGroupPassword()" class="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <label class="flex flex-1 flex-col gap-1 text-sm font-semibold">
+              New group password
+              <input type="password" formControlName="newPassword" name="newPassword" autocomplete="new-password"
+                     data-testid="admin-new-password"
+                     class="rounded-lg border border-primary px-3 py-2 font-normal text-primary"/>
+            </label>
+            <button type="submit" data-testid="admin-change-password"
+                    [disabled]="view.busy"
+                    class="rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
+              Change password
+            </button>
+          </form>
+        </div>
+
+        <div class="flex flex-col gap-2 rounded-lg border border-primary bg-white p-5 text-primary">
+          <span class="text-xl font-semibold">Change admin passphrase</span>
+          <form [formGroup]="adminPassphraseForm" (ngSubmit)="changeAdminPassphrase()"
+                class="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <label class="flex flex-1 flex-col gap-1 text-sm font-semibold">
+              New admin passphrase
+              <input type="password" formControlName="newAdminPassphrase" name="newAdminPassphrase"
+                     autocomplete="new-password" data-testid="admin-new-passphrase"
+                     class="rounded-lg border border-primary px-3 py-2 font-normal text-primary"/>
+            </label>
+            <button type="submit" data-testid="admin-change-passphrase"
+                    [disabled]="view.busy"
+                    class="rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
+              Change passphrase
+            </button>
+          </form>
+        </div>
+
+        <div class="flex flex-col gap-3 rounded-lg border border-primary bg-white p-5 text-primary">
+          <span class="text-xl font-semibold">Members</span>
+
+          <form [formGroup]="addMemberForm" (ngSubmit)="addMember()"
+                class="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <label class="flex flex-1 flex-col gap-1 text-sm font-semibold">
+              New member name
+              <input type="text" formControlName="displayName" name="displayName"
+                     data-testid="admin-new-member"
+                     class="rounded-lg border border-primary px-3 py-2 font-normal text-primary"/>
+            </label>
+            <button type="submit" data-testid="admin-add-member"
+                    [disabled]="view.busy"
+                    class="rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
+              Add member
+            </button>
+          </form>
+
+          <ul data-testid="admin-member-list" class="flex flex-col divide-y divide-border-primary">
+            <li *ngFor="let member of view.members; trackBy: trackMemberById"
+                data-testid="admin-member"
+                class="flex items-center justify-between gap-3 py-3">
+              <span class="font-semibold">{{ member.displayName }}</span>
+              <button type="button"
+                      [attr.data-testid]="'admin-remove-member-' + member.id"
+                      [disabled]="view.busy || member.id === view.actorMemberId"
+                      (click)="removeMember(member)"
+                      class="rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-40">
+                {{ member.id === view.actorMemberId ? 'Acting member' : 'Remove' }}
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <div class="flex flex-col gap-3 rounded-lg border border-red-600 bg-white p-5 text-red-700">
+          <span class="text-xl font-semibold">Delete group</span>
+          <span class="text-sm">
+            This permanently deletes the group, its members, events, and history. It cannot be undone.
+          </span>
+
+          <button *ngIf="!view.deleteConfirmationVisible" type="button"
+                  data-testid="admin-delete-group" (click)="showDeleteConfirmation()"
+                  [disabled]="view.busy"
+                  class="self-start rounded-lg bg-red-700 px-4 py-2 font-semibold text-white disabled:opacity-50">
+            Delete group
+          </button>
+
+          <form *ngIf="view.deleteConfirmationVisible" [formGroup]="deleteForm" (ngSubmit)="deleteGroup()"
+                data-testid="admin-delete-confirmation"
+                class="flex flex-col gap-3 rounded-lg border border-red-300 p-4">
+            <label class="flex flex-col gap-1 text-sm font-semibold">
+              Type "{{ view.groupName }}" to confirm
+              <input type="text" formControlName="confirmationName" name="confirmationName"
+                     data-testid="admin-delete-confirmation-name"
+                     class="rounded-lg border border-red-600 px-3 py-2 font-normal text-primary"/>
+            </label>
+            <div class="flex flex-wrap gap-3">
+              <button type="submit" data-testid="admin-confirm-delete"
+                      [disabled]="view.busy"
+                      class="rounded-lg bg-red-700 px-4 py-2 font-semibold text-white disabled:opacity-50">
+                Permanently delete
+              </button>
+              <button type="button" data-testid="admin-cancel-delete" (click)="cancelDelete()"
+                      class="rounded-lg border border-primary px-4 py-2 font-semibold text-primary">
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </ng-container>
+</div>

@@ -177,6 +177,18 @@ describe('MobileTopnavComponent', () => {
     expect(trigger().querySelector('i')?.getAttribute('aria-hidden')).toBe('true');
   });
 
+  it('opens the current group admin page from the menu', () => {
+    click(trigger());
+
+    const admin = fixture.nativeElement.querySelector('[data-testid="mobile-admin-link"]') as HTMLButtonElement;
+    expect(admin).not.toBeNull();
+    expect(admin.textContent).toContain('Admin');
+    click(admin);
+
+    expect(router.navigate).toHaveBeenCalledWith(['/page', GROUP_ID, 'admin']);
+    expect(menu().hidden).toBeTrue();
+  });
+
   it('logs out, clears auth state, and navigates after authentication is reset', () => {
     expect(authService.getToken()).toBe(token);
     expect(authService.isAuthenticated()).toBeTrue();

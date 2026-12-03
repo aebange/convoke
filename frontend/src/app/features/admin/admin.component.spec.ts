@@ -1,0 +1,335 @@
+import {HttpErrorResponse} from '@angular/common/http';
+import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {ReactiveFormsModule} from '@angular/forms';
+import {Router} from '@angular/router';
+import {Observable, of, throwError} from 'rxjs';
+import {AdminComponent} from './admin.component';
+import {GroupDetail, GroupMember} from '../../models/groups/group.models';
+import {AuthService, LoginResponse} from '../../services/auth.service';
+import {GroupService} from '../../services/group.service';
+import {MemberSessionService} from '../../services/member-session.service';
+
+describe('AdminComponent', () => {
+  let fixture: ComponentFixture<AdminComponent>;
+  let groupService: jasmine.SpyObj<GroupService>;
+  let authService: {
+    claims: () => {groupId: number; groupName: string; exp: number};
+    adoptSession: jasmine.Spy;
+    logout: jasmine.Spy;
+  };
+  let memberSessionService: {
+    activeMember$: Observable<GroupMember | null>;
+    clearActiveMember: jasmine.Spy;
+  };
+  let router: jasmine.SpyObj<Router>;
+
+  const actor: GroupMember = {
+    id: 101,
+    groupId: 7,
+    displayName: 'Alice',
+    avatar: 'default',
+    createdAt: '2026-12-01T00:00:00'
+  };
+  const otherMember: GroupMember = {
+    id: 102,
+    groupId: 7,
+    displayName: 'Bob',
+    avatar: 'default',
+    createdAt: '2026-12-01T00:00:00'
+  };
+  const group: GroupDetail = {
+    id: 7,
+    name: 'MyGroup',
+    createdAt: '2026-12-01T00:00:00',
+    members: [actor, otherMember]
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    groupService = jasmine.createSpyObj<GroupService>('GroupService', [
+      'getGroup',
+      'verifyAdmin',
+      'renameGroup',
+      'changeGroupPassword',
+      'changeAdminPassphrase',
+      'addMemberAsAdmin',
+      'removeMemberAsAdmin',
+      'deleteGroupAsAdmin'
+    ]);
+    groupService.getGroup.and.returnValue(of(group));
+    groupService.verifyAdmin.and.returnValue(of(undefined));
+    groupService.changeGroupPassword.and.returnValue(of(undefined));
+    groupService.changeAdminPassphrase.and.returnValue(of(undefined));
+    groupService.removeMemberAsAdmin.and.returnValue(of(undefined));
+    groupService.deleteGroupAsAdmin.and.returnValue(of(undefined));
+
+    authService = {
+      claims: () => ({groupId: 7, groupName: 'MyGroup', exp: Math.floor(Date.now() / 1000) + 3600}),
+      adoptSession: jasmine.createSpy('adoptSession'),
+      logout: jasmine.createSpy('logout')
+    };
+    memberSessionService = {
+      activeMember$: of(null),
+      clearActiveMember: jasmine.createSpy('clearActiveMember')
+    };
+    router = jasmine.createSpyObj<Router>('Router', ['navigate']);
+    router.navigate.and.returnValue(Promise.resolve(true));
+
+    TestBed.configureTestingModule({
+      declarations: [AdminComponent],
+      imports: [ReactiveFormsModule],
+      providers: [
+        {provide: GroupService, useValue: groupService},
+        {provide: AuthService, useValue: authService},
+        {provide: MemberSessionService, useValue: memberSessionService},
+        {provide: Router, useValue: router}
+      ]
+    });
+
+    fixture = TestBed.createComponent(AdminComponent);
+    fixture.detectChanges();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  function query<T extends Element>(testId: string): T | null {
+    return fixture.nativeElement.querySelector(`[data-testid="${testId}"]`) as T | null;
+  }
+
+  function setInput(testId: string, value: string): void {
+    const input = query<HTMLInputElement>(testId);
+    expect(input).not.toBeNull();
+    input!.value = value;
+    input!.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+  }
+
+  function chooseActor(memberId: number): void {
+    const select = query<HTMLSelectElement>('admin-actor-select');
+    expect(select).not.toBeNull();
+    const option = Array.from(select!.options).find(item => item.textContent?.includes(memberId === 101 ? 'Alice' : 'Bob'));
+    expect(option).toBeDefined();
+    select!.value = option!.value;
+    select!.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+  }
+
+  function click(testId: string): void {
+    const button = query<HTMLButtonElement>(testId);
+    expect(button).not.toBeNull();
+    button!.click();
+    fixture.detectChanges();
+  }
+
+  function unlock(): void {
+    chooseActor(101);
+    setInput('admin-passphrase', 'admin456');
+    click('admin-unlock');
+  }
+
+  it('shows the lock state and no admin operations before unlock', () => {
+    expect(query('admin-lock')).not.toBeNull();
+    expect(query('admin-unlocked')).toBeNull();
+    expect(query('admin-actor-select')).not.toBeNull();
+    expect(query('admin-passphrase')).not.toBeNull();
+  });
+
+  it('submits the passphrase and acting member, then clears the visible secret', () => {
+    unlock();
+
+    expect(groupService.verifyAdmin).toHaveBeenCalledWith('MyGroup', {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101
+    });
+    expect(query('admin-lock')).toBeNull();
+    expect(query('admin-unlocked')).not.toBeNull();
+    expect(query<HTMLInputElement>('admin-passphrase')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('admin456');
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('locks explicitly and requires verification again after leaving the page', () => {
+    unlock();
+    expect(query('admin-unlocked')).not.toBeNull();
+
+    click('admin-lock-button');
+
+    expect(query('admin-lock')).not.toBeNull();
+    expect(query('admin-unlocked')).toBeNull();
+    expect(query<HTMLInputElement>('admin-passphrase')?.value).toBe('');
+
+    fixture.destroy();
+    fixture = TestBed.createComponent(AdminComponent);
+    fixture.detectChanges();
+
+    expect(query('admin-lock')).not.toBeNull();
+    expect(query('admin-unlocked')).toBeNull();
+  });
+
+  it('keeps the page locked and shows inline feedback for a wrong passphrase', () => {
+    groupService.verifyAdmin.and.returnValue(throwError(() => new HttpErrorResponse({
+      status: 403,
+      error: 'Incorrect admin passphrase'
+    })));
+
+    unlock();
+
+    expect(query('admin-unlocked')).toBeNull();
+    expect(query('admin-status')?.textContent).toContain('Incorrect admin passphrase');
+  });
+
+  it('renames the group, adopts the fresh session, and refreshes the displayed name', () => {
+    const response: LoginResponse = {token: 'new-token', groupId: 7, groupName: 'RenamedGroup'};
+    groupService.renameGroup.and.returnValue(of(response));
+    groupService.getGroup.and.returnValue(of({...group, name: 'RenamedGroup'}));
+    unlock();
+
+    setInput('admin-new-name', 'RenamedGroup');
+    click('admin-rename');
+
+    expect(groupService.renameGroup).toHaveBeenCalledWith('MyGroup', {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101,
+      newName: 'RenamedGroup'
+    });
+    expect(authService.adoptSession).toHaveBeenCalledWith(response);
+    expect(query('admin-group-name')?.textContent).toContain('RenamedGroup');
+  });
+
+  it('changes the group password with the cached admin credentials', () => {
+    unlock();
+
+    setInput('admin-new-password', 'newpass123');
+    click('admin-change-password');
+
+    expect(groupService.changeGroupPassword).toHaveBeenCalledWith('MyGroup', {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101,
+      newPassword: 'newpass123'
+    });
+    expect(query('admin-status')?.textContent).toContain('Group password changed');
+  });
+
+  it('changes the admin passphrase and locks again with the new passphrase required', () => {
+    unlock();
+
+    setInput('admin-new-passphrase', 'newadmin123');
+    click('admin-change-passphrase');
+
+    expect(groupService.changeAdminPassphrase).toHaveBeenCalledWith('MyGroup', {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101,
+      newAdminPassphrase: 'newadmin123'
+    });
+    expect(query('admin-lock')).not.toBeNull();
+    expect(query('admin-unlocked')).toBeNull();
+    expect(query('admin-status')?.textContent).toContain('Unlock again');
+  });
+
+  it('adds members and reloads the roster', () => {
+    const created: GroupMember = {
+      id: 103,
+      groupId: 7,
+      displayName: 'Cara',
+      avatar: 'default',
+      createdAt: '2026-12-01T00:00:00'
+    };
+    groupService.addMemberAsAdmin.and.returnValue(of(created));
+    unlock();
+    const loadsBeforeAdd = groupService.getGroup.calls.count();
+
+    setInput('admin-new-member', 'Cara');
+    click('admin-add-member');
+
+    expect(groupService.addMemberAsAdmin).toHaveBeenCalledWith('MyGroup', {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101,
+      displayName: 'Cara'
+    });
+    expect(groupService.getGroup.calls.count()).toBeGreaterThan(loadsBeforeAdd);
+  });
+
+  it('shows duplicate member errors inline', () => {
+    groupService.addMemberAsAdmin.and.returnValue(throwError(() => new HttpErrorResponse({
+      status: 400,
+      error: 'Member names must be unique'
+    })));
+    unlock();
+
+    setInput('admin-new-member', 'Alice');
+    click('admin-add-member');
+
+    expect(query('admin-status')?.textContent).toContain('Member names must be unique');
+  });
+
+  it('removes other members but disables removal of the acting member', () => {
+    unlock();
+    const loadsBeforeRemove = groupService.getGroup.calls.count();
+
+    const selfButton = query<HTMLButtonElement>('admin-remove-member-101');
+    const otherButton = query<HTMLButtonElement>('admin-remove-member-102');
+    expect(selfButton?.disabled).toBeTrue();
+    expect(selfButton?.textContent).toContain('Acting member');
+    expect(otherButton?.disabled).toBeFalse();
+
+    click('admin-remove-member-102');
+
+    expect(groupService.removeMemberAsAdmin).toHaveBeenCalledWith('MyGroup', 102, {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101
+    });
+    expect(groupService.getGroup.calls.count()).toBeGreaterThan(loadsBeforeRemove);
+  });
+
+  it('requires the exact group name before deleting and then logs out', () => {
+    groupService.deleteGroupAsAdmin.and.returnValue(of(undefined));
+    unlock();
+    click('admin-delete-group');
+
+    expect(query('admin-delete-confirmation')).not.toBeNull();
+    setInput('admin-delete-confirmation-name', 'WrongName');
+    click('admin-confirm-delete');
+    expect(groupService.deleteGroupAsAdmin).not.toHaveBeenCalled();
+    expect(query('admin-status')?.textContent).toContain('Type the group name exactly');
+
+    setInput('admin-delete-confirmation-name', 'MyGroup');
+    click('admin-confirm-delete');
+
+    expect(groupService.deleteGroupAsAdmin).toHaveBeenCalledWith('MyGroup', {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101
+    });
+    expect(authService.logout).toHaveBeenCalled();
+    expect(memberSessionService.clearActiveMember).toHaveBeenCalled();
+    expect(router.navigate).toHaveBeenCalledWith(['']);
+  });
+
+  it('cancels deletion without ending the session', () => {
+    unlock();
+
+    click('admin-delete-group');
+    expect(query('admin-delete-confirmation')).not.toBeNull();
+
+    click('admin-cancel-delete');
+
+    expect(query('admin-delete-confirmation')).toBeNull();
+    expect(groupService.deleteGroupAsAdmin).not.toHaveBeenCalled();
+    expect(authService.logout).not.toHaveBeenCalled();
+    expect(memberSessionService.clearActiveMember).not.toHaveBeenCalled();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('shows backend conflict messages inline for member removal', () => {
+    unlock();
+    groupService.removeMemberAsAdmin.and.returnValue(throwError(() => new HttpErrorResponse({
+      status: 409,
+      error: 'Member cannot be removed while they have events'
+    })));
+
+    click('admin-remove-member-102');
+
+    expect(query('admin-status')?.textContent).toContain('Member cannot be removed while they have events');
+  });
+});

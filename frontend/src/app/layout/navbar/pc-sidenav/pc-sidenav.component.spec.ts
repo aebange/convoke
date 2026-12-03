@@ -29,4 +29,12 @@ describe('PcSidenavComponent', () => {
     expect(link.getAttribute('href')).toBe('/page/42/history');
     expect(link.textContent).toContain('History');
   });
+
+  it('links to the current group admin page', () => {
+    const link = fixture.nativeElement.querySelector('[data-testid="desktop-admin-link"]') as HTMLAnchorElement;
+
+    expect(link).not.toBeNull();
+    expect(link.getAttribute('href')).toBe('/page/42/admin');
+    expect(link.textContent).toContain('Admin');
+  });
 });

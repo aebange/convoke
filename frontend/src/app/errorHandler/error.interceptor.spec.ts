@@ -121,4 +121,21 @@ describe('ErrorInterceptor', () => {
 
     expect(errorService.addError).not.toHaveBeenCalled();
   });
+
+  it('keeps admin errors inline and rethrows for the Admin page', () => {
+    const adminUrl = `${environment.baseUrl}/api/groups/MyGroup/admin/password`;
+    let caught: HttpErrorResponse | undefined;
+
+    http.put(adminUrl, {}).subscribe({error: (error: HttpErrorResponse) => {
+      caught = error;
+    }});
+
+    httpMock.expectOne(adminUrl).flush(
+      'Incorrect admin passphrase',
+      {status: 403, statusText: 'Forbidden'}
+    );
+
+    expect(caught?.status).toBe(403);
+    expect(errorService.addError).not.toHaveBeenCalled();
+  });
 });

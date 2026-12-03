@@ -31,6 +31,11 @@ export class MobileTopnavComponent {
     this.isMenuOpen = false;
   }
 
+  public openAdmin(): void {
+    this.closeMenu();
+    this.router.navigate(['/page', this.authService.groupId(), 'admin']);
+  }
+
   public logout(): void {
     this.closeMenu();
     this.authService.logout();
