@@ -1,16 +1,54 @@
+import {HttpClientTestingModule} from '@angular/common/http/testing';
+import {HttpClient} from '@angular/common/http';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {Router} from '@angular/router';
+import {AuthService} from '../../../services/auth.service';
 import {MobileTopnavComponent} from './mobile-topnav.component';
+
+const TOKEN_KEY = 'convoke.jwt';
+const GROUP_ID = 7;
+const GROUP_NAME = 'Test Group';
+
+function createSyntheticToken(): string {
+  const payload = btoa(JSON.stringify({
+    sub: 'Test Member',
+    groupId: GROUP_ID,
+    groupName: GROUP_NAME,
+    exp: Math.floor(Date.now() / 1000) + 3600
+  }))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+
+  return `test-header.${payload}.test-signature`;
+}
 
 describe('MobileTopnavComponent', () => {
   let fixture: ComponentFixture<MobileTopnavComponent>;
+  let authService: AuthService;
+  let router: jasmine.SpyObj<Router>;
+  let token: string;
 
   beforeEach(async () => {
+    token = createSyntheticToken();
+    localStorage.setItem(TOKEN_KEY, token);
+
+    router = jasmine.createSpyObj<Router>('Router', ['navigate']);
+    router.navigate.and.returnValue(Promise.resolve(true));
+
     await TestBed.configureTestingModule({
-      declarations: [MobileTopnavComponent]
+      declarations: [MobileTopnavComponent],
+      imports: [HttpClientTestingModule],
+      providers: [{provide: Router, useValue: router}]
     }).compileComponents();
 
+    authService = TestBed.inject(AuthService);
     fixture = TestBed.createComponent(MobileTopnavComponent);
     fixture.detectChanges();
+  });
+
+  afterEach(() => {
+    localStorage.removeItem(TOKEN_KEY);
   });
 
   function trigger(): HTMLButtonElement {
@@ -28,6 +66,11 @@ describe('MobileTopnavComponent', () => {
   function click(element: HTMLElement): void {
     element.click();
     fixture.detectChanges();
+  }
+
+  function logout(): void {
+    click(trigger());
+    click(logoutButton());
   }
 
   it('starts with an accessible collapsed menu trigger', () => {
@@ -132,5 +175,57 @@ describe('MobileTopnavComponent', () => {
     expect(button.textContent).toContain('Log out');
     expect(button.querySelector('i')?.getAttribute('aria-hidden')).toBe('true');
     expect(trigger().querySelector('i')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('logs out, clears auth state, and navigates after authentication is reset', () => {
+    expect(authService.getToken()).toBe(token);
+    expect(authService.isAuthenticated()).toBeTrue();
+    expect(authService.groupId()).toBe(GROUP_ID);
+
+    router.navigate.and.callFake(() => {
+      expect(authService.isAuthenticated()).toBeFalse();
+      expect(authService.groupId()).toBeNull();
+      return Promise.resolve(true);
+    });
+
+    logout();
+
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(authService.getToken()).toBeNull();
+    expect(authService.isAuthenticated()).toBeFalse();
+    expect(authService.groupId()).toBeNull();
+    expect(router.navigate).toHaveBeenCalledTimes(1);
+    expect(router.navigate).toHaveBeenCalledWith(['']);
+    expect(menu().hidden).toBeTrue();
+  });
+
+  it('cannot rehydrate the logged-out group session', () => {
+    const hydratedAuthService = new AuthService(TestBed.inject(HttpClient));
+    expect(hydratedAuthService.getToken()).toBe(token);
+    expect(hydratedAuthService.isAuthenticated()).toBeTrue();
+    expect(hydratedAuthService.groupId()).toBe(GROUP_ID);
+
+    logout();
+
+    const freshAuthService = new AuthService(TestBed.inject(HttpClient));
+
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(freshAuthService.getToken()).toBeNull();
+    expect(freshAuthService.isAuthenticated()).toBeFalse();
+    expect(freshAuthService.groupId()).toBeNull();
+  });
+
+  it('does not log secrets during logout', () => {
+    const consoleLog = spyOn(console, 'log');
+    const consoleInfo = spyOn(console, 'info');
+    const consoleWarn = spyOn(console, 'warn');
+    const consoleError = spyOn(console, 'error');
+    const consoleDebug = spyOn(console, 'debug');
+
+    logout();
+
+    [consoleLog, consoleInfo, consoleWarn, consoleError, consoleDebug]
+      .forEach(spy => expect(spy).not.toHaveBeenCalled());
+    expect(fixture.nativeElement.textContent).not.toContain(token);
   });
 });

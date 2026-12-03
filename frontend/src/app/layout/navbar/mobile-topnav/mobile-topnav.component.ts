@@ -1,4 +1,6 @@
 import {Component, ElementRef, HostListener, ViewChild} from '@angular/core';
+import {Router} from '@angular/router';
+import {AuthService} from '../../../services/auth.service';
 
 @Component({
   selector: 'app-mobile-topnav',
@@ -15,12 +17,24 @@ export class MobileTopnavComponent {
 
   public isMenuOpen = false;
 
+  public constructor(
+    private authService: AuthService,
+    private router: Router
+  ) {
+  }
+
   public toggleMenu(): void {
     this.isMenuOpen = !this.isMenuOpen;
   }
 
   public closeMenu(): void {
     this.isMenuOpen = false;
+  }
+
+  public logout(): void {
+    this.closeMenu();
+    this.authService.logout();
+    this.router.navigate(['']);
   }
 
   @HostListener('document:keydown.escape')
