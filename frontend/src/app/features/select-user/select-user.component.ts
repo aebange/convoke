@@ -43,7 +43,7 @@ export class SelectUserComponent implements OnDestroy {
 
   public readonly memberNameControl = new FormControl('', {
     nonNullable: true,
-    validators: [Validators.required, Validators.maxLength(50)]
+    validators: [Validators.required, Validators.maxLength(50), Validators.pattern(/\S/)]
   });
 
   public readonly rosterState$: Observable<RosterState>;
@@ -202,7 +202,9 @@ export class SelectUserComponent implements OnDestroy {
   private commitCandidate(candidate: SelectionCandidate): Observable<CommitState> {
     const groupId = this.authService.groupId();
     if (groupId === null) {
-      return of({submitting: false, error: 'Unable to continue right now.'});
+      return of({submitting: false, error: 'Unable to continue right now.'}).pipe(
+        finalize(() => this.commitInFlight = false)
+      );
     }
 
     if (candidate.kind === 'existing') {
@@ -217,7 +219,9 @@ export class SelectUserComponent implements OnDestroy {
 
     const groupName = this.authService.claims()?.groupName;
     if (!groupName) {
-      return of({submitting: false, error: 'Unable to add member right now.'});
+      return of({submitting: false, error: 'Unable to add member right now.'}).pipe(
+        finalize(() => this.commitInFlight = false)
+      );
     }
 
     return this.groupService.createMember(groupName, {displayName: candidate.displayName}).pipe(

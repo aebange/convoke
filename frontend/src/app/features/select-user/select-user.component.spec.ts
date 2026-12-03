@@ -393,6 +393,19 @@ describe('SelectUserComponent', () => {
     expect(router.navigate).not.toHaveBeenCalled();
   });
 
+  it('shows a validation message when submitting a whitespace-only name', () => {
+    render();
+
+    click('select-user-add-member');
+    typeMemberName('   ');
+    click('create-member-submit');
+
+    const error = fixture.nativeElement.querySelector('[data-testid="create-member-name-error"]');
+    expect(error.textContent).toContain('Enter a member name.');
+    expect(createMember).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]')).toBeNull();
+  });
+
   it('shows a validation message when submitting an empty name', () => {
     render();
 
