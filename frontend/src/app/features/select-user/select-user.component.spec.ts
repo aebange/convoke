@@ -10,8 +10,8 @@ import {PcSelectUserComponent} from './pc-select-user/pc-select-user.component';
 import {PaginationPipe} from '../../pipes/pagination.pipe';
 import {GroupService} from '../../services/group.service';
 import {AuthService} from '../../services/auth.service';
-import {MemberSessionService} from '../../services/member-session.service';
-import {GroupDetail, GroupMember} from '../../models/groups/group.models';
+import {MemberSessionService, MEMBER_KEY} from '../../services/member-session.service';
+import {ActiveMember, GroupDetail, GroupMember} from '../../models/groups/group.models';
 
 describe('SelectUserComponent', () => {
   const originalWidth = window.innerWidth;
@@ -48,6 +48,7 @@ describe('SelectUserComponent', () => {
   }
 
   beforeEach(async () => {
+    localStorage.clear();
     window.innerWidth = 1280;
     getGroup = jasmine.createSpy('getGroup').and.returnValue(of(groupDetail([zoe, sam])));
     createMember = jasmine.createSpy('createMember').and.returnValue(of(sam));
@@ -80,6 +81,7 @@ describe('SelectUserComponent', () => {
   });
 
   afterEach(() => {
+    localStorage.clear();
     window.innerWidth = originalWidth;
   });
 
@@ -242,9 +244,31 @@ describe('SelectUserComponent', () => {
 
     expect(createMember).not.toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events']);
-    const activeMembers: Array<GroupMember | null> = [];
+    const activeMembers: Array<ActiveMember | null> = [];
     memberSessionService.activeMember$.subscribe(member => activeMembers.push(member));
-    expect(activeMembers[activeMembers.length - 1]).toEqual(zoe);
+    expect(activeMembers[activeMembers.length - 1]).toEqual({
+      id: zoe.id,
+      groupId: zoe.groupId,
+      displayName: zoe.displayName
+    });
+  });
+
+  it('stores the selected member id and display name after Continue', async () => {
+    render();
+
+    const memberCards = fixture.nativeElement.querySelectorAll('[data-testid="select-user-member"]');
+    (memberCards[0] as HTMLElement).click();
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('[data-testid="select-user-confirm"]') as HTMLElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const raw = localStorage.getItem(MEMBER_KEY);
+    expect(raw).not.toBeNull();
+    const stored = JSON.parse(raw as string);
+    expect(stored.id).toBe(zoe.id);
+    expect(stored.groupId).toBe(zoe.groupId);
+    expect(stored.displayName).toBe('Zoe');
   });
 
   it('commits a draft on Continue, activates it, refreshes, and navigates', async () => {
@@ -268,9 +292,13 @@ describe('SelectUserComponent', () => {
     expect(createMember.calls.count()).toBe(1);
     expect(getGroup.calls.count()).toBe(2);
     expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events']);
-    const activeMembers: Array<GroupMember | null> = [];
+    const activeMembers: Array<ActiveMember | null> = [];
     memberSessionService.activeMember$.subscribe(member => activeMembers.push(member));
-    expect(activeMembers[activeMembers.length - 1]).toEqual(sam);
+    expect(activeMembers[activeMembers.length - 1]).toEqual({
+      id: sam.id,
+      groupId: sam.groupId,
+      displayName: sam.displayName
+    });
   });
 
   it('ignores selection changes while a commit is in flight', async () => {
@@ -300,9 +328,13 @@ describe('SelectUserComponent', () => {
     fixture.detectChanges();
 
     expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events']);
-    const activeMembers: Array<GroupMember | null> = [];
+    const activeMembers: Array<ActiveMember | null> = [];
     memberSessionService.activeMember$.subscribe(member => activeMembers.push(member));
-    expect(activeMembers[activeMembers.length - 1]).toEqual(sam);
+    expect(activeMembers[activeMembers.length - 1]).toEqual({
+      id: sam.id,
+      groupId: sam.groupId,
+      displayName: sam.displayName
+    });
   });
 
   it('shows a generic server error and retries the preserved draft', async () => {

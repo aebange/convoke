@@ -3,6 +3,7 @@ import {HttpClient} from '@angular/common/http';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {Router} from '@angular/router';
 import {AuthService} from '../../../services/auth.service';
+import {MemberSessionService} from '../../../services/member-session.service';
 import {MobileTopnavComponent} from './mobile-topnav.component';
 
 const TOKEN_KEY = 'convoke.jwt';
@@ -212,14 +213,14 @@ describe('MobileTopnavComponent', () => {
   });
 
   it('cannot rehydrate the logged-out group session', () => {
-    const hydratedAuthService = new AuthService(TestBed.inject(HttpClient));
+    const hydratedAuthService = new AuthService(TestBed.inject(HttpClient), TestBed.inject(MemberSessionService));
     expect(hydratedAuthService.getToken()).toBe(token);
     expect(hydratedAuthService.isAuthenticated()).toBeTrue();
     expect(hydratedAuthService.groupId()).toBe(GROUP_ID);
 
     logout();
 
-    const freshAuthService = new AuthService(TestBed.inject(HttpClient));
+    const freshAuthService = new AuthService(TestBed.inject(HttpClient), TestBed.inject(MemberSessionService));
 
     expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
     expect(freshAuthService.getToken()).toBeNull();

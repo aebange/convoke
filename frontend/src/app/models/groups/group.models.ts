@@ -38,6 +38,12 @@ export interface GroupMember {
   createdAt: string;
 }
 
+export interface ActiveMember {
+  id: number;
+  groupId: number;
+  displayName: string;
+}
+
 export interface GroupDetail {
   id: number;
   name: string;

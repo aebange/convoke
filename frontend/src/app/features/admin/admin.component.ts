@@ -16,6 +16,7 @@ import {Router} from '@angular/router';
 import {BehaviorSubject, combineLatest, Observable, of} from 'rxjs';
 import {catchError, distinctUntilChanged, map, shareReplay, startWith, switchMap} from 'rxjs/operators';
 import {
+  ActiveMember,
   AdminActionRequest,
   GroupDetail,
   GroupMember
@@ -44,7 +45,7 @@ interface AdminStatus {
 }
 
 interface AdminViewState extends RosterState {
-  activeMember: GroupMember | null;
+  activeMember: ActiveMember | null;
   unlocked: boolean;
   busy: boolean;
   status: AdminStatus | null;
@@ -90,7 +91,7 @@ export class AdminComponent implements OnDestroy {
 
   private currentGroupName: string | null;
   private cachedPassphrase: string | null = null;
-  private activeMemberSnapshot: GroupMember | null = null;
+  private activeMemberSnapshot: ActiveMember | null = null;
   private passphraseVerification: PassphraseVerification = 'idle';
   private readonly confirmationNameValidator = (control: AbstractControl): ValidationErrors | null => {
     if (control.value === null || control.value === undefined || control.value === '') {
@@ -641,7 +642,7 @@ export class AdminComponent implements OnDestroy {
     this.rosterReload$.next();
   }
 
-  private applyActiveMember(activeMember: GroupMember | null): void {
+  private applyActiveMember(activeMember: ActiveMember | null): void {
     this.activeMemberSnapshot = activeMember;
     if (activeMember !== null) {
       return;
@@ -660,7 +661,7 @@ export class AdminComponent implements OnDestroy {
   }
 
   private resolveActiveMember(roster: RosterState,
-                               sessionMember: GroupMember | null): GroupMember | null {
+                               sessionMember: ActiveMember | null): ActiveMember | null {
     if (sessionMember === null) {
       return null;
     }
