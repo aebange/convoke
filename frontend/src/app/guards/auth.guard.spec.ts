@@ -39,6 +39,7 @@ describe('auth guards', () => {
   const GROUP_ID = 7;
   const GROUP_NAME = 'MyGroup';
   const rosterUrl = `${environment.baseUrl}/api/groups/${GROUP_NAME}`;
+  const sessionUrl = `${environment.baseUrl}/api/auth/session`;
 
   const zoe: ActiveMember = {id: 41, groupId: GROUP_ID, displayName: 'Zoe'};
 
@@ -116,12 +117,30 @@ describe('auth guards', () => {
     throw new Error('Expected a roster request.');
   }
 
-  async function navigate(url: string): Promise<void> {
-    await harness.navigateByUrl(url);
+  async function flushSessionIfRequested(status = 204): Promise<void> {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const matches = httpMock.match(sessionUrl);
+      if (matches.length > 0) {
+        if (status >= 400) {
+          matches[0].flush('', {status, statusText: 'Error'});
+        } else {
+          matches[0].flush(null, {status, statusText: 'No Content'});
+        }
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  }
+
+  async function navigate(url: string, sessionStatus = 204): Promise<void> {
+    const navigation = harness.navigateByUrl(url);
+    await flushSessionIfRequested(sessionStatus);
+    await navigation;
   }
 
   async function navigateWithRoster(url: string, group: GroupDetail | null, status = 200): Promise<void> {
     const navigation = harness.navigateByUrl(url);
+    await flushSessionIfRequested();
     const request = await waitForRosterRequest();
 
     if (status >= 400) {
@@ -277,5 +296,44 @@ describe('auth guards', () => {
     await navigate('/');
     await waitForUrl(`/page/select-user/${GROUP_ID}`);
     expect(router.url).toBe(`/page/select-user/${GROUP_ID}`);
+  });
+
+  it('keeps the token and proceeds when the session check succeeds', async () => {
+    const token = tokenFor();
+    localStorage.setItem(TOKEN_KEY, token);
+    await createHarness();
+
+    await navigate(`/page/select-user/${GROUP_ID}`);
+
+    await waitForUrl(`/page/select-user/${GROUP_ID}`);
+    expect(authService.getToken()).toBe(token);
+    expect(localStorage.getItem(TOKEN_KEY)).toBe(token);
+    expect(authService.isSessionChecked()).toBeTrue();
+  });
+
+  it('clears the token and returns to welcome when the session check is unauthorized', async () => {
+    localStorage.setItem(TOKEN_KEY, tokenFor());
+    localStorage.setItem(MEMBER_KEY, JSON.stringify(zoe));
+    await createHarness();
+
+    await navigate(`/page/select-user/${GROUP_ID}`, 401);
+
+    await waitForUrl('/');
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(MEMBER_KEY)).toBeNull();
+    expect(authService.getToken()).toBeNull();
+  });
+
+  it('checks the session only once per page load', async () => {
+    localStorage.setItem(TOKEN_KEY, tokenFor());
+    await createHarness();
+    const validateSpy = spyOn(authService, 'validateSession').and.callThrough();
+
+    await navigate(`/page/select-user/${GROUP_ID}`);
+    await navigate(`/page/select-user/${GROUP_ID}`);
+
+    expect(validateSpy).toHaveBeenCalledTimes(1);
+    httpMock.expectNone(sessionUrl);
+    expect(authService.isSessionChecked()).toBeTrue();
   });
 });

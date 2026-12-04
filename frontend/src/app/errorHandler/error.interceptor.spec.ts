@@ -12,6 +12,7 @@ describe('ErrorInterceptor', () => {
 
   const createUrl = `${environment.baseUrl}/api/groups/create`;
   const loginUrl = `${environment.baseUrl}/api/auth/login`;
+  const sessionUrl = `${environment.baseUrl}/api/auth/session`;
   const checkNameUrl = `${environment.baseUrl}/api/groups/check-name`;
   const historyUrl = `${environment.baseUrl}/api/groups/MyGroup/history`;
   const rosterUrl = `${environment.baseUrl}/api/groups/MyGroup`;
@@ -136,6 +137,14 @@ describe('ErrorInterceptor', () => {
     );
 
     expect(caught?.status).toBe(403);
+    expect(errorService.addError).not.toHaveBeenCalled();
+  });
+
+  it('keeps the session check error inline because the guard handles it', () => {
+    http.get(sessionUrl).subscribe({error: () => undefined});
+
+    httpMock.expectOne(sessionUrl).flush('', {status: 401, statusText: 'Unauthorized'});
+
     expect(errorService.addError).not.toHaveBeenCalled();
   });
 });

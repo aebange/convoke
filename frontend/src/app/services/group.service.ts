@@ -48,12 +48,12 @@ export class GroupService {
     return this.http.put<LoginResponse>(this.adminUrl(groupName, 'name'), request);
   }
 
-  public changeGroupPassword(groupName: string, request: ChangeGroupPasswordRequest): Observable<void> {
-    return this.http.put<void>(this.adminUrl(groupName, 'password'), request);
+  public changeGroupPassword(groupName: string, request: ChangeGroupPasswordRequest): Observable<LoginResponse> {
+    return this.http.put<LoginResponse>(this.adminUrl(groupName, 'password'), request);
   }
 
-  public changeAdminPassphrase(groupName: string, request: ChangeAdminPassphraseRequest): Observable<void> {
-    return this.http.put<void>(this.adminUrl(groupName, 'passphrase'), request);
+  public changeAdminPassphrase(groupName: string, request: ChangeAdminPassphraseRequest): Observable<LoginResponse> {
+    return this.http.put<LoginResponse>(this.adminUrl(groupName, 'passphrase'), request);
   }
 
   public addMemberAsAdmin(groupName: string, request: AdminCreateMemberRequest): Observable<GroupMember> {

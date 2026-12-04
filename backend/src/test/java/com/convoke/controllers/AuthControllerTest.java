@@ -14,6 +14,8 @@ import com.convoke.services.AuthService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
 import com.convoke.services.GroupService;
+import com.convoke.services.GroupSessionService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.Test;
@@ -27,6 +29,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.server.ResponseStatusException;
 
 import javax.crypto.SecretKey;
@@ -34,6 +37,7 @@ import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
@@ -56,12 +60,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AuthControllerTest {
 
     static final String SECRET = "3rs1PJDRvUbfiE69leG8gCWeTF1UL9BM/CRfKCIblfE=";
+    static final String SESSION_VERSION = "33333333-3333-3333-3333-333333333333";
 
     @Autowired
     private MockMvc mockMvc;
 
     @Autowired
     private JwtService jwtService;
+
+    @Autowired
+    private ObjectMapper objectMapper;
 
     @MockitoBean
     private GroupDetailsService groupDetailsService;
@@ -70,7 +78,18 @@ class AuthControllerTest {
     private GroupService groupService;
 
     @MockitoBean
+    private GroupSessionService groupSessionService;
+
+    @MockitoBean
     private ExceptionService exceptionService;
+
+    @org.junit.jupiter.api.BeforeEach
+    void allowCurrentSessions() {
+        org.mockito.Mockito.lenient()
+                .when(groupSessionService.isCurrent(org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(true);
+    }
 
     // ------------------------------------------------------------------ login
 
@@ -78,22 +97,26 @@ class AuthControllerTest {
     void loginReturnsTokenForValidCredentials() throws Exception {
         String hash = new BCryptPasswordEncoder().encode("secret123");
         when(groupDetailsService.loadUserByUsername("mygroup"))
-                .thenReturn(new GroupPrincipal(7, "MyGroup", hash));
+                .thenReturn(new GroupPrincipal(7, "MyGroup", hash, SESSION_VERSION));
 
-        mockMvc.perform(post("/api/auth/login")
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"groupName\":\"mygroup\",\"password\":\"secret123\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").isNotEmpty())
                 .andExpect(jsonPath("$.groupId").value(7))
-                .andExpect(jsonPath("$.groupName").value("MyGroup"));
+                .andExpect(jsonPath("$.groupName").value("MyGroup"))
+                .andReturn();
+
+        String token = objectMapper.readTree(result.getResponse().getContentAsString()).get("token").asText();
+        assertEquals(SESSION_VERSION, jwtService.parse(token).get("sv", String.class));
     }
 
     @Test
     void loginReturns401ForWrongPassword() throws Exception {
         String hash = new BCryptPasswordEncoder().encode("secret123");
         when(groupDetailsService.loadUserByUsername("mygroup"))
-                .thenReturn(new GroupPrincipal(7, "MyGroup", hash));
+                .thenReturn(new GroupPrincipal(7, "MyGroup", hash, SESSION_VERSION));
 
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -157,7 +180,7 @@ class AuthControllerTest {
         when(groupService.getGroup("MyGroup", 7)).thenReturn(detail);
 
         mockMvc.perform(get("/api/groups/MyGroup")
-                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup")))
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(7))
                 .andExpect(jsonPath("$.name").value("MyGroup"))
@@ -183,7 +206,7 @@ class AuthControllerTest {
                 .thenReturn(created);
 
         mockMvc.perform(post("/api/groups/MyGroup/members")
-                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup"))
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"displayName\":\"Dana\"}"))
                 .andExpect(status().isCreated())
@@ -210,7 +233,7 @@ class AuthControllerTest {
                 .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
 
         mockMvc.perform(post("/api/groups/OtherGroup/members")
-                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup"))
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"displayName\":\"Dana\"}"))
                 .andExpect(status().isNotFound())
@@ -224,7 +247,7 @@ class AuthControllerTest {
                 .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
 
         mockMvc.perform(get("/api/groups/OtherGroup")
-                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup")))
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION)))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string("Group not found"))
                 .andExpect(content().string(not(containsString("OtherGroup"))));
@@ -235,7 +258,7 @@ class AuthControllerTest {
     @Test
     void groupListingIsNoLongerAvailable() throws Exception {
         mockMvc.perform(get("/api/groups")
-                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup")))
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION)))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string(not(containsString("MyGroup"))))
                 .andExpect(content().string(not(containsString("7"))));

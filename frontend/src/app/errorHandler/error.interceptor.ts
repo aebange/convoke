@@ -43,6 +43,7 @@ export class ErrorInterceptor implements HttpInterceptor {
       const isGroupMemberCreation = /\/api\/groups\/[^/]+\/members$/.test(requestPath);
       const isAdminRequest = /\/api\/groups\/[^/]+\/admin(?:\/|$)/.test(requestPath);
       const handledInline = requestUrl.includes('/api/auth/login')
+        || requestUrl.includes('/api/auth/session')
         || requestUrl.includes('/api/groups/check-name')
         || requestUrl.includes('/api/groups/create')
         || (requestPath.includes('/api/groups/') && requestPath.endsWith('/history'))

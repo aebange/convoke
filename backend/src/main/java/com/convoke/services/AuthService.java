@@ -40,7 +40,7 @@ public class AuthService {
         }
 
         GroupPrincipal principal = (GroupPrincipal) authentication.getPrincipal();
-        String token = jwtService.issue(principal.getId(), principal.getName());
+        String token = jwtService.issue(principal.getId(), principal.getName(), principal.getSessionVersion());
 
         LoginResponseDTO response = new LoginResponseDTO();
         response.setToken(token);

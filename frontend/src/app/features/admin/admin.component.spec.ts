@@ -8,7 +8,7 @@ import {Router} from '@angular/router';
 import {BehaviorSubject, Observable, of, Subject, throwError} from 'rxjs';
 import {AdminComponent} from './admin.component';
 import {ActiveMember, GroupDetail, GroupMember} from '../../models/groups/group.models';
-import {AuthService, LoginResponse} from '../../services/auth.service';
+import {AuthService, LoginResponse, TOKEN_KEY} from '../../services/auth.service';
 import {GroupService} from '../../services/group.service';
 import {MemberSessionService} from '../../services/member-session.service';
 
@@ -47,6 +47,8 @@ describe('AdminComponent', () => {
     createdAt: '2026-12-01T00:00:00',
     members: [actor, otherMember]
   };
+  const passwordResponse: LoginResponse = {token: 'password-token', groupId: 7, groupName: 'MyGroup'};
+  const passphraseResponse: LoginResponse = {token: 'passphrase-token', groupId: 7, groupName: 'MyGroup'};
 
   beforeEach(() => {
     localStorage.clear();
@@ -62,14 +64,16 @@ describe('AdminComponent', () => {
     ]);
     groupService.getGroup.and.returnValue(of(group));
     groupService.verifyAdmin.and.returnValue(of(undefined));
-    groupService.changeGroupPassword.and.returnValue(of(undefined));
-    groupService.changeAdminPassphrase.and.returnValue(of(undefined));
+    groupService.changeGroupPassword.and.returnValue(of(passwordResponse));
+    groupService.changeAdminPassphrase.and.returnValue(of(passphraseResponse));
     groupService.removeMemberAsAdmin.and.returnValue(of(undefined));
     groupService.deleteGroupAsAdmin.and.returnValue(of(undefined));
 
     authService = {
       claims: () => ({groupId: 7, groupName: 'MyGroup', exp: Math.floor(Date.now() / 1000) + 3600}),
-      adoptSession: jasmine.createSpy('adoptSession'),
+      adoptSession: jasmine.createSpy('adoptSession').and.callFake((response: LoginResponse) => {
+        localStorage.setItem(TOKEN_KEY, response.token);
+      }),
       logout: jasmine.createSpy('logout')
     };
     activeMemberSubject = new BehaviorSubject<ActiveMember | null>(actor);
@@ -307,6 +311,8 @@ describe('AdminComponent', () => {
       actorMemberId: 101,
       newPassword: 'newpass123'
     });
+    expect(authService.adoptSession).toHaveBeenCalledWith(passwordResponse);
+    expect(localStorage.getItem(TOKEN_KEY)).toBe(passwordResponse.token);
     expect(query('admin-status')?.textContent).toContain('Group password changed');
   });
 
@@ -321,6 +327,8 @@ describe('AdminComponent', () => {
       actorMemberId: 101,
       newAdminPassphrase: 'newadmin123'
     });
+    expect(authService.adoptSession).toHaveBeenCalledWith(passphraseResponse);
+    expect(localStorage.getItem(TOKEN_KEY)).toBe(passphraseResponse.token);
     expect(query('admin-lock')).not.toBeNull();
     expect(query('admin-unlocked')).toBeNull();
     expect(query('admin-status')?.textContent).toContain('Unlock again');

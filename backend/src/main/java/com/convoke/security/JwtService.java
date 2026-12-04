@@ -27,13 +27,14 @@ public class JwtService {
         this.expirationMillis = TimeUnit.DAYS.toMillis(expirationDays);
     }
 
-    public String issue(int groupId, String groupName) {
+    public String issue(int groupId, String groupName, String sessionVersion) {
         Date now = new Date();
 
         return Jwts.builder()
                 .subject(String.valueOf(groupId))
                 .claim("groupId", groupId)
                 .claim("groupName", groupName)
+                .claim("sv", sessionVersion)
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + expirationMillis))
                 .signWith(key)
@@ -51,11 +52,12 @@ public class JwtService {
     public GroupPrincipal toPrincipal(Claims claims) {
         Number groupId = claims.get("groupId", Number.class);
         String groupName = claims.get("groupName", String.class);
+        String sessionVersion = claims.get("sv", String.class);
 
-        if (groupId == null || groupName == null) {
+        if (groupId == null || groupName == null || sessionVersion == null || sessionVersion.isBlank()) {
             throw new IllegalArgumentException("Token is missing required claims");
         }
 
-        return new GroupPrincipal(groupId.intValue(), groupName, null);
+        return new GroupPrincipal(groupId.intValue(), groupName, null, sessionVersion);
     }
 }

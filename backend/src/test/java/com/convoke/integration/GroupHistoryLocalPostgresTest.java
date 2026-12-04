@@ -153,7 +153,7 @@ class GroupHistoryLocalPostgresTest {
                 groupHistoryService.record(
                         group.groupId(), bobMemberId, GroupHistoryAction.MEMBER_ADDED, "Added Bob"));
 
-        String token = jwtService.issue(group.groupId(), group.groupName());
+        String token = tokenFor(group.groupId(), group.groupName());
         MvcResult result = mockMvc.perform(get("/api/groups/{name}/history",
                         group.groupName().toLowerCase(Locale.ROOT))
                         .header("Authorization", "Bearer " + token))
@@ -188,7 +188,7 @@ class GroupHistoryLocalPostgresTest {
                 groupHistoryService.record(
                         groupB.groupId(), groupB.memberId(), GroupHistoryAction.MEMBER_ADDED, "Added Bob"));
 
-        String tokenA = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String tokenA = tokenFor(groupA.groupId(), groupA.groupName());
 
         MvcResult crossGroup = mockMvc.perform(get("/api/groups/{name}/history", groupB.groupName())
                         .header("Authorization", "Bearer " + tokenA))
@@ -330,6 +330,15 @@ class GroupHistoryLocalPostgresTest {
                 new MapSqlParameterSource("groupId", groupId),
                 Integer.class);
         return count != null ? count : 0;
+    }
+
+
+    private String tokenFor(int groupId, String groupName) {
+        String sessionVersion = namedParameterJdbcTemplate.queryForObject(
+                "SELECT session_version::text FROM groups WHERE id = :groupId",
+                new MapSqlParameterSource("groupId", groupId),
+                String.class);
+        return jwtService.issue(groupId, groupName, sessionVersion);
     }
 
     private static String databaseNameFromUrl(String url) {

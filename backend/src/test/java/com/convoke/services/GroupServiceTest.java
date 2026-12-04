@@ -400,25 +400,32 @@ class GroupServiceTest {
                 contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
                 .thenReturn(1);
         SqlRowSet noConflict = emptyRowSet();
+        SqlRowSet renamedSession = sessionRow(9, "NewGroup", "new-session-version");
         when(namedParameterJdbcTemplate.queryForRowSet(
-                argThat(sql -> sql.contains("lower(name) = lower(:name)")
+                argThat(sql -> sql != null && sql.contains("lower(name) = lower(:name)")
                         && !sql.contains("admin_passphrase_hash")),
                 any(SqlParameterSource.class)))
                 .thenReturn(noConflict);
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                argThat(sql -> sql != null && sql.contains("UPDATE groups") && sql.contains("session_version")),
+                any(SqlParameterSource.class)))
+                .thenReturn(renamedSession);
 
         RenameGroupDTO dto = new RenameGroupDTO();
         dto.setActorMemberId(101);
         dto.setAdminPassphrase("admin456");
         dto.setNewName("  NewGroup  ");
 
-        GetGroupDTO result = groupService.renameGroup("MyGroup", 9, dto);
+        GroupSession result = groupService.renameGroup("MyGroup", 9, dto);
 
-        assertEquals(9, result.getId());
-        assertEquals("NewGroup", result.getName());
+        assertEquals(9, result.id());
+        assertEquals("NewGroup", result.name());
+        assertEquals("new-session-version", result.sessionVersion());
 
         ArgumentCaptor<SqlParameterSource> updateParams = ArgumentCaptor.forClass(SqlParameterSource.class);
-        verify(namedParameterJdbcTemplate).update(
-                argThat(sql -> sql.contains("UPDATE groups") && sql.contains("SET name")),
+        verify(namedParameterJdbcTemplate).queryForRowSet(
+                argThat(sql -> sql != null && sql.contains("UPDATE groups") && sql.contains("SET name")
+                        && sql.contains("session_version = gen_random_uuid()")),
                 updateParams.capture());
         assertEquals("NewGroup", updateParams.getValue().getValue("newName"));
         assertEquals(9, updateParams.getValue().getValue("groupId"));
@@ -439,7 +446,7 @@ class GroupServiceTest {
                 .thenReturn(1);
         SqlRowSet conflict = rowWithNextTrue();
         when(namedParameterJdbcTemplate.queryForRowSet(
-                argThat(sql -> sql.contains("lower(name) = lower(:name)")
+                argThat(sql -> sql != null && sql.contains("lower(name) = lower(:name)")
                         && !sql.contains("admin_passphrase_hash")),
                 any(SqlParameterSource.class)))
                 .thenReturn(conflict);
@@ -453,6 +460,8 @@ class GroupServiceTest {
                 () -> groupService.renameGroup("MyGroup", 9, dto));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(namedParameterJdbcTemplate, never()).queryForRowSet(
+                contains("UPDATE groups"), any(SqlParameterSource.class));
         verify(namedParameterJdbcTemplate, never()).update(contains("UPDATE groups"), any(SqlParameterSource.class));
         verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
     }
@@ -469,17 +478,24 @@ class GroupServiceTest {
         when(namedParameterJdbcTemplate.queryForObject(
                 contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
                 .thenReturn(1);
+        SqlRowSet changedSession = sessionRow(9, "MyGroup", "new-password-version");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                argThat(sql -> sql != null && sql.contains("UPDATE groups") && sql.contains("SET password_hash")),
+                any(SqlParameterSource.class)))
+                .thenReturn(changedSession);
 
         ChangeGroupPasswordDTO dto = new ChangeGroupPasswordDTO();
         dto.setActorMemberId(101);
         dto.setAdminPassphrase("admin456");
         dto.setNewPassword("newpass123");
 
-        groupService.changeGroupPassword("MyGroup", 9, dto);
+        GroupSession result = groupService.changeGroupPassword("MyGroup", 9, dto);
+        assertEquals("new-password-version", result.sessionVersion());
 
         ArgumentCaptor<SqlParameterSource> updateParams = ArgumentCaptor.forClass(SqlParameterSource.class);
-        verify(namedParameterJdbcTemplate).update(
-                argThat(sql -> sql.contains("UPDATE groups") && sql.contains("SET password_hash")),
+        verify(namedParameterJdbcTemplate).queryForRowSet(
+                argThat(sql -> sql != null && sql.contains("UPDATE groups") && sql.contains("SET password_hash")
+                        && sql.contains("session_version = gen_random_uuid()")),
                 updateParams.capture());
         assertEquals("$2a$newGroupHash", updateParams.getValue().getValue("passwordHash"));
         assertEquals(9, updateParams.getValue().getValue("groupId"));
@@ -508,6 +524,7 @@ class GroupServiceTest {
                 () -> groupService.changeGroupPassword("MyGroup", 9, dto));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(namedParameterJdbcTemplate, never()).queryForRowSet(contains("UPDATE groups"), any(SqlParameterSource.class));
         verify(namedParameterJdbcTemplate, never()).update(contains("UPDATE groups"), any(SqlParameterSource.class));
         verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
     }
@@ -524,17 +541,24 @@ class GroupServiceTest {
         when(namedParameterJdbcTemplate.queryForObject(
                 contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class)))
                 .thenReturn(1);
+        SqlRowSet changedSession = sessionRow(9, "MyGroup", "new-passphrase-version");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                argThat(sql -> sql != null && sql.contains("UPDATE groups") && sql.contains("SET admin_passphrase_hash")),
+                any(SqlParameterSource.class)))
+                .thenReturn(changedSession);
 
         ChangeAdminPassphraseDTO dto = new ChangeAdminPassphraseDTO();
         dto.setActorMemberId(101);
         dto.setAdminPassphrase("admin456");
         dto.setNewAdminPassphrase("newadmin123");
 
-        groupService.changeAdminPassphrase("MyGroup", 9, dto);
+        GroupSession result = groupService.changeAdminPassphrase("MyGroup", 9, dto);
+        assertEquals("new-passphrase-version", result.sessionVersion());
 
         ArgumentCaptor<SqlParameterSource> updateParams = ArgumentCaptor.forClass(SqlParameterSource.class);
-        verify(namedParameterJdbcTemplate).update(
-                argThat(sql -> sql.contains("UPDATE groups") && sql.contains("admin_passphrase_hash")),
+        verify(namedParameterJdbcTemplate).queryForRowSet(
+                argThat(sql -> sql != null && sql.contains("UPDATE groups") && sql.contains("SET admin_passphrase_hash")
+                        && sql.contains("session_version = gen_random_uuid()")),
                 updateParams.capture());
         assertEquals("$2a$newAdminHash", updateParams.getValue().getValue("adminPassphraseHash"));
         assertEquals(9, updateParams.getValue().getValue("groupId"));
@@ -564,6 +588,7 @@ class GroupServiceTest {
                 () -> groupService.changeAdminPassphrase("MyGroup", 9, dto));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(namedParameterJdbcTemplate, never()).queryForRowSet(contains("UPDATE groups"), any(SqlParameterSource.class));
         verify(namedParameterJdbcTemplate, never()).update(contains("UPDATE groups"), any(SqlParameterSource.class));
         verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
     }
@@ -1072,6 +1097,15 @@ class GroupServiceTest {
     private SqlRowSet rowWithNextTrue() {
         SqlRowSet rs = mock(SqlRowSet.class);
         when(rs.next()).thenReturn(true);
+        return rs;
+    }
+
+    private SqlRowSet sessionRow(int id, String name, String sessionVersion) {
+        SqlRowSet rs = mock(SqlRowSet.class);
+        when(rs.next()).thenReturn(true);
+        when(rs.getInt("id")).thenReturn(id);
+        when(rs.getString("name")).thenReturn(name);
+        when(rs.getString("session_version")).thenReturn(sessionVersion);
         return rs;
     }
 

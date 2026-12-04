@@ -169,4 +169,63 @@ describe('AuthService', () => {
     expect(localStorage.getItem(MEMBER_KEY)).toBeNull();
     expect(memberSession.currentMember()).toBeNull();
   });
+
+  describe('validateSession', () => {
+    const sessionUrl = `${environment.baseUrl}/api/auth/session`;
+
+    it('returns true and keeps the token on 204', () => {
+      const token = activeToken(7, 'MyGroup');
+      service.adoptSession({token, groupId: 7, groupName: 'MyGroup'});
+      let result: boolean | undefined;
+
+      service.validateSession().subscribe(value => {
+        result = value;
+      });
+
+      const request = httpMock.expectOne(sessionUrl);
+      expect(request.request.method).toBe('GET');
+      request.flush(null, {status: 204, statusText: 'No Content'});
+
+      expect(result).toBeTrue();
+      expect(localStorage.getItem(TOKEN_KEY)).toBe(token);
+      expect(service.getToken()).toBe(token);
+      expect(service.isSessionChecked()).toBeTrue();
+    });
+
+    it('clears the stored token and member and returns false on 401', () => {
+      const token = activeToken(7, 'MyGroup');
+      service.adoptSession({token, groupId: 7, groupName: 'MyGroup'});
+      memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe'});
+      let result: boolean | undefined;
+
+      service.validateSession().subscribe(value => {
+        result = value;
+      });
+
+      httpMock.expectOne(sessionUrl).flush('', {status: 401, statusText: 'Unauthorized'});
+
+      expect(result).toBeFalse();
+      expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+      expect(localStorage.getItem(MEMBER_KEY)).toBeNull();
+      expect(service.getToken()).toBeNull();
+      expect(memberSession.currentMember()).toBeNull();
+      expect(service.isSessionChecked()).toBeFalse();
+    });
+
+    it('returns true and keeps the token on a transient 500', () => {
+      const token = activeToken(7, 'MyGroup');
+      service.adoptSession({token, groupId: 7, groupName: 'MyGroup'});
+      let result: boolean | undefined;
+
+      service.validateSession().subscribe(value => {
+        result = value;
+      });
+
+      httpMock.expectOne(sessionUrl).flush('', {status: 500, statusText: 'Server Error'});
+
+      expect(result).toBeTrue();
+      expect(localStorage.getItem(TOKEN_KEY)).toBe(token);
+      expect(service.getToken()).toBe(token);
+    });
+  });
 });

@@ -51,6 +51,12 @@ export const authGuard: CanActivateFn = (route, state) => {
     return redirectToOwnGroup(router, state.url, tokenGroupId);
   }
 
+  if (!authService.isSessionChecked()) {
+    return authService.validateSession().pipe(
+      map(valid => valid ? true : router.createUrlTree(['']))
+    );
+  }
+
   return true;
 };
 

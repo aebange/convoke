@@ -19,18 +19,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class JwtServiceTest {
 
     private static final String SECRET = "3rs1PJDRvUbfiE69leG8gCWeTF1UL9BM/CRfKCIblfE=";
+    private static final String SESSION_VERSION = "11111111-1111-1111-1111-111111111111";
 
     private final JwtService jwtService = new JwtService(SECRET, 30);
 
     @Test
     void issuesAndParsesToken() {
-        String token = jwtService.issue(42, "MyGroup");
+        String token = jwtService.issue(42, "MyGroup", SESSION_VERSION);
 
         Claims claims = jwtService.parse(token);
 
         assertEquals("42", claims.getSubject());
         assertEquals(42, claims.get("groupId", Integer.class));
         assertEquals("MyGroup", claims.get("groupName", String.class));
+        assertEquals(SESSION_VERSION, claims.get("sv", String.class));
         assertNotNull(claims.getIssuedAt());
         assertNotNull(claims.getExpiration());
         assertTrue(claims.getExpiration().after(claims.getIssuedAt()));
@@ -38,13 +40,33 @@ class JwtServiceTest {
 
     @Test
     void mapsClaimsToPrincipal() {
-        Claims claims = jwtService.parse(jwtService.issue(7, "Foo"));
+        Claims claims = jwtService.parse(jwtService.issue(7, "Foo", SESSION_VERSION));
 
         GroupPrincipal principal = jwtService.toPrincipal(claims);
 
         assertEquals(7, principal.getId());
         assertEquals("Foo", principal.getName());
+        assertEquals(SESSION_VERSION, principal.getSessionVersion());
         assertEquals("ROLE_GROUP", principal.getAuthorities().iterator().next().getAuthority());
+    }
+
+    @Test
+    void rejectsTokenWithoutSessionVersion() {
+        SecretKey key = Keys.hmacShaKeyFor(Base64.getDecoder().decode(SECRET));
+        long now = System.currentTimeMillis();
+
+        String legacy = Jwts.builder()
+                .subject("1")
+                .claim("groupId", 1)
+                .claim("groupName", "MyGroup")
+                .issuedAt(new Date(now))
+                .expiration(new Date(now + 60_000))
+                .signWith(key)
+                .compact();
+
+        Claims claims = jwtService.parse(legacy);
+
+        assertThrows(IllegalArgumentException.class, () -> jwtService.toPrincipal(claims));
     }
 
     @Test
@@ -68,7 +90,7 @@ class JwtServiceTest {
 
     @Test
     void rejectsTamperedSignature() {
-        String token = jwtService.issue(1, "MyGroup");
+        String token = jwtService.issue(1, "MyGroup", SESSION_VERSION);
         String[] parts = token.split("\\.");
         String signature = parts[2];
 
@@ -91,7 +113,7 @@ class JwtServiceTest {
                 .encodeToString("abcdefghijklmnopqrstuvwxyz012345".getBytes(StandardCharsets.UTF_8));
         JwtService otherService = new JwtService(otherSecret, 30);
 
-        String token = otherService.issue(1, "MyGroup");
+        String token = otherService.issue(1, "MyGroup", SESSION_VERSION);
 
         assertThrows(JwtException.class, () -> jwtService.parse(token));
     }

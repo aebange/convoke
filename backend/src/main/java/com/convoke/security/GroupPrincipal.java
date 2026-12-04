@@ -16,11 +16,17 @@ public class GroupPrincipal implements UserDetails {
     private final int id;
     private final String name;
     private final String passwordHash;
+    private final String sessionVersion;
 
     public GroupPrincipal(int id, String name, String passwordHash) {
+        this(id, name, passwordHash, null);
+    }
+
+    public GroupPrincipal(int id, String name, String passwordHash, String sessionVersion) {
         this.id = id;
         this.name = name;
         this.passwordHash = passwordHash;
+        this.sessionVersion = sessionVersion;
     }
 
     public int getId() {
@@ -29,6 +35,10 @@ public class GroupPrincipal implements UserDetails {
 
     public String getName() {
         return name;
+    }
+
+    public String getSessionVersion() {
+        return sessionVersion;
     }
 
     @Override

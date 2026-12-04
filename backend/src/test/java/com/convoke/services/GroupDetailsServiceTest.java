@@ -40,6 +40,7 @@ class GroupDetailsServiceTest {
         when(rowSet.getInt("id")).thenReturn(5);
         when(rowSet.getString("name")).thenReturn("MyGroup");
         when(rowSet.getString("password_hash")).thenReturn("$2a$10$hash");
+        when(rowSet.getString("session_version")).thenReturn("22222222-2222-2222-2222-222222222222");
 
         UserDetails details = groupDetailsService.loadUserByUsername("  mygroup  ");
 
@@ -49,6 +50,7 @@ class GroupDetailsServiceTest {
         assertEquals("MyGroup", principal.getName());
         assertEquals("MyGroup", principal.getUsername());
         assertEquals("$2a$10$hash", principal.getPassword());
+        assertEquals("22222222-2222-2222-2222-222222222222", principal.getSessionVersion());
 
         ArgumentCaptor<SqlParameterSource> paramsCaptor = ArgumentCaptor.forClass(SqlParameterSource.class);
         verify(namedParameterJdbcTemplate).queryForRowSet(anyString(), paramsCaptor.capture());

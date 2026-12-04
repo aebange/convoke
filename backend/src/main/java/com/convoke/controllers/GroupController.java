@@ -15,6 +15,7 @@ import com.convoke.models.members.GetMemberDTO;
 import com.convoke.security.GroupPrincipal;
 import com.convoke.security.JwtService;
 import com.convoke.services.GroupService;
+import com.convoke.services.GroupSession;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.stereotype.Controller;
@@ -55,29 +56,24 @@ public class GroupController {
     public ResponseEntity<LoginResponseDTO> renameGroup(@PathVariable("name") String name,
                                                         @RequestBody RenameGroupDTO renameGroupDTO,
                                                         @AuthenticationPrincipal GroupPrincipal principal) {
-        GetGroupDTO renamed = groupService.renameGroup(name, principal.getId(), renameGroupDTO);
-
-        LoginResponseDTO response = new LoginResponseDTO();
-        response.setToken(jwtService.issue(renamed.getId(), renamed.getName()));
-        response.setGroupId(renamed.getId());
-        response.setGroupName(renamed.getName());
-        return ResponseEntity.ok(response);
+        GroupSession renamed = groupService.renameGroup(name, principal.getId(), renameGroupDTO);
+        return ResponseEntity.ok(freshSession(renamed));
     }
 
     @RequestMapping(value = "/api/groups/{name}/admin/password", method = RequestMethod.PUT)
-    public ResponseEntity<Void> changeGroupPassword(@PathVariable("name") String name,
-                                                    @RequestBody ChangeGroupPasswordDTO changeGroupPasswordDTO,
-                                                    @AuthenticationPrincipal GroupPrincipal principal) {
-        groupService.changeGroupPassword(name, principal.getId(), changeGroupPasswordDTO);
-        return ResponseEntity.noContent().build();
+    public ResponseEntity<LoginResponseDTO> changeGroupPassword(@PathVariable("name") String name,
+                                                                @RequestBody ChangeGroupPasswordDTO changeGroupPasswordDTO,
+                                                                @AuthenticationPrincipal GroupPrincipal principal) {
+        GroupSession changed = groupService.changeGroupPassword(name, principal.getId(), changeGroupPasswordDTO);
+        return ResponseEntity.ok(freshSession(changed));
     }
 
     @RequestMapping(value = "/api/groups/{name}/admin/passphrase", method = RequestMethod.PUT)
-    public ResponseEntity<Void> changeAdminPassphrase(@PathVariable("name") String name,
-                                                      @RequestBody ChangeAdminPassphraseDTO changeAdminPassphraseDTO,
-                                                      @AuthenticationPrincipal GroupPrincipal principal) {
-        groupService.changeAdminPassphrase(name, principal.getId(), changeAdminPassphraseDTO);
-        return ResponseEntity.noContent().build();
+    public ResponseEntity<LoginResponseDTO> changeAdminPassphrase(@PathVariable("name") String name,
+                                                                  @RequestBody ChangeAdminPassphraseDTO changeAdminPassphraseDTO,
+                                                                  @AuthenticationPrincipal GroupPrincipal principal) {
+        GroupSession changed = groupService.changeAdminPassphrase(name, principal.getId(), changeAdminPassphraseDTO);
+        return ResponseEntity.ok(freshSession(changed));
     }
 
     @RequestMapping(value = "/api/groups/{name}/admin/members", method = RequestMethod.POST)
@@ -119,5 +115,13 @@ public class GroupController {
                                                       @AuthenticationPrincipal GroupPrincipal principal) throws Exception {
         GetGroupDetailDTO group = groupService.getGroup(name, principal.getId());
         return ResponseEntity.ok(group);
+    }
+
+    private LoginResponseDTO freshSession(GroupSession session) {
+        LoginResponseDTO response = new LoginResponseDTO();
+        response.setToken(jwtService.issue(session.id(), session.name(), session.sessionVersion()));
+        response.setGroupId(session.id());
+        response.setGroupName(session.name());
+        return response;
     }
 }

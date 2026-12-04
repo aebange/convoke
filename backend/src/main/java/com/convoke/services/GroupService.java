@@ -138,7 +138,7 @@ public class GroupService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public GetGroupDTO renameGroup(String name, int authenticatedGroupId, RenameGroupDTO renameGroupDTO) {
+    public GroupSession renameGroup(String name, int authenticatedGroupId, RenameGroupDTO renameGroupDTO) {
         AdminGroupContext group = fetchAdminGroup(name, authenticatedGroupId, true);
         assertAdminPassphrase(renameGroupDTO, group);
         int actorMemberId = validateActingMember(group.id(), renameGroupDTO);
@@ -146,11 +146,14 @@ public class GroupService {
 
         assertRenamedGroupNameAvailable(newName, group.id());
 
+        SqlRowSet rs;
         try {
-            namedParameterJdbcTemplate.update("""
+            rs = namedParameterJdbcTemplate.queryForRowSet("""
                             UPDATE groups
-                            SET name = :newName
+                            SET name = :newName,
+                                session_version = gen_random_uuid()
                             WHERE id = :groupId
+                            RETURNING id, name, session_version
                             """,
                     new MapSqlParameterSource()
                             .addValue("newName", newName)
@@ -159,22 +162,23 @@ public class GroupService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A group with that name already exists");
         }
 
+        if (!rs.next()) {
+            throw new RuntimeException("Group rename returned no row");
+        }
+
         groupHistoryService.record(
                 group.id(),
                 actorMemberId,
                 GroupHistoryAction.GROUP_RENAMED,
                 "Renamed group from " + group.name() + " to " + newName);
 
-        GetGroupDTO updated = new GetGroupDTO();
-        updated.setId(group.id());
-        updated.setName(newName);
-        return updated;
+        return mapRowToGroupSession(rs);
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public void changeGroupPassword(String name,
-                                    int authenticatedGroupId,
-                                    ChangeGroupPasswordDTO changeGroupPasswordDTO) {
+    public GroupSession changeGroupPassword(String name,
+                                            int authenticatedGroupId,
+                                            ChangeGroupPasswordDTO changeGroupPasswordDTO) {
         AdminGroupContext group = fetchAdminGroup(name, authenticatedGroupId, true);
         assertAdminPassphrase(changeGroupPasswordDTO, group);
         int actorMemberId = validateActingMember(group.id(), changeGroupPasswordDTO);
@@ -186,26 +190,34 @@ public class GroupService {
                     "Admin passphrase must be different from the group password");
         }
 
-        namedParameterJdbcTemplate.update("""
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
                         UPDATE groups
-                        SET password_hash = :passwordHash
+                        SET password_hash = :passwordHash,
+                            session_version = gen_random_uuid()
                         WHERE id = :groupId
+                        RETURNING id, name, session_version
                         """,
                 new MapSqlParameterSource()
                         .addValue("passwordHash", passwordEncoder.encode(newPassword))
                         .addValue("groupId", group.id()));
+
+        if (!rs.next()) {
+            throw new RuntimeException("Group password change returned no row");
+        }
 
         groupHistoryService.record(
                 group.id(),
                 actorMemberId,
                 GroupHistoryAction.GROUP_PASSWORD_CHANGED,
                 "Changed the group password");
+
+        return mapRowToGroupSession(rs);
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public void changeAdminPassphrase(String name,
-                                      int authenticatedGroupId,
-                                      ChangeAdminPassphraseDTO changeAdminPassphraseDTO) {
+    public GroupSession changeAdminPassphrase(String name,
+                                              int authenticatedGroupId,
+                                              ChangeAdminPassphraseDTO changeAdminPassphraseDTO) {
         AdminGroupContext group = fetchAdminGroup(name, authenticatedGroupId, true);
         assertAdminPassphrase(changeAdminPassphraseDTO, group);
         int actorMemberId = validateActingMember(group.id(), changeAdminPassphraseDTO);
@@ -217,20 +229,28 @@ public class GroupService {
                     "Admin passphrase must be different from the group password");
         }
 
-        namedParameterJdbcTemplate.update("""
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
                         UPDATE groups
-                        SET admin_passphrase_hash = :adminPassphraseHash
+                        SET admin_passphrase_hash = :adminPassphraseHash,
+                            session_version = gen_random_uuid()
                         WHERE id = :groupId
+                        RETURNING id, name, session_version
                         """,
                 new MapSqlParameterSource()
                         .addValue("adminPassphraseHash", passwordEncoder.encode(newAdminPassphrase))
                         .addValue("groupId", group.id()));
+
+        if (!rs.next()) {
+            throw new RuntimeException("Admin passphrase change returned no row");
+        }
 
         groupHistoryService.record(
                 group.id(),
                 actorMemberId,
                 GroupHistoryAction.ADMIN_PASSPHRASE_CHANGED,
                 "Changed the admin passphrase");
+
+        return mapRowToGroupSession(rs);
     }
 
     // ------------------------------------------------------------------
@@ -400,6 +420,13 @@ public class GroupService {
         dto.setName(rs.getString("name"));
         dto.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());
         return dto;
+    }
+
+    private GroupSession mapRowToGroupSession(SqlRowSet rs) {
+        return new GroupSession(
+                rs.getInt("id"),
+                rs.getString("name"),
+                rs.getString("session_version"));
     }
 
     private List<GetMemberDTO> insertMembers(int groupId, List<String> memberNames) {

@@ -8,6 +8,7 @@ import com.convoke.services.AuthService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
 import com.convoke.services.GroupHistoryService;
+import com.convoke.services.GroupSessionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -41,6 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class GroupHistoryControllerTest {
 
     static final String SECRET = "3rs1PJDRvUbfiE69leG8gCWeTF1UL9BM/CRfKCIblfE=";
+    static final String SESSION_VERSION = "44444444-4444-4444-4444-444444444444";
 
     @Autowired
     private MockMvc mockMvc;
@@ -52,10 +54,21 @@ class GroupHistoryControllerTest {
     private GroupDetailsService groupDetailsService;
 
     @MockitoBean
+    private GroupSessionService groupSessionService;
+
+    @MockitoBean
     private GroupHistoryService groupHistoryService;
 
     @MockitoBean
     private ExceptionService exceptionService;
+
+    @org.junit.jupiter.api.BeforeEach
+    void allowCurrentSessions() {
+        org.mockito.Mockito.lenient()
+                .when(groupSessionService.isCurrent(org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(true);
+    }
 
     @Test
     void returnsTheAuthenticatedGroupsHistory() throws Exception {
@@ -66,7 +79,7 @@ class GroupHistoryControllerTest {
         entry.setDetails("Added Alice");
         entry.setCreatedAt(LocalDateTime.of(2026, 1, 2, 3, 4, 5));
 
-        String token = jwtService.issue(7, "MyGroup");
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
         when(groupHistoryService.getHistory("MyGroup", 7)).thenReturn(List.of(entry));
 
         MvcResult result = mockMvc.perform(get("/api/groups/MyGroup/history")
@@ -96,7 +109,7 @@ class GroupHistoryControllerTest {
                 .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
 
         mockMvc.perform(get("/api/groups/OtherGroup/history")
-                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup")))
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION)))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string("Group not found"))
                 .andExpect(content().string(not(containsString("OtherGroup"))));
