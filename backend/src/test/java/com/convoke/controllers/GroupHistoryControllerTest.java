@@ -41,6 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class GroupHistoryControllerTest {
 
     static final String SECRET = "3rs1PJDRvUbfiE69leG8gCWeTF1UL9BM/CRfKCIblfE=";
+    static final String SESSION_VERSION = "44444444-4444-4444-4444-444444444444";
 
     @Autowired
     private MockMvc mockMvc;
@@ -66,7 +67,7 @@ class GroupHistoryControllerTest {
         entry.setDetails("Added Alice");
         entry.setCreatedAt(LocalDateTime.of(2026, 1, 2, 3, 4, 5));
 
-        String token = jwtService.issue(7, "MyGroup");
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
         when(groupHistoryService.getHistory("MyGroup", 7)).thenReturn(List.of(entry));
 
         MvcResult result = mockMvc.perform(get("/api/groups/MyGroup/history")
@@ -96,7 +97,7 @@ class GroupHistoryControllerTest {
                 .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
 
         mockMvc.perform(get("/api/groups/OtherGroup/history")
-                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup")))
+                        .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION)))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string("Group not found"))
                 .andExpect(content().string(not(containsString("OtherGroup"))));

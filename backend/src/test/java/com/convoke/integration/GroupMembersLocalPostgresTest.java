@@ -99,7 +99,7 @@ class GroupMembersLocalPostgresTest {
 
     @Test
     void authenticatedRosterReturnsDisplayNamesInStableOrder() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
 
         MvcResult result = mockMvc.perform(get("/api/groups/{name}", groupA.groupName())
                         .header("Authorization", "Bearer " + token))
@@ -144,7 +144,7 @@ class GroupMembersLocalPostgresTest {
 
     @Test
     void rosterIsNotVisibleAcrossGroups() throws Exception {
-        String tokenA = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String tokenA = tokenFor(groupA.groupId(), groupA.groupName());
 
         MvcResult result = mockMvc.perform(get("/api/groups/{name}", groupB.groupName())
                         .header("Authorization", "Bearer " + tokenA))
@@ -162,7 +162,7 @@ class GroupMembersLocalPostgresTest {
 
     @Test
     void authenticatedMemberCreationPersistsAndRecordsHistory() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
 
         MvcResult created = mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
@@ -206,7 +206,7 @@ class GroupMembersLocalPostgresTest {
 
     @Test
     void duplicateNamesAreRejectedWithoutWritingMemberOrHistory() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String existingName = groupA.memberNames().get(0);
 
         mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
@@ -230,7 +230,7 @@ class GroupMembersLocalPostgresTest {
 
     @Test
     void sameNameIsAllowedInAnotherGroup() throws Exception {
-        String tokenB = jwtService.issue(groupB.groupId(), groupB.groupName());
+        String tokenB = tokenFor(groupB.groupId(), groupB.groupName());
         String nameFromGroupA = groupA.memberNames().get(0);
 
         mockMvc.perform(post("/api/groups/{name}/members", groupB.groupName())
@@ -246,7 +246,7 @@ class GroupMembersLocalPostgresTest {
 
     @Test
     void blankAndOversizedNameAreRejectedWithoutWrites() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
 
         mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
@@ -268,7 +268,7 @@ class GroupMembersLocalPostgresTest {
 
     @Test
     void enforcesFiftyMemberCapWithFiftiethAllowed() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String suffix = newSuffix();
         for (int i = 0; i < 46; i++) {
             addMemberDirect(groupA.groupId(), "Bulk" + i + "-" + suffix);
@@ -304,7 +304,7 @@ class GroupMembersLocalPostgresTest {
 
     @Test
     void memberCreationIsNotVisibleAcrossGroups() throws Exception {
-        String tokenA = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String tokenA = tokenFor(groupA.groupId(), groupA.groupName());
 
         MvcResult result = mockMvc.perform(post("/api/groups/{name}/members", groupB.groupName())
                         .header("Authorization", "Bearer " + tokenA)
@@ -321,7 +321,7 @@ class GroupMembersLocalPostgresTest {
 
     @Test
     void historyFailureRollsBackMemberCreation() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String suffix = newSuffix();
         String functionName = "forced_history_failure_" + suffix;
         String triggerName = "forced_history_failure_" + suffix;
@@ -376,7 +376,7 @@ class GroupMembersLocalPostgresTest {
         createdGroupIds.add(groupId);
         assertThat(historyCount(groupId)).isZero();
 
-        String token = jwtService.issue(groupId, groupName);
+        String token = tokenFor(groupId, groupName);
         mockMvc.perform(get("/api/groups/{name}", groupName)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
@@ -482,6 +482,15 @@ class GroupMembersLocalPostgresTest {
 
     private String newSuffix() {
         return UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+    }
+
+
+    private String tokenFor(int groupId, String groupName) {
+        String sessionVersion = namedParameterJdbcTemplate.queryForObject(
+                "SELECT session_version::text FROM groups WHERE id = :groupId",
+                new MapSqlParameterSource("groupId", groupId),
+                String.class);
+        return jwtService.issue(groupId, groupName, sessionVersion);
     }
 
     private static String databaseNameFromUrl(String url) {

@@ -86,6 +86,16 @@ class GroupAdminLocalPostgresTest {
         groupB = createGroup("CON19B");
     }
 
+    @Test
+    void groupsHaveDistinctNonNullSessionVersions() {
+        String versionA = currentSessionVersion(groupA.groupId());
+        String versionB = currentSessionVersion(groupB.groupId());
+
+        assertThat(versionA).isNotBlank();
+        assertThat(versionB).isNotBlank();
+        assertThat(versionA).isNotEqualTo(versionB);
+    }
+
     @AfterEach
     void deleteCreatedGroups() {
         if (createdGroupIds.isEmpty()) {
@@ -99,7 +109,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void verifyAdminAcceptsCorrectPassphraseAndSameGroupActor() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
 
         MvcResult result = mockMvc.perform(post("/api/groups/{name}/admin/verify", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
@@ -119,7 +129,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void verifyAdminRejectsIncorrectAndMissingPassphrasesWithoutWrites() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
 
         MvcResult wrong = mockMvc.perform(post("/api/groups/{name}/admin/verify", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
@@ -161,7 +171,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void verifyAdminRejectsAnotherGroupsPathWithGeneric404() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
 
         MvcResult result = mockMvc.perform(post("/api/groups/{name}/admin/verify", groupB.groupName())
                         .header("Authorization", "Bearer " + token)
@@ -178,7 +188,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void verifyAdminRejectsActorFromAnotherGroup() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
 
         mockMvc.perform(post("/api/groups/{name}/admin/verify", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
@@ -192,7 +202,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void verifyAdminRejectsMissingActor() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
 
         mockMvc.perform(post("/api/groups/{name}/admin/verify", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
@@ -204,7 +214,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void renameGroupReturnsFreshTokenAndKeepsGroupPasswordLogin() throws Exception {
-        String oldToken = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String oldToken = tokenFor(groupA.groupId(), groupA.groupName());
         String newName = groupA.groupName() + "NEW";
 
         MvcResult renamed = mockMvc.perform(put("/api/groups/{name}/admin/name", groupA.groupName())
@@ -220,6 +230,9 @@ class GroupAdminLocalPostgresTest {
         String newToken = objectMapper.readTree(renamed.getResponse().getContentAsString())
                 .get("token").asText();
         assertThat(newToken).isNotEqualTo(oldToken);
+        assertThat(jwtService.parse(newToken).get("sv", String.class))
+                .isNotEqualTo(jwtService.parse(oldToken).get("sv", String.class))
+                .isEqualTo(currentSessionVersion(groupA.groupId()));
 
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -252,7 +265,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void caseOnlyRenameSucceedsAndExcludesCurrentGroupFromAvailability() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String caseOnlyName = groupA.groupName().toUpperCase(Locale.ROOT);
 
         mockMvc.perform(put("/api/groups/{name}/admin/name", groupA.groupName())
@@ -268,7 +281,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void aDifferentOrdinaryMemberCanPerformAnAdminAction() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String secondName = "Second-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         int secondMemberId = addMemberDirect(groupA.groupId(), secondName);
         String newName = groupA.groupName() + "SECOND";
@@ -286,7 +299,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void renameGroupRejectsDuplicateNameWithoutChangingGroupOrHistory() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
 
         mockMvc.perform(put("/api/groups/{name}/admin/name", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
@@ -301,7 +314,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void changeGroupPasswordUpdatesLoginAndRecordsHistory() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String newPassword = "Changed12345";
 
         mockMvc.perform(put("/api/groups/{name}/admin/password", groupA.groupName())
@@ -340,7 +353,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void changeAdminPassphraseReplacesOnlyTheAdminPassphrase() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String newAdminPassphrase = "NewAdmin12345";
 
         mockMvc.perform(put("/api/groups/{name}/admin/passphrase", groupA.groupName())
@@ -380,7 +393,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void invalidReplacementSecretsAreRejectedWithoutHistory() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
 
         mockMvc.perform(put("/api/groups/{name}/admin/password", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
@@ -404,7 +417,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void allAdminMutationsRejectWrongPassphraseWithoutSideEffects() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String wrong = "Wrong12345";
 
         mockMvc.perform(put("/api/groups/{name}/admin/name", groupA.groupName())
@@ -442,7 +455,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void historyFailureRollsBackRename() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         String functionName = "forced_admin_history_failure_" + suffix;
         String triggerName = "forced_admin_history_failure_" + suffix;
@@ -479,7 +492,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void adminAddMemberPersistsAndAttributesHistoryToActingMember() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String addedName = "Dana-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
 
         mockMvc.perform(post("/api/groups/{name}/admin/members", groupA.groupName())
@@ -498,7 +511,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void adminRemoveMemberDeletesTheMemberAndRecordsHistory() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String removedName = "Remove-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         int removedMemberId = addMemberDirect(groupA.groupId(), removedName);
 
@@ -517,7 +530,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void adminCannotRemoveTheActingMember() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
 
         mockMvc.perform(delete("/api/groups/{name}/admin/members/{memberId}", groupA.groupName(), groupA.memberId())
                         .header("Authorization", "Bearer " + token)
@@ -532,7 +545,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void adminCannotRemoveMemberWhoCreatedEvents() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String removedName = "EventOwner-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         int removedMemberId = addMemberDirect(groupA.groupId(), removedName);
         createEventDirect(groupA.groupId(), removedMemberId, "Event-" + removedName);
@@ -551,7 +564,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void adminDeleteGroupRemovesMembersEventsAndHistory() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         createEventDirect(groupA.groupId(), groupA.memberId(), "Delete-" + groupA.groupName());
         mockMvc.perform(post("/api/groups/{name}/admin/members", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
@@ -580,7 +593,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void membershipAndDeleteOperationsRejectWrongOrMissingPassphraseWithoutSideEffects() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         String removedName = "Safe-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         int targetId = addMemberDirect(groupA.groupId(), removedName);
         createEventDirect(groupA.groupId(), groupA.memberId(), "Preserve-" + groupA.groupName());
@@ -631,7 +644,7 @@ class GroupAdminLocalPostgresTest {
 
     @Test
     void historyFailureRollsBackGroupDeletion() throws Exception {
-        String token = jwtService.issue(groupA.groupId(), groupA.groupName());
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
         createEventDirect(groupA.groupId(), groupA.memberId(), "Rollback-" + groupA.groupName());
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         String functionName = "forced_delete_history_failure_" + suffix;
@@ -822,6 +835,18 @@ class GroupAdminLocalPostgresTest {
                 new MapSqlParameterSource("groupId", groupId),
                 Integer.class);
         return count != null ? count : 0;
+    }
+
+
+    private String tokenFor(int groupId, String groupName) {
+        return jwtService.issue(groupId, groupName, currentSessionVersion(groupId));
+    }
+
+    private String currentSessionVersion(int groupId) {
+        return namedParameterJdbcTemplate.queryForObject(
+                "SELECT session_version::text FROM groups WHERE id = :groupId",
+                new MapSqlParameterSource("groupId", groupId),
+                String.class);
     }
 
     private static String databaseNameFromUrl(String url) {

@@ -138,7 +138,7 @@ public class GroupService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public GetGroupDTO renameGroup(String name, int authenticatedGroupId, RenameGroupDTO renameGroupDTO) {
+    public GroupSession renameGroup(String name, int authenticatedGroupId, RenameGroupDTO renameGroupDTO) {
         AdminGroupContext group = fetchAdminGroup(name, authenticatedGroupId, true);
         assertAdminPassphrase(renameGroupDTO, group);
         int actorMemberId = validateActingMember(group.id(), renameGroupDTO);
@@ -146,11 +146,14 @@ public class GroupService {
 
         assertRenamedGroupNameAvailable(newName, group.id());
 
+        SqlRowSet rs;
         try {
-            namedParameterJdbcTemplate.update("""
+            rs = namedParameterJdbcTemplate.queryForRowSet("""
                             UPDATE groups
-                            SET name = :newName
+                            SET name = :newName,
+                                session_version = gen_random_uuid()
                             WHERE id = :groupId
+                            RETURNING id, name, session_version
                             """,
                     new MapSqlParameterSource()
                             .addValue("newName", newName)
@@ -159,16 +162,20 @@ public class GroupService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "A group with that name already exists");
         }
 
+        if (!rs.next()) {
+            throw new RuntimeException("Group rename returned no row");
+        }
+
         groupHistoryService.record(
                 group.id(),
                 actorMemberId,
                 GroupHistoryAction.GROUP_RENAMED,
                 "Renamed group from " + group.name() + " to " + newName);
 
-        GetGroupDTO updated = new GetGroupDTO();
-        updated.setId(group.id());
-        updated.setName(newName);
-        return updated;
+        return new GroupSession(
+                rs.getInt("id"),
+                rs.getString("name"),
+                rs.getString("session_version"));
     }
 
     @Transactional(rollbackFor = Exception.class)

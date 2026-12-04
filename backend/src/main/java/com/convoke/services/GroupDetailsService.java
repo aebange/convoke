@@ -30,7 +30,7 @@ public class GroupDetailsService implements UserDetailsService {
             throw new UsernameNotFoundException("Group not found");
         }
 
-        String sql = "SELECT id, name, password_hash FROM groups WHERE lower(name) = lower(:name)";
+        String sql = "SELECT id, name, password_hash, session_version FROM groups WHERE lower(name) = lower(:name)";
 
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("name", name);
@@ -44,7 +44,8 @@ public class GroupDetailsService implements UserDetailsService {
         return new GroupPrincipal(
                 rs.getInt("id"),
                 rs.getString("name"),
-                rs.getString("password_hash")
+                rs.getString("password_hash"),
+                rs.getString("session_version")
         );
     }
 }
