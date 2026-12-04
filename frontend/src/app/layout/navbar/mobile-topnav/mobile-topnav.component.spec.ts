@@ -1,9 +1,11 @@
+import {CommonModule} from '@angular/common';
 import {HttpClientTestingModule} from '@angular/common/http/testing';
 import {HttpClient} from '@angular/common/http';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {Router} from '@angular/router';
 import {AuthService} from '../../../services/auth.service';
 import {MemberSessionService, MEMBER_KEY} from '../../../services/member-session.service';
+import {RuntimeEnvironmentService} from '../../../services/runtime-environment.service';
 import {MobileTopnavComponent} from './mobile-topnav.component';
 
 const TOKEN_KEY = 'convoke.jwt';
@@ -28,6 +30,7 @@ describe('MobileTopnavComponent', () => {
   let fixture: ComponentFixture<MobileTopnavComponent>;
   let authService: AuthService;
   let memberSessionService: MemberSessionService;
+  let runtimeEnvironmentService: {isDevelopmentServer: jasmine.Spy};
   let router: jasmine.SpyObj<Router>;
   let token: string;
 
@@ -37,11 +40,17 @@ describe('MobileTopnavComponent', () => {
 
     router = jasmine.createSpyObj<Router>('Router', ['navigate']);
     router.navigate.and.returnValue(Promise.resolve(true));
+    runtimeEnvironmentService = {
+      isDevelopmentServer: jasmine.createSpy('isDevelopmentServer').and.returnValue(true)
+    };
 
     await TestBed.configureTestingModule({
       declarations: [MobileTopnavComponent],
-      imports: [HttpClientTestingModule],
-      providers: [{provide: Router, useValue: router}]
+      imports: [CommonModule, HttpClientTestingModule],
+      providers: [
+        {provide: Router, useValue: router},
+        {provide: RuntimeEnvironmentService, useValue: runtimeEnvironmentService}
+      ]
     }).compileComponents();
 
     authService = TestBed.inject(AuthService);
@@ -208,6 +217,19 @@ describe('MobileTopnavComponent', () => {
     expect(switchIdentity.textContent).toContain('Switch identity');
     expect(admin.nextElementSibling).toBe(switchIdentity);
     expect(switchIdentity.nextElementSibling).toBe(logoutButton());
+  });
+
+  it('hides Switch identity outside the development server', () => {
+    runtimeEnvironmentService.isDevelopmentServer.and.returnValue(false);
+    fixture.destroy();
+    fixture = TestBed.createComponent(MobileTopnavComponent);
+    fixture.detectChanges();
+
+    click(trigger());
+
+    expect(menu().hidden).toBeFalse();
+    expect(switchIdentityButton()).toBeNull();
+    expect(logoutButton()).not.toBeNull();
   });
 
   it('clears the active member and keeps the group session when switching identity', () => {

@@ -1,14 +1,17 @@
+import {CommonModule} from '@angular/common';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {RouterTestingModule} from '@angular/router/testing';
 import {Router} from '@angular/router';
 import {PcSidenavComponent} from './pc-sidenav.component';
 import {AuthService} from '../../../services/auth.service';
 import {MemberSessionService, MEMBER_KEY} from '../../../services/member-session.service';
+import {RuntimeEnvironmentService} from '../../../services/runtime-environment.service';
 
 describe('PcSidenavComponent', () => {
   let fixture: ComponentFixture<PcSidenavComponent>;
   let router: Router;
   let memberSessionService: MemberSessionService;
+  let runtimeEnvironmentService: {isDevelopmentServer: jasmine.Spy};
   let authService: {groupId: () => number; logout: jasmine.Spy};
 
   beforeEach(() => {
@@ -17,12 +20,16 @@ describe('PcSidenavComponent', () => {
       groupId: () => 42,
       logout: jasmine.createSpy('logout')
     };
+    runtimeEnvironmentService = {
+      isDevelopmentServer: jasmine.createSpy('isDevelopmentServer').and.returnValue(true)
+    };
 
     TestBed.configureTestingModule({
       declarations: [PcSidenavComponent],
-      imports: [RouterTestingModule],
+      imports: [CommonModule, RouterTestingModule],
       providers: [
-        {provide: AuthService, useValue: authService}
+        {provide: AuthService, useValue: authService},
+        {provide: RuntimeEnvironmentService, useValue: runtimeEnvironmentService}
       ]
     });
 
@@ -61,6 +68,16 @@ describe('PcSidenavComponent', () => {
     expect(button.tagName).toBe('BUTTON');
     expect(button.textContent).toContain('Switch identity');
     expect(admin.nextElementSibling).toBe(button);
+  });
+
+  it('hides Switch identity outside the development server', () => {
+    runtimeEnvironmentService.isDevelopmentServer.and.returnValue(false);
+    fixture.destroy();
+    fixture = TestBed.createComponent(PcSidenavComponent);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('[data-testid="desktop-switch-identity"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-testid="desktop-admin-link"]')).not.toBeNull();
   });
 
   it('switches identity without ending the group session', () => {
