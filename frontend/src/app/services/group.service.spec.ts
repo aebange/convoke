@@ -223,7 +223,7 @@ describe('GroupService', () => {
     expect(result).toEqual(response);
   });
 
-  it('changes the group password and admin passphrase at their admin URLs', () => {
+  it('changes the group password and admin passphrase and returns the replacement session', () => {
     const passwordRequest: ChangeGroupPasswordRequest = {
       adminPassphrase: 'admin456',
       actorMemberId: 101,
@@ -234,19 +234,30 @@ describe('GroupService', () => {
       actorMemberId: 101,
       newAdminPassphrase: 'newadmin123'
     };
+    const passwordResponse: LoginResponse = {token: 'password-token', groupId: 5014, groupName: 'My Group'};
+    const passphraseResponse: LoginResponse = {token: 'passphrase-token', groupId: 5014, groupName: 'My Group'};
+    let passwordResult: LoginResponse | undefined;
+    let passphraseResult: LoginResponse | undefined;
 
-    service.changeGroupPassword('My Group', passwordRequest).subscribe();
-    service.changeAdminPassphrase('My Group', passphraseRequest).subscribe();
+    service.changeGroupPassword('My Group', passwordRequest).subscribe(value => {
+      passwordResult = value;
+    });
+    service.changeAdminPassphrase('My Group', passphraseRequest).subscribe(value => {
+      passphraseResult = value;
+    });
 
     const password = httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/admin/password`);
     expect(password.request.method).toBe('PUT');
     expect(password.request.body).toEqual(passwordRequest);
-    password.flush(null);
+    password.flush(passwordResponse);
 
     const passphrase = httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/admin/passphrase`);
     expect(passphrase.request.method).toBe('PUT');
     expect(passphrase.request.body).toEqual(passphraseRequest);
-    passphrase.flush(null);
+    passphrase.flush(passphraseResponse);
+
+    expect(passwordResult).toEqual(passwordResponse);
+    expect(passphraseResult).toEqual(passphraseResponse);
   });
 
   it('adds and removes members through admin URLs with the acting member', () => {

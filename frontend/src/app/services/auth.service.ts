@@ -1,6 +1,6 @@
 import {computed, Injectable, signal} from '@angular/core';
-import {HttpClient} from '@angular/common/http';
-import {Observable, tap} from 'rxjs';
+import {HttpClient, HttpErrorResponse} from '@angular/common/http';
+import {Observable, catchError, map, of, tap} from 'rxjs';
 import {environment} from '../../environments/environment';
 import {MemberSessionService} from './member-session.service';
 
@@ -56,6 +56,7 @@ function isExpired(claims: JwtClaims | null): boolean {
 export class AuthService {
 
   private readonly tokenSignal = signal<string | null>(null);
+  private sessionChecked = false;
 
   public readonly token = this.tokenSignal.asReadonly();
 
@@ -92,9 +93,31 @@ export class AuthService {
     this.storeToken(response.token);
   }
 
+  public isSessionChecked(): boolean {
+    return this.sessionChecked;
+  }
+
+  public validateSession(): Observable<boolean> {
+    return this.http.get<void>(`${environment.baseUrl}/api/auth/session`).pipe(
+      map(() => {
+        this.sessionChecked = true;
+        return true;
+      }),
+      catchError((error: HttpErrorResponse) => {
+        if (error.status === 401) {
+          this.logout();
+          return of(false);
+        }
+        // A transient failure must not sign the user out; the next request retries.
+        return of(true);
+      })
+    );
+  }
+
   public logout(): void {
     localStorage.removeItem(TOKEN_KEY);
     this.tokenSignal.set(null);
+    this.sessionChecked = false;
     this.memberSessionService.clearActiveMember();
   }
 
@@ -105,6 +128,7 @@ export class AuthService {
   private storeToken(token: string): void {
     localStorage.setItem(TOKEN_KEY, token);
     this.tokenSignal.set(token);
+    this.sessionChecked = true;
     this.clearMemberFromOtherGroup();
   }
 

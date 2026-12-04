@@ -466,7 +466,8 @@ export class AdminComponent implements OnDestroy {
     this.openPopover = null;
 
     this.groupService.changeGroupPassword(this.currentGroupName, {...request, newPassword}).subscribe({
-      next: () => {
+      next: response => {
+        this.authService.adoptSession(response);
         this.passwordForm.reset();
         this.setBusy(false);
         this.setStatus('success', 'Group password changed.');
@@ -494,7 +495,8 @@ export class AdminComponent implements OnDestroy {
     this.openPopover = null;
 
     this.groupService.changeAdminPassphrase(this.currentGroupName, {...request, newAdminPassphrase}).subscribe({
-      next: () => {
+      next: response => {
+        this.authService.adoptSession(response);
         this.cachedPassphrase = null;
         this.adminPassphraseForm.reset();
         this.adminPassphraseControl.reset('');
