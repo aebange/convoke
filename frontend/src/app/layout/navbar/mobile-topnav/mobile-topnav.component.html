@@ -33,6 +33,15 @@
         <span>Admin</span>
       </button>
       <button
+        *ngIf="showSwitchIdentity"
+        type="button"
+        data-testid="mobile-switch-identity"
+        class="flex w-full items-center gap-3 rounded px-4 py-3 text-left text-primary hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        (click)="switchIdentity()">
+        <i class="fa-solid fa-user-pen" aria-hidden="true"></i>
+        <span>Switch identity</span>
+      </button>
+      <button
         type="button"
         data-testid="mobile-logout"
         class="flex w-full items-center gap-3 rounded px-4 py-3 text-left text-primary hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"

@@ -13,4 +13,13 @@
     <i class="fa-solid fa-user-shield"></i>
     <span>Admin</span>
   </a>
+  <button
+    *ngIf="showSwitchIdentity"
+    type="button"
+    data-testid="desktop-switch-identity"
+    class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left font-semibold transition-colors hover:bg-primary hover:text-white"
+    (click)="switchIdentity()">
+    <i class="fa-solid fa-user-pen"></i>
+    <span>Switch identity</span>
+  </button>
 </nav>

@@ -2,6 +2,7 @@ import {computed, Injectable, signal} from '@angular/core';
 import {HttpClient} from '@angular/common/http';
 import {Observable, tap} from 'rxjs';
 import {environment} from '../../environments/environment';
+import {MemberSessionService} from './member-session.service';
 
 export interface LoginResponse {
   token: string;
@@ -17,7 +18,7 @@ export interface JwtClaims {
   exp?: number;
 }
 
-const TOKEN_KEY = 'convoke.jwt';
+export const TOKEN_KEY = 'convoke.jwt';
 
 function decodeToken(token: string | null): JwtClaims | null {
   if (!token) {
@@ -70,7 +71,10 @@ export class AuthService {
     return claims && typeof claims.groupId === 'number' ? claims.groupId : null;
   });
 
-  public constructor(private http: HttpClient) {
+  public constructor(
+    private http: HttpClient,
+    private memberSessionService: MemberSessionService
+  ) {
     this.hydrateFromStorage();
   }
 
@@ -91,6 +95,7 @@ export class AuthService {
   public logout(): void {
     localStorage.removeItem(TOKEN_KEY);
     this.tokenSignal.set(null);
+    this.memberSessionService.clearActiveMember();
   }
 
   public getToken(): string | null {
@@ -100,17 +105,27 @@ export class AuthService {
   private storeToken(token: string): void {
     localStorage.setItem(TOKEN_KEY, token);
     this.tokenSignal.set(token);
+    this.clearMemberFromOtherGroup();
+  }
+
+  private clearMemberFromOtherGroup(): void {
+    const member = this.memberSessionService.currentMember();
+    if (member !== null && member.groupId !== this.groupId()) {
+      this.memberSessionService.clearActiveMember();
+    }
   }
 
   private hydrateFromStorage(): void {
     const stored = localStorage.getItem(TOKEN_KEY);
 
     if (!stored) {
+      this.memberSessionService.clearActiveMember();
       return;
     }
 
     if (isExpired(decodeToken(stored))) {
       localStorage.removeItem(TOKEN_KEY);
+      this.memberSessionService.clearActiveMember();
       return;
     }
 

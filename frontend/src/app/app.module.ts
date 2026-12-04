@@ -9,7 +9,7 @@ import {NotFoundComponent} from "./errors/not-found/not-found.component";
 import {HTTP_INTERCEPTORS, HttpClientModule} from "@angular/common/http";
 import {ErrorInterceptor} from "./errorHandler/error.interceptor";
 import {AuthInterceptor} from "./interceptors/auth.interceptor";
-import {authGuard, redirectIfAuthenticatedGuard} from "./guards/auth.guard";
+import {activeMemberGuard, authGuard, redirectIfAuthenticatedGuard} from "./guards/auth.guard";
 import {FormsModule, ReactiveFormsModule} from "@angular/forms";
 import {MatButtonModule} from "@angular/material/button";
 import {MatSlideToggleModule} from "@angular/material/slide-toggle";
@@ -61,7 +61,7 @@ import { AdminComponent } from './features/admin/admin.component';
 // Set up the routes.  If no route is found, then take the user to the NotFoundComponent
 // NOTE:  The **ORDER** of these routes matters.  The NotFoundComponent should always be last
 const appRoutes: Routes = [
-  // Public landing route (authenticated users are redirected to member selection)
+  // Public landing route: authenticated users go to events when a member is saved, otherwise member selection
   { path: '',                     component: JoinComponent, canActivate: [redirectIfAuthenticatedGuard] },
   { path: 'page/select-user/:groupId', component: SelectUserComponent, canActivate: [authGuard] },
 
@@ -69,7 +69,7 @@ const appRoutes: Routes = [
   {
     path: 'page/:groupId',
     component: AppShellComponent,
-    canActivate: [authGuard],
+    canActivate: [authGuard, activeMemberGuard],
     children: [
       { path: 'events',  component: EventsComponent, data: { animation: 'events' } },
       { path: 'members', component: MembersComponent, data: { animation: 'members' } },

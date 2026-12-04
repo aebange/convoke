@@ -1,12 +1,13 @@
 import {TestBed} from '@angular/core/testing';
 import {HttpClientTestingModule, HttpTestingController} from '@angular/common/http/testing';
-import {AuthService, JwtClaims, LoginResponse} from './auth.service';
+import {AuthService, JwtClaims, LoginResponse, TOKEN_KEY} from './auth.service';
+import {MemberSessionService, MEMBER_KEY} from './member-session.service';
 import {environment} from '../../environments/environment';
 
 describe('AuthService', () => {
   let service: AuthService;
+  let memberSession: MemberSessionService;
   let httpMock: HttpTestingController;
-  const tokenKey = 'convoke.jwt';
 
   function tokenFor(claims: JwtClaims): string {
     const payload = btoa(JSON.stringify(claims))
@@ -16,19 +17,39 @@ describe('AuthService', () => {
     return `header.${payload}.signature`;
   }
 
-  beforeEach(() => {
-    localStorage.clear();
+  function activeToken(groupId: number, groupName: string): string {
+    return tokenFor({
+      groupId,
+      groupName,
+      exp: Math.floor(Date.now() / 1000) + 3600
+    });
+  }
+
+  function configure(): void {
     TestBed.configureTestingModule({
       imports: [HttpClientTestingModule],
       providers: [AuthService]
     });
     service = TestBed.inject(AuthService);
+    memberSession = TestBed.inject(MemberSessionService);
     httpMock = TestBed.inject(HttpTestingController);
+  }
+
+  function reload(): void {
+    TestBed.resetTestingModule();
+    configure();
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    TestBed.resetTestingModule();
+    configure();
   });
 
   afterEach(() => {
     httpMock.verify();
     localStorage.clear();
+    TestBed.resetTestingModule();
   });
 
   it('keeps the existing login contract and stores the returned JWT', () => {
@@ -46,7 +67,7 @@ describe('AuthService', () => {
     expect(request.request.body).toEqual({groupName: 'MyGroup', password: 'group123'});
     request.flush(response);
 
-    expect(localStorage.getItem(tokenKey)).toBe(token);
+    expect(localStorage.getItem(TOKEN_KEY)).toBe(token);
     expect(service.getToken()).toBe(token);
     expect(service.groupId()).toBe(7);
     expect(service.claims()?.groupName).toBe('MyGroup');
@@ -66,39 +87,86 @@ describe('AuthService', () => {
     expect(service.groupId()).toBe(7);
     expect(service.claims()?.groupName).toBe('RenamedGroup');
     expect(service.isAuthenticated()).toBe(true);
-    expect(localStorage.getItem(tokenKey)).toBe(token);
+    expect(localStorage.getItem(TOKEN_KEY)).toBe(token);
   });
 
-  it('persists only the JWT when adopting a session, never admin or group credentials', () => {
-    const token = tokenFor({
-      groupId: 7,
-      groupName: 'RenamedGroup',
-      exp: Math.floor(Date.now() / 1000) + 3600
-    });
+  it('persists only the JWT and the selected member, never credentials', () => {
+    const token = activeToken(7, 'RenamedGroup');
 
     service.adoptSession({token, groupId: 7, groupName: 'RenamedGroup'});
+    memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe'});
 
-    expect(localStorage.length).toBe(1);
-    expect(localStorage.getItem(tokenKey)).toBe(token);
+    expect(localStorage.length).toBe(2);
+    expect(localStorage.getItem(TOKEN_KEY)).toBe(token);
+    expect(JSON.parse(localStorage.getItem(MEMBER_KEY) as string))
+      .toEqual({id: 41, groupId: 7, displayName: 'Zoe'});
     expect(localStorage.getItem('adminPassphrase')).toBeNull();
     expect(localStorage.getItem('groupPassword')).toBeNull();
     expect(JSON.stringify(localStorage)).not.toContain('admin456');
     expect(JSON.stringify(localStorage)).not.toContain('group123');
   });
 
-  it('clears the stored JWT on logout', () => {
-    const token = tokenFor({
-      groupId: 7,
-      groupName: 'MyGroup',
-      exp: Math.floor(Date.now() / 1000) + 3600
-    });
-    service.adoptSession({token, groupId: 7, groupName: 'MyGroup'});
+  it('clears the stored JWT and member on logout', () => {
+    service.adoptSession({token: activeToken(7, 'MyGroup'), groupId: 7, groupName: 'MyGroup'});
+    memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe'});
 
     service.logout();
 
-    expect(localStorage.getItem(tokenKey)).toBeNull();
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(MEMBER_KEY)).toBeNull();
+    expect(memberSession.currentMember()).toBeNull();
     expect(service.getToken()).toBeNull();
     expect(service.isAuthenticated()).toBe(false);
     expect(service.groupId()).toBeNull();
+  });
+
+  it('clears the stored member when logging into a different group', () => {
+    memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe'});
+
+    service.login('MyGroup', 'group123').subscribe();
+    const sameGroup = httpMock.expectOne(`${environment.baseUrl}/api/auth/login`);
+    sameGroup.flush({token: activeToken(7, 'MyGroup'), groupId: 7, groupName: 'MyGroup'});
+
+    expect(memberSession.currentMember()).not.toBeNull();
+
+    service.login('OtherGroup', 'group123').subscribe();
+    const otherGroup = httpMock.expectOne(`${environment.baseUrl}/api/auth/login`);
+    otherGroup.flush({token: activeToken(8, 'OtherGroup'), groupId: 8, groupName: 'OtherGroup'});
+
+    expect(memberSession.currentMember()).toBeNull();
+    expect(localStorage.getItem(MEMBER_KEY)).toBeNull();
+  });
+
+  it('keeps the stored member when the token belongs to the same group', () => {
+    service.adoptSession({token: activeToken(7, 'MyGroup'), groupId: 7, groupName: 'MyGroup'});
+    memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe'});
+
+    service.adoptSession({token: activeToken(7, 'RenamedGroup'), groupId: 7, groupName: 'RenamedGroup'});
+
+    expect(memberSession.currentMember()).toEqual({id: 41, groupId: 7, displayName: 'Zoe'});
+  });
+
+  it('clears the stored member when the stored token is expired', () => {
+    localStorage.setItem(TOKEN_KEY, tokenFor({
+      groupId: 7,
+      groupName: 'MyGroup',
+      exp: Math.floor(Date.now() / 1000) - 60
+    }));
+    localStorage.setItem(MEMBER_KEY, JSON.stringify({id: 41, groupId: 7, displayName: 'Zoe'}));
+
+    reload();
+
+    expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(MEMBER_KEY)).toBeNull();
+    expect(memberSession.currentMember()).toBeNull();
+  });
+
+  it('clears the stored member when no token is stored', () => {
+    localStorage.setItem(MEMBER_KEY, JSON.stringify({id: 41, groupId: 7, displayName: 'Zoe'}));
+
+    reload();
+
+    expect(localStorage.getItem(MEMBER_KEY)).toBeNull();
+    expect(memberSession.currentMember()).toBeNull();
   });
 });

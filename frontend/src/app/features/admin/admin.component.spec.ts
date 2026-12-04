@@ -7,7 +7,7 @@ import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {Router} from '@angular/router';
 import {BehaviorSubject, Observable, of, Subject, throwError} from 'rxjs';
 import {AdminComponent} from './admin.component';
-import {GroupDetail, GroupMember} from '../../models/groups/group.models';
+import {ActiveMember, GroupDetail, GroupMember} from '../../models/groups/group.models';
 import {AuthService, LoginResponse} from '../../services/auth.service';
 import {GroupService} from '../../services/group.service';
 import {MemberSessionService} from '../../services/member-session.service';
@@ -21,10 +21,10 @@ describe('AdminComponent', () => {
     logout: jasmine.Spy;
   };
   let memberSessionService: {
-    activeMember$: Observable<GroupMember | null>;
+    activeMember$: Observable<ActiveMember | null>;
     clearActiveMember: jasmine.Spy;
   };
-  let activeMemberSubject: BehaviorSubject<GroupMember | null>;
+  let activeMemberSubject: BehaviorSubject<ActiveMember | null>;
   let router: jasmine.SpyObj<Router>;
 
   const actor: GroupMember = {
@@ -72,7 +72,7 @@ describe('AdminComponent', () => {
       adoptSession: jasmine.createSpy('adoptSession'),
       logout: jasmine.createSpy('logout')
     };
-    activeMemberSubject = new BehaviorSubject<GroupMember | null>(actor);
+    activeMemberSubject = new BehaviorSubject<ActiveMember | null>(actor);
     memberSessionService = {
       activeMember$: activeMemberSubject.asObservable(),
       clearActiveMember: jasmine.createSpy('clearActiveMember')
@@ -146,9 +146,7 @@ describe('AdminComponent', () => {
     activeMemberSubject.next({
       id: 999,
       groupId: 999,
-      displayName: 'Other Group Member',
-      avatar: 'default',
-      createdAt: '2026-12-01T00:00:00'
+      displayName: 'Other Group Member'
     });
     fixture.detectChanges();
 

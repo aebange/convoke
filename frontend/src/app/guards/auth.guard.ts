@@ -1,8 +1,13 @@
 import {inject} from '@angular/core';
-import {CanActivateFn, Router} from '@angular/router';
+import {HttpErrorResponse} from '@angular/common/http';
+import {CanActivateFn, Router, UrlTree} from '@angular/router';
+import {Observable, of} from 'rxjs';
+import {catchError, map} from 'rxjs/operators';
 import {AuthService} from '../services/auth.service';
+import {GroupService} from '../services/group.service';
+import {MemberSessionService} from '../services/member-session.service';
 
-function redirectToOwnGroup(router: Router, url: string, groupId: number): ReturnType<Router['createUrlTree']> {
+function redirectToOwnGroup(router: Router, url: string, groupId: number): UrlTree {
   const segments = url.split('?')[0].split('#')[0].split('/').filter(segment => segment.length > 0);
 
   let groupIndex = -1;
@@ -17,6 +22,10 @@ function redirectToOwnGroup(router: Router, url: string, groupId: number): Retur
     return router.createUrlTree(['/'].concat(segments));
   }
 
+  return router.createUrlTree(['page/select-user', groupId]);
+}
+
+function redirectToMemberSelection(router: Router, groupId: number): UrlTree {
   return router.createUrlTree(['page/select-user', groupId]);
 }
 
@@ -45,8 +54,65 @@ export const authGuard: CanActivateFn = (route, state) => {
   return true;
 };
 
+export const activeMemberGuard: CanActivateFn = (): boolean | UrlTree | Observable<boolean | UrlTree> => {
+  const authService = inject(AuthService);
+  const memberSession = inject(MemberSessionService);
+  const groupService = inject(GroupService);
+  const router = inject(Router);
+
+  const groupId = authService.groupId();
+  if (groupId === null) {
+    memberSession.clearActiveMember();
+    return router.createUrlTree(['']);
+  }
+
+  const member = memberSession.currentMember();
+  if (member === null || member.groupId !== groupId) {
+    memberSession.clearActiveMember();
+    return redirectToMemberSelection(router, groupId);
+  }
+
+  if (memberSession.isVerified()) {
+    return true;
+  }
+
+  const groupName = authService.claims()?.groupName;
+  if (!groupName) {
+    memberSession.clearActiveMember();
+    return redirectToMemberSelection(router, groupId);
+  }
+
+  return groupService.getGroup(groupName).pipe(
+    map(group => {
+      const rosterMember = (group.members ?? []).find(candidate =>
+        candidate.id === member.id && candidate.groupId === member.groupId);
+
+      if (!rosterMember) {
+        memberSession.clearActiveMember();
+        return redirectToMemberSelection(router, groupId);
+      }
+
+      memberSession.markVerified();
+      if (rosterMember.displayName !== member.displayName) {
+        memberSession.setActiveMember(rosterMember);
+      }
+      return true;
+    }),
+    catchError((error: HttpErrorResponse) => {
+      if (error.status === 401) {
+        // The auth interceptor logs out and navigates to the welcome route.
+        memberSession.clearActiveMember();
+        return of(router.createUrlTree(['']));
+      }
+      // Transient failures let the user through; the next navigation retries.
+      return of(true);
+    })
+  );
+};
+
 export const redirectIfAuthenticatedGuard: CanActivateFn = () => {
   const authService = inject(AuthService);
+  const memberSession = inject(MemberSessionService);
   const router = inject(Router);
 
   if (!authService.isAuthenticated()) {
@@ -54,5 +120,18 @@ export const redirectIfAuthenticatedGuard: CanActivateFn = () => {
   }
 
   const groupId = authService.groupId();
-  return groupId !== null ? router.createUrlTree(['page/select-user', groupId]) : true;
+  if (groupId === null) {
+    memberSession.clearActiveMember();
+    return true;
+  }
+
+  const member = memberSession.currentMember();
+  if (member !== null && member.groupId === groupId) {
+    return router.createUrlTree(['page', groupId, 'events']);
+  }
+
+  if (member !== null) {
+    memberSession.clearActiveMember();
+  }
+  return redirectToMemberSelection(router, groupId);
 };
