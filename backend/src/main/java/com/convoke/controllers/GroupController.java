@@ -61,19 +61,19 @@ public class GroupController {
     }
 
     @RequestMapping(value = "/api/groups/{name}/admin/password", method = RequestMethod.PUT)
-    public ResponseEntity<Void> changeGroupPassword(@PathVariable("name") String name,
-                                                    @RequestBody ChangeGroupPasswordDTO changeGroupPasswordDTO,
-                                                    @AuthenticationPrincipal GroupPrincipal principal) {
-        groupService.changeGroupPassword(name, principal.getId(), changeGroupPasswordDTO);
-        return ResponseEntity.noContent().build();
+    public ResponseEntity<LoginResponseDTO> changeGroupPassword(@PathVariable("name") String name,
+                                                                @RequestBody ChangeGroupPasswordDTO changeGroupPasswordDTO,
+                                                                @AuthenticationPrincipal GroupPrincipal principal) {
+        GroupSession changed = groupService.changeGroupPassword(name, principal.getId(), changeGroupPasswordDTO);
+        return ResponseEntity.ok(freshSession(changed));
     }
 
     @RequestMapping(value = "/api/groups/{name}/admin/passphrase", method = RequestMethod.PUT)
-    public ResponseEntity<Void> changeAdminPassphrase(@PathVariable("name") String name,
-                                                      @RequestBody ChangeAdminPassphraseDTO changeAdminPassphraseDTO,
-                                                      @AuthenticationPrincipal GroupPrincipal principal) {
-        groupService.changeAdminPassphrase(name, principal.getId(), changeAdminPassphraseDTO);
-        return ResponseEntity.noContent().build();
+    public ResponseEntity<LoginResponseDTO> changeAdminPassphrase(@PathVariable("name") String name,
+                                                                  @RequestBody ChangeAdminPassphraseDTO changeAdminPassphraseDTO,
+                                                                  @AuthenticationPrincipal GroupPrincipal principal) {
+        GroupSession changed = groupService.changeAdminPassphrase(name, principal.getId(), changeAdminPassphraseDTO);
+        return ResponseEntity.ok(freshSession(changed));
     }
 
     @RequestMapping(value = "/api/groups/{name}/admin/members", method = RequestMethod.POST)

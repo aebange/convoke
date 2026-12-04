@@ -8,6 +8,7 @@ import com.convoke.services.AuthService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
 import com.convoke.services.GroupHistoryService;
+import com.convoke.services.GroupSessionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -53,10 +54,21 @@ class GroupHistoryControllerTest {
     private GroupDetailsService groupDetailsService;
 
     @MockitoBean
+    private GroupSessionService groupSessionService;
+
+    @MockitoBean
     private GroupHistoryService groupHistoryService;
 
     @MockitoBean
     private ExceptionService exceptionService;
+
+    @org.junit.jupiter.api.BeforeEach
+    void allowCurrentSessions() {
+        org.mockito.Mockito.lenient()
+                .when(groupSessionService.isCurrent(org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(true);
+    }
 
     @Test
     void returnsTheAuthenticatedGroupsHistory() throws Exception {

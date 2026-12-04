@@ -252,7 +252,7 @@ class GroupAdminLocalPostgresTest {
 
         mockMvc.perform(get("/api/groups/{name}", groupA.groupName())
                         .header("Authorization", "Bearer " + oldToken))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isUnauthorized());
 
         Map<String, Object> entry = onlyHistoryEntry(groupA.groupId());
         assertThat(entry.get("actor_name")).isEqualTo(groupA.memberName());
@@ -317,11 +317,15 @@ class GroupAdminLocalPostgresTest {
         String token = tokenFor(groupA.groupId(), groupA.groupName());
         String newPassword = "Changed12345";
 
-        mockMvc.perform(put("/api/groups/{name}/admin/password", groupA.groupName())
+        MvcResult changed = mockMvc.perform(put("/api/groups/{name}/admin/password", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(adminPasswordBody(ADMIN_PASSPHRASE, groupA.memberId(), newPassword)))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andReturn();
+        String newToken = objectMapper.readTree(changed.getResponse().getContentAsString())
+                .get("token").asText();
 
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -333,8 +337,16 @@ class GroupAdminLocalPostgresTest {
                         .content(loginBody(groupA.groupName(), newPassword)))
                 .andExpect(status().isOk());
 
+        mockMvc.perform(get("/api/auth/session")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/auth/session")
+                        .header("Authorization", "Bearer " + newToken))
+                .andExpect(status().isNoContent());
+
         mockMvc.perform(post("/api/groups/{name}/admin/verify", groupA.groupName())
-                        .header("Authorization", "Bearer " + token)
+                        .header("Authorization", "Bearer " + newToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(adminBody(ADMIN_PASSPHRASE, groupA.memberId())))
                 .andExpect(status().isNoContent());
@@ -348,7 +360,7 @@ class GroupAdminLocalPostgresTest {
                 .doesNotContain(GROUP_PASSWORD)
                 .doesNotContain(newPassword)
                 .doesNotContain("$2a$");
-        assertHistoryApiEntry(groupA.groupName(), token, "GROUP_PASSWORD_CHANGED", groupA.memberName());
+        assertHistoryApiEntry(groupA.groupName(), newToken, "GROUP_PASSWORD_CHANGED", groupA.memberName());
     }
 
     @Test
@@ -356,20 +368,30 @@ class GroupAdminLocalPostgresTest {
         String token = tokenFor(groupA.groupId(), groupA.groupName());
         String newAdminPassphrase = "NewAdmin12345";
 
-        mockMvc.perform(put("/api/groups/{name}/admin/passphrase", groupA.groupName())
+        MvcResult changed = mockMvc.perform(put("/api/groups/{name}/admin/passphrase", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(adminPassphraseBody(ADMIN_PASSPHRASE, groupA.memberId(), newAdminPassphrase)))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andReturn();
+        String newToken = objectMapper.readTree(changed.getResponse().getContentAsString())
+                .get("token").asText();
 
         mockMvc.perform(post("/api/groups/{name}/admin/verify", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(adminBody(ADMIN_PASSPHRASE, groupA.memberId())))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/groups/{name}/admin/verify", groupA.groupName())
+                        .header("Authorization", "Bearer " + newToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(adminBody(ADMIN_PASSPHRASE, groupA.memberId())))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(post("/api/groups/{name}/admin/verify", groupA.groupName())
-                        .header("Authorization", "Bearer " + token)
+                        .header("Authorization", "Bearer " + newToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(adminBody(newAdminPassphrase, groupA.memberId())))
                 .andExpect(status().isNoContent());
@@ -388,7 +410,7 @@ class GroupAdminLocalPostgresTest {
                 .doesNotContain(ADMIN_PASSPHRASE)
                 .doesNotContain(newAdminPassphrase)
                 .doesNotContain("$2a$");
-        assertHistoryApiEntry(groupA.groupName(), token, "ADMIN_PASSPHRASE_CHANGED", groupA.memberName());
+        assertHistoryApiEntry(groupA.groupName(), newToken, "ADMIN_PASSPHRASE_CHANGED", groupA.memberName());
     }
 
     @Test
@@ -588,7 +610,7 @@ class GroupAdminLocalPostgresTest {
 
         mockMvc.perform(get("/api/groups/{name}", groupA.groupName())
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

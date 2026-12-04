@@ -3,6 +3,7 @@ package com.convoke.config;
 import com.convoke.security.JwtAuthFilter;
 import com.convoke.security.JwtService;
 import com.convoke.services.GroupDetailsService;
+import com.convoke.services.GroupSessionService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -27,13 +28,16 @@ public class SecurityConfig {
     private final GroupDetailsService groupDetailsService;
     private final BCryptPasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final GroupSessionService groupSessionService;
 
     public SecurityConfig(GroupDetailsService groupDetailsService,
                           BCryptPasswordEncoder passwordEncoder,
-                          JwtService jwtService) {
+                          JwtService jwtService,
+                          GroupSessionService groupSessionService) {
         this.groupDetailsService = groupDetailsService;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.groupSessionService = groupSessionService;
     }
 
     @Bean
@@ -59,6 +63,7 @@ public class SecurityConfig {
                         .sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 )
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET, "/api/auth/session").authenticated()
                         .requestMatchers("/api/auth/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/groups/check-name").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/groups/create").permitAll()
@@ -83,7 +88,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED))
                 )
                 .addFilterBefore(
-                        new JwtAuthFilter(jwtService),
+                        new JwtAuthFilter(jwtService, groupSessionService),
                         UsernamePasswordAuthenticationFilter.class
                 );
 

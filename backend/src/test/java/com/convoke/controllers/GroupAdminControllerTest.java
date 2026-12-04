@@ -12,6 +12,7 @@ import com.convoke.security.JwtService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
 import com.convoke.services.GroupService;
+import com.convoke.services.GroupSessionService;
 import com.convoke.services.GroupSession;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -67,7 +68,18 @@ class GroupAdminControllerTest {
     private GroupService groupService;
 
     @MockitoBean
+    private GroupSessionService groupSessionService;
+
+    @MockitoBean
     private ExceptionService exceptionService;
+
+    @org.junit.jupiter.api.BeforeEach
+    void allowCurrentSessions() {
+        org.mockito.Mockito.lenient()
+                .when(groupSessionService.isCurrent(org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(true);
+    }
 
     @Test
     void verifyAdminUsesTokenGroupAndRequestBody() throws Exception {
@@ -140,13 +152,24 @@ class GroupAdminControllerTest {
     }
 
     @Test
-    void changeGroupPasswordUsesTokenGroupAndReturnsNoContent() throws Exception {
-        mockMvc.perform(put("/api/groups/MyGroup/admin/password")
+    void changeGroupPasswordUsesTokenGroupAndReturnsFreshSession() throws Exception {
+        when(groupService.changeGroupPassword(eq("MyGroup"), eq(7), any(ChangeGroupPasswordDTO.class)))
+                .thenReturn(new GroupSession(7, "MyGroup", SESSION_VERSION + "-password"));
+
+        MvcResult result = mockMvc.perform(put("/api/groups/MyGroup/admin/password")
                         .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"adminPassphrase\":\"admin456\",\"actorMemberId\":101,"
                                 + "\"newPassword\":\"newpass123\"}"))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.groupId").value(7))
+                .andExpect(jsonPath("$.groupName").value("MyGroup"))
+                .andReturn();
+
+        String returnedToken = objectMapper.readTree(result.getResponse().getContentAsString())
+                .get("token").asText();
+        assertEquals(SESSION_VERSION + "-password", jwtService.parse(returnedToken).get("sv", String.class));
 
         verify(groupService).changeGroupPassword(
                 eq("MyGroup"),
@@ -157,13 +180,24 @@ class GroupAdminControllerTest {
     }
 
     @Test
-    void changeAdminPassphraseUsesTokenGroupAndReturnsNoContent() throws Exception {
-        mockMvc.perform(put("/api/groups/MyGroup/admin/passphrase")
+    void changeAdminPassphraseUsesTokenGroupAndReturnsFreshSession() throws Exception {
+        when(groupService.changeAdminPassphrase(eq("MyGroup"), eq(7), any(ChangeAdminPassphraseDTO.class)))
+                .thenReturn(new GroupSession(7, "MyGroup", SESSION_VERSION + "-passphrase"));
+
+        MvcResult result = mockMvc.perform(put("/api/groups/MyGroup/admin/passphrase")
                         .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"adminPassphrase\":\"admin456\",\"actorMemberId\":101,"
                                 + "\"newAdminPassphrase\":\"newadmin123\"}"))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.groupId").value(7))
+                .andExpect(jsonPath("$.groupName").value("MyGroup"))
+                .andReturn();
+
+        String returnedToken = objectMapper.readTree(result.getResponse().getContentAsString())
+                .get("token").asText();
+        assertEquals(SESSION_VERSION + "-passphrase", jwtService.parse(returnedToken).get("sv", String.class));
 
         verify(groupService).changeAdminPassphrase(
                 eq("MyGroup"),

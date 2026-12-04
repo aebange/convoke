@@ -14,6 +14,7 @@ import com.convoke.services.AuthService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
 import com.convoke.services.GroupService;
+import com.convoke.services.GroupSessionService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -77,7 +78,18 @@ class AuthControllerTest {
     private GroupService groupService;
 
     @MockitoBean
+    private GroupSessionService groupSessionService;
+
+    @MockitoBean
     private ExceptionService exceptionService;
+
+    @org.junit.jupiter.api.BeforeEach
+    void allowCurrentSessions() {
+        org.mockito.Mockito.lenient()
+                .when(groupSessionService.isCurrent(org.mockito.ArgumentMatchers.anyInt(),
+                        org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(true);
+    }
 
     // ------------------------------------------------------------------ login
 
