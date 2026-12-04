@@ -1,6 +1,7 @@
 import {Component, ElementRef, HostListener, ViewChild} from '@angular/core';
 import {Router} from '@angular/router';
 import {AuthService} from '../../../services/auth.service';
+import {MemberSessionService} from '../../../services/member-session.service';
 
 @Component({
   selector: 'app-mobile-topnav',
@@ -19,6 +20,7 @@ export class MobileTopnavComponent {
 
   public constructor(
     private authService: AuthService,
+    private memberSessionService: MemberSessionService,
     private router: Router
   ) {
   }
@@ -34,6 +36,12 @@ export class MobileTopnavComponent {
   public openAdmin(): void {
     this.closeMenu();
     this.router.navigate(['/page', this.authService.groupId(), 'admin']);
+  }
+
+  public switchIdentity(): void {
+    this.closeMenu();
+    this.memberSessionService.clearActiveMember();
+    this.router.navigate(['/page/select-user', this.authService.groupId()]);
   }
 
   public logout(): void {

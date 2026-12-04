@@ -3,7 +3,7 @@ import {HttpClient} from '@angular/common/http';
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {Router} from '@angular/router';
 import {AuthService} from '../../../services/auth.service';
-import {MemberSessionService} from '../../../services/member-session.service';
+import {MemberSessionService, MEMBER_KEY} from '../../../services/member-session.service';
 import {MobileTopnavComponent} from './mobile-topnav.component';
 
 const TOKEN_KEY = 'convoke.jwt';
@@ -27,6 +27,7 @@ function createSyntheticToken(): string {
 describe('MobileTopnavComponent', () => {
   let fixture: ComponentFixture<MobileTopnavComponent>;
   let authService: AuthService;
+  let memberSessionService: MemberSessionService;
   let router: jasmine.SpyObj<Router>;
   let token: string;
 
@@ -44,12 +45,13 @@ describe('MobileTopnavComponent', () => {
     }).compileComponents();
 
     authService = TestBed.inject(AuthService);
+    memberSessionService = TestBed.inject(MemberSessionService);
     fixture = TestBed.createComponent(MobileTopnavComponent);
     fixture.detectChanges();
   });
 
   afterEach(() => {
-    localStorage.removeItem(TOKEN_KEY);
+    localStorage.clear();
   });
 
   function trigger(): HTMLButtonElement {
@@ -62,6 +64,10 @@ describe('MobileTopnavComponent', () => {
 
   function logoutButton(): HTMLButtonElement {
     return fixture.nativeElement.querySelector('[data-testid="mobile-logout"]') as HTMLButtonElement;
+  }
+
+  function switchIdentityButton(): HTMLButtonElement {
+    return fixture.nativeElement.querySelector('[data-testid="mobile-switch-identity"]') as HTMLButtonElement;
   }
 
   function click(element: HTMLElement): void {
@@ -190,7 +196,36 @@ describe('MobileTopnavComponent', () => {
     expect(menu().hidden).toBeTrue();
   });
 
+  it('shows Switch identity between Admin and Log out', () => {
+    click(trigger());
+
+    const admin = fixture.nativeElement.querySelector('[data-testid="mobile-admin-link"]');
+    const switchIdentity = switchIdentityButton();
+
+    expect(menu().hidden).toBeFalse();
+    expect(switchIdentity).not.toBeNull();
+    expect(switchIdentity.tagName).toBe('BUTTON');
+    expect(switchIdentity.textContent).toContain('Switch identity');
+    expect(admin.nextElementSibling).toBe(switchIdentity);
+    expect(switchIdentity.nextElementSibling).toBe(logoutButton());
+  });
+
+  it('clears the active member and keeps the group session when switching identity', () => {
+    memberSessionService.setActiveMember({id: 41, groupId: GROUP_ID, displayName: 'Zoe'});
+
+    click(trigger());
+    click(switchIdentityButton());
+
+    expect(menu().hidden).toBeTrue();
+    expect(memberSessionService.currentMember()).toBeNull();
+    expect(localStorage.getItem(MEMBER_KEY)).toBeNull();
+    expect(localStorage.getItem(TOKEN_KEY)).toBe(token);
+    expect(authService.isAuthenticated()).toBeTrue();
+    expect(router.navigate).toHaveBeenCalledWith(['/page/select-user', GROUP_ID]);
+  });
+
   it('logs out, clears auth state, and navigates after authentication is reset', () => {
+    memberSessionService.setActiveMember({id: 41, groupId: GROUP_ID, displayName: 'Zoe'});
     expect(authService.getToken()).toBe(token);
     expect(authService.isAuthenticated()).toBeTrue();
     expect(authService.groupId()).toBe(GROUP_ID);
@@ -204,6 +239,7 @@ describe('MobileTopnavComponent', () => {
     logout();
 
     expect(localStorage.getItem(TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(MEMBER_KEY)).toBeNull();
     expect(authService.getToken()).toBeNull();
     expect(authService.isAuthenticated()).toBeFalse();
     expect(authService.groupId()).toBeNull();

@@ -263,4 +263,19 @@ describe('auth guards', () => {
     expect(router.url).toBe(`/page/select-user/${GROUP_ID}`);
     expect(memberSession.currentMember()).toBeNull();
   });
+
+  it('returns to member selection after the active member is cleared', async () => {
+    localStorage.setItem(TOKEN_KEY, tokenFor());
+    await createHarness();
+    memberSession.setActiveMember(zoe);
+    memberSession.clearActiveMember();
+
+    await navigate(`/page/${GROUP_ID}/events`);
+    await waitForUrl(`/page/select-user/${GROUP_ID}`);
+    expect(router.url).toBe(`/page/select-user/${GROUP_ID}`);
+
+    await navigate('/');
+    await waitForUrl(`/page/select-user/${GROUP_ID}`);
+    expect(router.url).toBe(`/page/select-user/${GROUP_ID}`);
+  });
 });
