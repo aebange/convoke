@@ -88,6 +88,14 @@ describe('ErrorInterceptor', () => {
     expect(errorService.addError).not.toHaveBeenCalled();
   });
 
+  it('keeps a rate-limited login error inline', () => {
+    http.post(loginUrl, {}).subscribe({error: () => undefined});
+
+    httpMock.expectOne(loginUrl).flush('', {status: 429, statusText: 'Too Many Requests'});
+
+    expect(errorService.addError).not.toHaveBeenCalled();
+  });
+
   it('still keeps group-name-check errors inline', () => {
     http.get(checkNameUrl).subscribe({error: () => undefined});
 

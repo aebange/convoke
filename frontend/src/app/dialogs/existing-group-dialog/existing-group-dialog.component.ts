@@ -5,7 +5,7 @@ import {MatDialogRef} from '@angular/material/dialog';
 import {ErrorStateMatcher} from '@angular/material/core';
 import {HttpClient, HttpErrorResponse} from '@angular/common/http';
 import {Router} from '@angular/router';
-import {AuthService} from '../../services/auth.service';
+import {AuthService, LoginThrottledError} from '../../services/auth.service';
 import {
   groupExistsValidator,
   passwordContainsLetter,
@@ -312,13 +312,34 @@ export class ExistingGroupDialogComponent implements OnInit {
         this.dialogRef.close();
         this.router.navigate(['page/select-user', response.groupId]);
       },
-      error: (error: HttpErrorResponse) => {
+      error: (error: unknown) => {
         this.submitting = false;
-        this.loginError = error.status === 401
-          ? 'Invalid group name or password'
-          : 'Something went wrong. Please try again.';
+        this.loginError = this.loginErrorMessage(error);
       }
     });
+  }
+
+  private loginErrorMessage(error: unknown): string {
+    if (error instanceof LoginThrottledError) {
+      if (error.retryAfterSeconds === null) {
+        return 'Too many failed attempts. Try again in a few minutes.';
+      }
+      return `Too many failed attempts. Try again in ${this.formatRetryAfter(error.retryAfterSeconds)}.`;
+    }
+
+    if (error instanceof HttpErrorResponse && error.status === 401) {
+      return 'Invalid group name or password';
+    }
+
+    return 'Something went wrong. Please try again.';
+  }
+
+  private formatRetryAfter(seconds: number): string {
+    if (seconds >= 60) {
+      const minutes = Math.ceil(seconds / 60);
+      return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+    }
+    return seconds === 1 ? '1 second' : `${seconds} seconds`;
   }
 
   private togglePassword(status: string): void {

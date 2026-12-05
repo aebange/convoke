@@ -41,7 +41,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .allowedOriginPatterns("*")
                 .allowedMethods("GET", "POST", "PUT", "DELETE")
                 .allowedHeaders("*")
-                .exposedHeaders("X-Accel-Buffering", "Cache-Control")
+                .exposedHeaders("X-Accel-Buffering", "Cache-Control", "Retry-After")
                 .allowCredentials(true);
     }
 }
