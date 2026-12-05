@@ -80,6 +80,21 @@ convoke.jwt.expiration-days: 30
 
 
 ##########################################################
+# Login Throttle Settings
+#
+# 5 free failed attempts per group, then an exponential lockout
+# (30s, 60s, 120s, ... capped at 900s). Idle entries are forgotten
+# after 900s. The in-memory map is bounded to protect the JVM.
+##########################################################
+convoke.auth.login-throttle:
+  free-attempts: 5
+  base-lockout-seconds: 30
+  max-lockout-seconds: 900
+  reset-after-seconds: 900
+  max-entries: 10000
+
+
+##########################################################
 # File Upload Settings
 ##########################################################
 spring.servlet.multipart.enabled: true

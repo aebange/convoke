@@ -4,6 +4,7 @@ import com.convoke.config.AppConfig;
 import com.convoke.config.SecurityConfig;
 import com.convoke.models.history.GroupHistoryEntryDTO;
 import com.convoke.security.JwtService;
+import com.convoke.security.LoginThrottle;
 import com.convoke.services.AuthService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
@@ -34,7 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = GroupHistoryController.class)
-@Import({SecurityConfig.class, AuthService.class, JwtService.class, AppConfig.class})
+@Import({SecurityConfig.class, AuthService.class, JwtService.class, AppConfig.class, LoginThrottle.class})
 @TestPropertySource(properties = {
         "convoke.jwt.secret=" + GroupHistoryControllerTest.SECRET,
         "convoke.jwt.expiration-days=30"

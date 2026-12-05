@@ -1,6 +1,6 @@
 import {TestBed} from '@angular/core/testing';
 import {HttpClientTestingModule, HttpTestingController} from '@angular/common/http/testing';
-import {AuthService, JwtClaims, LoginResponse, TOKEN_KEY} from './auth.service';
+import {AuthService, JwtClaims, LoginResponse, LoginThrottledError, TOKEN_KEY} from './auth.service';
 import {MemberSessionService, MEMBER_KEY} from './member-session.service';
 import {environment} from '../../environments/environment';
 
@@ -72,6 +72,62 @@ describe('AuthService', () => {
     expect(service.groupId()).toBe(7);
     expect(service.claims()?.groupName).toBe('MyGroup');
     expect(service.isAuthenticated()).toBe(true);
+  });
+
+  it('surfaces a 429 login as a typed throttled error carrying the retry-after seconds', () => {
+    let caught: unknown;
+
+    service.login('MyGroup', 'group123').subscribe({error: (error: unknown) => {
+      caught = error;
+    }});
+
+    httpMock.expectOne(`${environment.baseUrl}/api/auth/login`).flush('', {
+      status: 429,
+      statusText: 'Too Many Requests',
+      headers: {'Retry-After': '45'}
+    });
+
+    expect(caught).toBeInstanceOf(LoginThrottledError);
+    if (caught instanceof LoginThrottledError) {
+      expect(caught.retryAfterSeconds).toBe(45);
+    }
+  });
+
+  it('falls back when the retry-after header is missing', () => {
+    let caught: unknown;
+
+    service.login('MyGroup', 'group123').subscribe({error: (error: unknown) => {
+      caught = error;
+    }});
+
+    httpMock.expectOne(`${environment.baseUrl}/api/auth/login`).flush('', {
+      status: 429,
+      statusText: 'Too Many Requests'
+    });
+
+    expect(caught).toBeInstanceOf(LoginThrottledError);
+    if (caught instanceof LoginThrottledError) {
+      expect(caught.retryAfterSeconds).toBeNull();
+    }
+  });
+
+  it('falls back when the retry-after header is not a positive number', () => {
+    let caught: unknown;
+
+    service.login('MyGroup', 'group123').subscribe({error: (error: unknown) => {
+      caught = error;
+    }});
+
+    httpMock.expectOne(`${environment.baseUrl}/api/auth/login`).flush('', {
+      status: 429,
+      statusText: 'Too Many Requests',
+      headers: {'Retry-After': 'later'}
+    });
+
+    expect(caught).toBeInstanceOf(LoginThrottledError);
+    if (caught instanceof LoginThrottledError) {
+      expect(caught.retryAfterSeconds).toBeNull();
+    }
   });
 
   it('adopts a rename response and updates claims without another login', () => {

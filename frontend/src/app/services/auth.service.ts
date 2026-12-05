@@ -1,6 +1,6 @@
 import {computed, Injectable, signal} from '@angular/core';
 import {HttpClient, HttpErrorResponse} from '@angular/common/http';
-import {Observable, catchError, map, of, tap} from 'rxjs';
+import {Observable, catchError, map, of, tap, throwError} from 'rxjs';
 import {environment} from '../../environments/environment';
 import {MemberSessionService} from './member-session.service';
 
@@ -8,6 +8,13 @@ export interface LoginResponse {
   token: string;
   groupId: number;
   groupName: string;
+}
+
+export class LoginThrottledError extends Error {
+  public constructor(public readonly retryAfterSeconds: number | null) {
+    super('Too many failed attempts');
+    this.name = 'LoginThrottledError';
+  }
 }
 
 export interface JwtClaims {
@@ -85,6 +92,12 @@ export class AuthService {
       .pipe(
         tap((response: LoginResponse) => {
           this.storeToken(response.token);
+        }),
+        catchError((error: HttpErrorResponse) => {
+          if (error.status === 429) {
+            return throwError(() => new LoginThrottledError(this.retryAfterSeconds(error)));
+          }
+          return throwError(() => error);
         })
       );
   }
@@ -123,6 +136,15 @@ export class AuthService {
 
   public getToken(): string | null {
     return this.tokenSignal();
+  }
+
+  private retryAfterSeconds(error: HttpErrorResponse): number | null {
+    const header = error.headers?.get('Retry-After');
+    if (!header) {
+      return null;
+    }
+    const seconds = Number(header);
+    return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : null;
   }
 
   private storeToken(token: string): void {
