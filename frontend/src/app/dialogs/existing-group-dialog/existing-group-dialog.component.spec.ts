@@ -60,8 +60,18 @@ describe('ExistingGroupDialogComponent', () => {
     return debugElement ? debugElement.nativeElement as HTMLElement : null;
   }
 
+  function continueButton(): HTMLButtonElement {
+    return element('[data-testid="existing-group-continue"]') as HTMLButtonElement;
+  }
+
   function loginErrorText(): string {
     return element('[data-testid="existing-group-login-error"]')?.textContent?.trim() ?? '';
+  }
+
+  function renderThrottleMessage(): void {
+    fixture.detectChanges();
+    tick(0);
+    fixture.detectChanges();
   }
 
   function enterExistingGroupCredentials(): void {
@@ -79,7 +89,7 @@ describe('ExistingGroupDialogComponent', () => {
     fixture.detectChanges();
   }
 
-  it('shows the wait time in seconds when login is throttled', fakeAsync(() => {
+  it('shows the wait time in seconds and disables Continue while throttled', fakeAsync(() => {
     enterExistingGroupCredentials();
 
     component.continueClicked();
@@ -88,12 +98,22 @@ describe('ExistingGroupDialogComponent', () => {
       statusText: 'Too Many Requests',
       headers: {'Retry-After': '45'}
     });
-    fixture.detectChanges();
+    renderThrottleMessage();
 
     expect(loginErrorText()).toBe('Too many failed attempts. Try again in 45 seconds.');
+    expect(continueButton().disabled).toBeTrue();
+
+    continueButton().click();
+    httpMock.expectNone(loginUrl);
+
+    tick(45000);
+    fixture.detectChanges();
+
+    expect(loginErrorText()).toBe('');
+    expect(continueButton().disabled).toBeFalse();
   }));
 
-  it('rounds a long wait up to minutes', fakeAsync(() => {
+  it('rounds a long wait up to minutes and re-enables Continue when it ends', fakeAsync(() => {
     enterExistingGroupCredentials();
 
     component.continueClicked();
@@ -102,12 +122,19 @@ describe('ExistingGroupDialogComponent', () => {
       statusText: 'Too Many Requests',
       headers: {'Retry-After': '120'}
     });
-    fixture.detectChanges();
+    renderThrottleMessage();
 
     expect(loginErrorText()).toBe('Too many failed attempts. Try again in 2 minutes.');
+    expect(continueButton().disabled).toBeTrue();
+
+    tick(120000);
+    fixture.detectChanges();
+
+    expect(loginErrorText()).toBe('');
+    expect(continueButton().disabled).toBeFalse();
   }));
 
-  it('falls back to a general wait message when the retry-after header is missing', fakeAsync(() => {
+  it('falls back to a general wait message and still disables Continue for the lockout', fakeAsync(() => {
     enterExistingGroupCredentials();
 
     component.continueClicked();
@@ -115,9 +142,16 @@ describe('ExistingGroupDialogComponent', () => {
       status: 429,
       statusText: 'Too Many Requests'
     });
-    fixture.detectChanges();
+    renderThrottleMessage();
 
     expect(loginErrorText()).toBe('Too many failed attempts. Try again in a few minutes.');
+    expect(continueButton().disabled).toBeTrue();
+
+    tick(180000);
+    fixture.detectChanges();
+
+    expect(loginErrorText()).toBe('');
+    expect(continueButton().disabled).toBeFalse();
   }));
 
   it('still shows the invalid credentials message on a 401', fakeAsync(() => {
@@ -128,6 +162,7 @@ describe('ExistingGroupDialogComponent', () => {
     fixture.detectChanges();
 
     expect(loginErrorText()).toBe('Invalid group name or password');
+    expect(continueButton().disabled).toBeFalse();
   }));
 
   it('shows no message and enters the group on a successful login', fakeAsync(() => {

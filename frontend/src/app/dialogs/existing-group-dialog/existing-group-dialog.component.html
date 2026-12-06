@@ -159,8 +159,15 @@
         {{ loginError }}
       </div>
 
+      <div *ngIf="throttleMessage$ | async as throttleMessage"
+           data-testid="existing-group-login-error"
+           class="w-full rounded-md border border-red-500 bg-red-500/20 text-white text-sm px-3 py-2 mb-3">
+        {{ throttleMessage }}
+      </div>
+
       <!-- Continue Button -->
-      <button class="flex transition-all duration-300 bg-secondary text-primary w-full flex-shrink-0 h-[56px]
+      <button data-testid="existing-group-continue"
+              class="flex transition-all duration-300 bg-secondary text-primary w-full flex-shrink-0 h-[56px]
           self-center rounded-md items-center justify-center
          gap-3 disabled:bg-secondary/25" (click)="this.continueClicked()" [disabled]="!this.canSubmit">
         <mat-spinner *ngIf="this.submitting" diameter="20"></mat-spinner>
