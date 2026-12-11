@@ -49,6 +49,27 @@ public class AvailabilityService {
     }
 
     /**
+     * Cross-checks the {@code {name}} path variable against the authenticated group id.
+     * The group scope is always taken from the JWT principal; the path variable is never
+     * trusted. A mismatch is reported as 404 so other groups' existence is not revealed.
+     */
+    public void assertGroupAccess(String groupName, int authenticatedGroupId) {
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT id
+                        FROM groups
+                        WHERE id = :groupId
+                          AND lower(name) = lower(:name)
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("groupId", authenticatedGroupId)
+                        .addValue("name", groupName));
+
+        if (!rs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found");
+        }
+    }
+
+    /**
      * Returns all members' entries in the group. DAY and BLOCK entries are limited to the
      * requested date range; WEEKLY entries are always returned because they apply every
      * week. Results are ordered by member, kind and date.
