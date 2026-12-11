@@ -9,6 +9,7 @@ import com.convoke.models.groups.ChangeGroupPasswordDTO;
 import com.convoke.models.groups.RenameGroupDTO;
 import com.convoke.models.members.GetMemberDTO;
 import com.convoke.security.JwtService;
+import com.convoke.services.ActingMemberService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
 import com.convoke.services.GroupService;
@@ -72,6 +73,9 @@ class GroupAdminControllerTest {
 
     @MockitoBean
     private ExceptionService exceptionService;
+
+    @MockitoBean
+    private ActingMemberService actingMemberService;
 
     @org.junit.jupiter.api.BeforeEach
     void allowCurrentSessions() {

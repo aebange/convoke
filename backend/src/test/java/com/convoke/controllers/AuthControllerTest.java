@@ -11,6 +11,7 @@ import com.convoke.models.members.GetMemberDTO;
 import com.convoke.security.GroupPrincipal;
 import com.convoke.security.JwtService;
 import com.convoke.security.LoginThrottle;
+import com.convoke.services.ActingMemberService;
 import com.convoke.services.AuthService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
@@ -98,6 +99,9 @@ class AuthControllerTest {
 
     @MockitoBean
     private ExceptionService exceptionService;
+
+    @MockitoBean
+    private ActingMemberService actingMemberService;
 
     @org.junit.jupiter.api.BeforeEach
     void allowCurrentSessions() {

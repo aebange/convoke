@@ -1,8 +1,12 @@
 package com.convoke.config;
 
+import com.convoke.security.ActingMemberResolver;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.servlet.config.annotation.*;
+
+import java.util.List;
 
 
 @Configuration
@@ -10,6 +14,17 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     @Value("${disable.cors}")
     private boolean disableCors;
+
+    private final ActingMemberResolver actingMemberResolver;
+
+    public WebMvcConfig(ActingMemberResolver actingMemberResolver) {
+        this.actingMemberResolver = actingMemberResolver;
+    }
+
+    @Override
+    public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
+        resolvers.add(actingMemberResolver);
+    }
 
 
     private static final String[] CLASSPATH_RESOURCE_LOCATIONS = {

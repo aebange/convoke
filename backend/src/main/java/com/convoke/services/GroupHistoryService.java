@@ -2,6 +2,7 @@ package com.convoke.services;
 
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.history.GroupHistoryEntryDTO;
+import com.convoke.models.members.ActingMember;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -18,9 +19,12 @@ import java.util.List;
 public class GroupHistoryService {
 
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
+    private final ActingMemberService actingMemberService;
 
-    public GroupHistoryService(NamedParameterJdbcTemplate namedParameterJdbcTemplate) {
+    public GroupHistoryService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
+                               ActingMemberService actingMemberService) {
         this.namedParameterJdbcTemplate = namedParameterJdbcTemplate;
+        this.actingMemberService = actingMemberService;
     }
 
     /**
@@ -30,7 +34,22 @@ public class GroupHistoryService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(int groupId, int actorMemberId, GroupHistoryAction action, String details) {
         String actorName = fetchActorName(groupId, actorMemberId);
+        insertHistory(groupId, actorMemberId, actorName, action, details);
+    }
 
+    /**
+     * Records one member-facing group activity entry using an already resolved actor.
+     * The membership is re-checked inside the caller's transaction because the member
+     * could have been removed between resolution and recording.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void record(int groupId, ActingMember actor, GroupHistoryAction action, String details) {
+        ActingMember resolved = actingMemberService.resolve(groupId, actor.memberId());
+        insertHistory(groupId, resolved.memberId(), resolved.displayName(), action, details);
+    }
+
+    private void insertHistory(int groupId, int actorMemberId, String actorName,
+                               GroupHistoryAction action, String details) {
         String sql = """
                 INSERT INTO group_history (group_id, actor_member_id, actor_name, action, details)
                 VALUES (:groupId, :actorMemberId, :actorName, :action, :details)
@@ -93,21 +112,6 @@ public class GroupHistoryService {
     }
 
     private String fetchActorName(int groupId, int actorMemberId) {
-        String sql = """
-                SELECT display_name
-                FROM members
-                WHERE id = :actorMemberId
-                  AND group_id = :groupId
-                """;
-
-        MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("groupId", groupId)
-                .addValue("actorMemberId", actorMemberId);
-
-        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet(sql, params);
-        if (!rs.next()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid acting member");
-        }
-        return rs.getString("display_name");
+        return actingMemberService.resolve(groupId, actorMemberId).displayName();
     }
 }
