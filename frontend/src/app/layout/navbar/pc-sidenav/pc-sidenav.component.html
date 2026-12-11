@@ -6,6 +6,13 @@
     <i class="fa-solid fa-clock-rotate-left"></i>
     <span>History</span>
   </a>
+  <a [routerLink]="['/page', authService.groupId(), 'availability']"
+     routerLinkActive="bg-primary text-white"
+     data-testid="desktop-availability-link"
+     class="flex items-center gap-3 rounded-lg px-3 py-2 font-semibold transition-colors hover:bg-primary hover:text-white">
+    <i class="fa-solid fa-calendar-check"></i>
+    <span>Availability</span>
+  </a>
   <a [routerLink]="['/page', authService.groupId(), 'admin']"
      routerLinkActive="bg-primary text-white"
      data-testid="desktop-admin-link"

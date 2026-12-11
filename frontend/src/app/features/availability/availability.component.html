@@ -1,0 +1,72 @@
+<div class="flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto">
+  <div class="flex flex-col gap-1">
+    <span class="text-3xl font-semibold text-primary tracking-tight">Availability</span>
+    <span class="text-primary text-sm tracking-wider">See when everyone in your group is free or busy.</span>
+  </div>
+
+  <ng-container *ngIf="state$ | async as state">
+    <div *ngIf="state.loading" data-testid="availability-loading"
+         class="flex items-center justify-center gap-3 rounded-lg border border-primary bg-white p-6 text-primary">
+      <i class="fa-solid fa-circle-notch fa-spin"></i>
+      <span>Loading availability...</span>
+    </div>
+
+    <div *ngIf="!state.loading && state.failed" data-testid="availability-error"
+         class="flex flex-col items-start gap-3 rounded-lg border border-primary bg-white p-6 text-primary">
+      <span>Unable to load availability.</span>
+      <button type="button" (click)="retry()"
+              class="rounded-lg bg-primary px-4 py-2 font-semibold text-white">
+        Try again
+      </button>
+    </div>
+
+    <div *ngIf="!state.loading && !state.failed && state.members.length === 0" data-testid="availability-empty"
+         class="flex flex-col gap-1 rounded-lg border border-dashed border-primary bg-white p-6 text-primary">
+      <span class="text-lg font-semibold">No availability yet.</span>
+      <span class="text-sm">When someone marks their availability, it will appear here.</span>
+    </div>
+
+    <div *ngIf="!state.loading && !state.failed && state.members.length > 0"
+         class="flex flex-col gap-4 w-full max-w-3xl">
+      <section *ngFor="let member of state.members; trackBy: trackByMemberId" data-testid="availability-member"
+               class="flex flex-col gap-3 rounded-lg border border-primary bg-white p-4 text-primary">
+        <h2 data-testid="availability-member-name" class="text-xl font-semibold">{{ member.displayName }}</h2>
+
+        <div *ngIf="member.weekly.length > 0" class="flex flex-col gap-1">
+          <h3 class="text-sm font-semibold uppercase tracking-wide text-gray-500">Weekly pattern</h3>
+          <ul class="flex flex-col gap-1">
+            <li *ngFor="let entry of member.weekly; trackBy: trackByEntryId"
+                data-testid="availability-weekly-entry" class="flex flex-wrap items-baseline gap-2 text-sm">
+              <span data-testid="availability-weekday" class="font-semibold">{{ weekdayLabel(entry.dayOfWeek) }}</span>
+              <span data-testid="availability-time">{{ timeRange(entry) }}</span>
+              <span data-testid="availability-status">{{ statusLabel(entry.status) }}</span>
+            </li>
+          </ul>
+        </div>
+
+        <div *ngIf="member.days.length > 0" class="flex flex-col gap-1">
+          <h3 class="text-sm font-semibold uppercase tracking-wide text-gray-500">Whole days</h3>
+          <ul class="flex flex-col gap-1">
+            <li *ngFor="let entry of member.days; trackBy: trackByEntryId"
+                data-testid="availability-day-entry" class="flex flex-wrap items-baseline gap-2 text-sm">
+              <span data-testid="availability-date" class="font-semibold">{{ entry.date }}</span>
+              <span data-testid="availability-status">{{ statusLabel(entry.status) }}</span>
+            </li>
+          </ul>
+        </div>
+
+        <div *ngIf="member.blocks.length > 0" class="flex flex-col gap-1">
+          <h3 class="text-sm font-semibold uppercase tracking-wide text-gray-500">Time blocks</h3>
+          <ul class="flex flex-col gap-1">
+            <li *ngFor="let entry of member.blocks; trackBy: trackByEntryId"
+                data-testid="availability-block-entry" class="flex flex-wrap items-baseline gap-2 text-sm">
+              <span data-testid="availability-date" class="font-semibold">{{ entry.date }}</span>
+              <span data-testid="availability-time">{{ timeRange(entry) }}</span>
+              <span data-testid="availability-status">{{ statusLabel(entry.status) }}</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+    </div>
+  </ng-container>
+</div>

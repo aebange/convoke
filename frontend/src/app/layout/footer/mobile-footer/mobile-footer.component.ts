@@ -21,6 +21,7 @@ export class MobileFooterComponent {
     {label: 'Members', icon: 'fa-user-group', route: 'members'},
     {label: 'Votes', icon: 'fa-check-to-slot', route: 'votes'},
     {label: 'History', icon: 'fa-clock-rotate-left', route: 'history'},
+    {label: 'Availability', icon: 'fa-calendar-check', route: 'availability'},
     {label: 'Profile', icon: 'fa-user-cog', route: 'profile'},
   ];
 

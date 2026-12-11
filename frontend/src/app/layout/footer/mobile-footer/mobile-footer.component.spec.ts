@@ -31,6 +31,13 @@ describe('MobileFooterComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('History');
   });
 
+  it('includes an Availability navigation item', () => {
+    const link = fixture.nativeElement.querySelector('[data-testid="mobile-availability-link"]') as HTMLElement;
+
+    expect(link).not.toBeNull();
+    expect(link.textContent).toContain('Availability');
+  });
+
   it('stops observing router events after destruction', () => {
     const routeBeforeDestroy = component.activeRoute;
 
