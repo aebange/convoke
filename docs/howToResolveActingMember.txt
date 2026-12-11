@@ -1,0 +1,76 @@
+How to Resolve the Acting Member (Attribution Header)
+-----------------------------------------------------
+
+1. The contract
+   Every authenticated write endpoint that records who acted reads the member id from
+   this request header:
+
+        X-Convoke-Member: <memberId>
+
+   The value is the numeric id of a member that belongs to the authenticated group.
+   Read (GET) requests do not need it.
+
+   IMPORTANT: the acting member is attribution only (an honor-system identity). It must
+   never grant or widen authorization. No code may branch on it for an access decision.
+
+   The group used for validation always comes from the JWT principal
+   (GroupPrincipal.getId()). It never comes from the header, a path variable or a body
+   field. The JWT itself is unchanged and still carries only the group.
+
+
+2. Declare the parameter in a controller
+   Add a parameter annotated with @ActingMemberParam and typed ActingMember. The shared
+   argument resolver validates it before your service code runs, so there is no
+   per-endpoint validation to write:
+
+        @ResponseBody
+        @RequestMapping(value = "/api/groups/{name}/availability", method = RequestMethod.POST)
+        public ResponseEntity<?> saveAvailability(
+                @PathVariable("name") String name,
+                @ActingMemberParam ActingMember actor,
+                @RequestBody AvailabilityDTO body,
+                @AuthenticationPrincipal GroupPrincipal principal) {
+            // actor.memberId() and actor.displayName() are validated and ready to use
+        }
+
+        import com.convoke.models.members.ActingMember;
+        import com.convoke.security.ActingMemberParam;
+
+   The resolver returns an ActingMember record: (int memberId, String displayName).
+
+
+3. Pass the actor to history
+   When you record history, use the overload that takes the resolved actor so the entry
+   is attributed the same way the request was:
+
+        groupHistoryService.record(principal.getId(), actor, GroupHistoryAction.MEMBER_ADDED, details);
+
+   That overload re-checks that the member still belongs to the group inside the calling
+   transaction, then writes actor_member_id and actor_name from the resolved actor.
+   The older record(int groupId, int actorMemberId, ...) overload still works for
+   existing callers.
+
+
+4. Error responses
+   - Missing X-Convoke-Member header: 400 with body "Acting member is required".
+   - Non-numeric header value: 400 with body "Invalid acting member".
+   - A member id that does not exist or belongs to another group: 400 with body
+     "Invalid acting member". The same message is used for both cases so the response
+     does not reveal whether the id exists in another group.
+   - No Authorization header: 401 from the JWT filter, before the resolver runs.
+
+   A rejected request writes no history row and changes no data.
+
+
+5. What the frontend sends
+   The Angular AuthInterceptor adds X-Convoke-Member to POST, PUT, PATCH and DELETE API
+   requests whenever a member is active in MemberSessionService. It is the member id and
+   nothing secret. It is not added to GET requests, and it is not added before a member
+   is chosen (so login, group creation and name checks still work).
+
+
+6. Implementation map
+   - ActingMemberParam            parameter annotation
+   - ActingMemberResolver         HandlerMethodArgumentResolver; owns the header name
+   - ActingMemberService          single membership lookup, shared with history
+   - WebMvcConfig                 registers the resolver via addArgumentResolvers
