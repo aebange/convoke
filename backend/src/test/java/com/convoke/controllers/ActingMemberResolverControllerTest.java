@@ -9,6 +9,7 @@ import com.convoke.services.ActingMemberService;
 import com.convoke.services.AuthService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
+import com.convoke.services.GroupHistoryService;
 import com.convoke.services.GroupSessionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,6 +58,9 @@ class ActingMemberResolverControllerTest {
 
     @MockitoBean
     private ActingMemberService actingMemberService;
+
+    @MockitoBean
+    private GroupHistoryService groupHistoryService;
 
     @MockitoBean
     private ExceptionService exceptionService;

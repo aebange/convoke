@@ -20,6 +20,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -138,6 +139,25 @@ class ActingMemberLocalPostgresTest {
                         .header("X-Convoke-Member", String.valueOf(group.memberId())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.displayName").value(group.memberName()));
+    }
+
+    @Test
+    void recordsHistoryAttributedToTheMemberFromTheHeader() throws Exception {
+        GroupFixture group = createGroupWithMember("Alice");
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        mockMvc.perform(post("/api/test/acting-member/history")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", String.valueOf(group.memberId())))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/groups/{name}/history", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].actorName").value(group.memberName()))
+                .andExpect(jsonPath("$[0].action").value("MEMBER_ADDED"))
+                .andExpect(jsonPath("$[0].details").value("Acted as " + group.memberName()));
     }
 
     private GroupFixture createGroupWithMember(String memberName) {
