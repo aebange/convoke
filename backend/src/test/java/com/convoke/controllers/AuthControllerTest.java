@@ -10,6 +10,7 @@ import com.convoke.models.members.CreateMemberDTO;
 import com.convoke.models.members.GetMemberDTO;
 import com.convoke.security.GroupPrincipal;
 import com.convoke.security.JwtService;
+import com.convoke.security.LoginThrottle;
 import com.convoke.services.AuthService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
@@ -21,7 +22,10 @@ import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -30,9 +34,15 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.web.server.ResponseStatusException;
 
 import javax.crypto.SecretKey;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
@@ -48,11 +58,13 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = {AuthController.class, GroupController.class})
-@Import({SecurityConfig.class, AuthService.class, JwtService.class, AppConfig.class})
+@Import({SecurityConfig.class, AuthService.class, JwtService.class, AppConfig.class,
+        LoginThrottle.class, AuthControllerTest.ClockTestConfig.class})
 @TestPropertySource(properties = {
         "convoke.jwt.secret=" + AuthControllerTest.SECRET,
         "convoke.jwt.expiration-days=30"
@@ -61,6 +73,7 @@ class AuthControllerTest {
 
     static final String SECRET = "3rs1PJDRvUbfiE69leG8gCWeTF1UL9BM/CRfKCIblfE=";
     static final String SESSION_VERSION = "33333333-3333-3333-3333-333333333333";
+    static final String PASSWORD_HASH = new BCryptPasswordEncoder().encode("secret123");
 
     @Autowired
     private MockMvc mockMvc;
@@ -70,6 +83,9 @@ class AuthControllerTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private MutableClock clock;
 
     @MockitoBean
     private GroupDetailsService groupDetailsService;
@@ -143,6 +159,122 @@ class AuthControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"groupName\":\"mygroup\"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void loginReturns429AfterRepeatedFailures() throws Exception {
+        String group = "throttled-group";
+        when(groupDetailsService.loadUserByUsername(group))
+                .thenReturn(new GroupPrincipal(7, "ThrottledGroup", PASSWORD_HASH, SESSION_VERSION));
+
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            login(group, "wrong-password").andExpect(status().isUnauthorized());
+        }
+
+        login(group, "wrong-password")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "30"))
+                .andExpect(content().string("Too many failed attempts. Try again later."));
+    }
+
+    @Test
+    void lockedGroupRejectsCorrectPasswordWith429() throws Exception {
+        String group = "locked-correct-group";
+        when(groupDetailsService.loadUserByUsername(group))
+                .thenReturn(new GroupPrincipal(7, "LockedCorrectGroup", PASSWORD_HASH, SESSION_VERSION));
+
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            login(group, "wrong-password").andExpect(status().isUnauthorized());
+        }
+
+        login(group, "secret123")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "30"));
+    }
+
+    @Test
+    void lockExpiresAndLoginWorksAgain() throws Exception {
+        String group = "expiring-group";
+        when(groupDetailsService.loadUserByUsername(group))
+                .thenReturn(new GroupPrincipal(7, "ExpiringGroup", PASSWORD_HASH, SESSION_VERSION));
+
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            login(group, "wrong-password").andExpect(status().isUnauthorized());
+        }
+        login(group, "wrong-password").andExpect(status().isTooManyRequests());
+
+        clock.advance(Duration.ofSeconds(31));
+
+        login(group, "secret123")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty());
+    }
+
+    @Test
+    void successfulLoginResetsFailureCount() throws Exception {
+        String group = "reset-group";
+        when(groupDetailsService.loadUserByUsername(group))
+                .thenReturn(new GroupPrincipal(7, "ResetGroup", PASSWORD_HASH, SESSION_VERSION));
+
+        for (int attempt = 1; attempt <= 4; attempt++) {
+            login(group, "wrong-password").andExpect(status().isUnauthorized());
+        }
+
+        login(group, "secret123").andExpect(status().isOk());
+
+        for (int attempt = 1; attempt <= 4; attempt++) {
+            login(group, "wrong-password").andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Test
+    void throttleIsPerGroup() throws Exception {
+        String lockedGroup = "group-locked";
+        String openGroup = "group-open";
+        when(groupDetailsService.loadUserByUsername(lockedGroup))
+                .thenReturn(new GroupPrincipal(7, "GroupLocked", PASSWORD_HASH, SESSION_VERSION));
+        when(groupDetailsService.loadUserByUsername(openGroup))
+                .thenReturn(new GroupPrincipal(8, "GroupOpen", PASSWORD_HASH, SESSION_VERSION));
+
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            login(lockedGroup, "wrong-password").andExpect(status().isUnauthorized());
+        }
+        login(lockedGroup, "wrong-password").andExpect(status().isTooManyRequests());
+
+        login(openGroup, "secret123")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.groupId").value(8));
+    }
+
+    @Test
+    void unknownGroupIsThrottledLikeKnownGroup() throws Exception {
+        String group = "unknown-throttle-group";
+        when(groupDetailsService.loadUserByUsername(group))
+                .thenThrow(new UsernameNotFoundException("Group not found"));
+
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            login(group, "wrong-password")
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(content().string("Invalid group name or password"));
+        }
+
+        login(group, "wrong-password")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "30"))
+                .andExpect(content().string("Too many failed attempts. Try again later."));
+    }
+
+    @Test
+    void missingPasswordDoesNotCountAsAttempt() throws Exception {
+        String group = "bad-request-group";
+        when(groupDetailsService.loadUserByUsername(group))
+                .thenReturn(new GroupPrincipal(7, "BadRequestGroup", PASSWORD_HASH, SESSION_VERSION));
+
+        for (int attempt = 1; attempt <= 10; attempt++) {
+            login(group, "").andExpect(status().isBadRequest());
+        }
+
+        login(group, "wrong-password").andExpect(status().isUnauthorized());
     }
 
     // --------------------------------------------------------------- protected
@@ -326,5 +458,49 @@ class AuthControllerTest {
                 .expiration(new Date(now - 3_600_000))
                 .signWith(key)
                 .compact();
+    }
+
+    private ResultActions login(String groupName, String password) throws Exception {
+        return mockMvc.perform(post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"groupName\":\"" + groupName + "\",\"password\":\"" + password + "\"}"));
+    }
+
+    @TestConfiguration
+    static class ClockTestConfig {
+
+        @Bean
+        @Primary
+        MutableClock testClock() {
+            return new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+        }
+    }
+
+    static final class MutableClock extends Clock {
+
+        private Instant instant;
+
+        MutableClock(Instant start) {
+            this.instant = start;
+        }
+
+        void advance(Duration duration) {
+            this.instant = this.instant.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
     }
 }

@@ -5,13 +5,21 @@ import {MatDialogRef} from '@angular/material/dialog';
 import {ErrorStateMatcher} from '@angular/material/core';
 import {HttpClient, HttpErrorResponse} from '@angular/common/http';
 import {Router} from '@angular/router';
-import {AuthService} from '../../services/auth.service';
+import {AuthService, LoginThrottledError} from '../../services/auth.service';
+import {BehaviorSubject, Observable, map, of, switchMap, takeWhile, timer} from 'rxjs';
 import {
   groupExistsValidator,
   passwordContainsLetter,
   passwordContainsNumber,
   passwordMinLength
 } from '../../utilities/validators';
+
+const DEFAULT_THROTTLE_SECONDS = 180;
+
+interface ThrottleConfig {
+  until: number;
+  showCountdown: boolean;
+}
 
 class ShowOnDirtyErrorStateMatcher implements ErrorStateMatcher {
   public isErrorState(control: FormControl | null, form: FormGroupDirective | NgForm | null): boolean {
@@ -33,6 +41,26 @@ export class ExistingGroupDialogComponent implements OnInit {
   public isTouchOnly = false;
   public showInlineErrors = false;
   public readonly errorStateMatcher = new ShowOnDirtyErrorStateMatcher();
+  private readonly throttleDeadline$ = new BehaviorSubject<ThrottleConfig | null>(null);
+  public readonly throttleMessage$: Observable<string | null> = this.throttleDeadline$.pipe(
+    switchMap((config: ThrottleConfig | null) => {
+      if (config === null) {
+        return of(null);
+      }
+      return timer(0, 1000).pipe(
+        map(() => Math.max(0, Math.ceil((config.until - Date.now()) / 1000))),
+        takeWhile((remaining: number) => remaining > 0, true),
+        map((remaining: number) => {
+          if (remaining <= 0) {
+            return null;
+          }
+          return config.showCountdown
+            ? `Too many failed attempts. Try again in ${this.formatRetryAfter(remaining)}.`
+            : 'Too many failed attempts. Try again in a few minutes.';
+        })
+      );
+    })
+  );
   private popoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
   private touchOnlyMedia: MediaQueryList | null = null;
   private inlineErrorMedia: MediaQueryList | null = null;
@@ -112,7 +140,13 @@ export class ExistingGroupDialogComponent implements OnInit {
   public get canSubmit(): boolean {
     return !this.submitting
       && this.groupForm.valid
-      && this.groupPasswordControl.enabled;
+      && this.groupPasswordControl.enabled
+      && !this.isThrottled();
+  }
+
+  private isThrottled(): boolean {
+    const config = this.throttleDeadline$.value;
+    return config !== null && Date.now() < config.until;
   }
 
   public get groupNameStatus(): 'none' | 'pending' | 'valid' | 'invalid' {
@@ -312,13 +346,36 @@ export class ExistingGroupDialogComponent implements OnInit {
         this.dialogRef.close();
         this.router.navigate(['page/select-user', response.groupId]);
       },
-      error: (error: HttpErrorResponse) => {
+      error: (error: unknown) => {
         this.submitting = false;
-        this.loginError = error.status === 401
-          ? 'Invalid group name or password'
-          : 'Something went wrong. Please try again.';
+        if (error instanceof LoginThrottledError) {
+          const seconds = error.retryAfterSeconds ?? DEFAULT_THROTTLE_SECONDS;
+          this.loginError = null;
+          this.throttleDeadline$.next({
+            until: Date.now() + seconds * 1000,
+            showCountdown: error.retryAfterSeconds !== null
+          });
+          return;
+        }
+        this.loginError = this.loginErrorMessage(error);
       }
     });
+  }
+
+  private loginErrorMessage(error: unknown): string {
+    if (error instanceof HttpErrorResponse && error.status === 401) {
+      return 'Invalid group name or password';
+    }
+
+    return 'Something went wrong. Please try again.';
+  }
+
+  private formatRetryAfter(seconds: number): string {
+    if (seconds >= 60) {
+      const minutes = Math.ceil(seconds / 60);
+      return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+    }
+    return seconds === 1 ? '1 second' : `${seconds} seconds`;
   }
 
   private togglePassword(status: string): void {
