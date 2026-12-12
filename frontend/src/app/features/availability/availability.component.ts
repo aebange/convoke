@@ -44,6 +44,8 @@ export interface AvailabilityView {
   isEditingOther: boolean;
   dateClass: (date: Date) => string;
   weekdays: WeekdayOption[];
+  minDate: Date;
+  maxDate: Date;
   loading: boolean;
   failed: boolean;
 }
@@ -84,6 +86,7 @@ export class AvailabilityComponent {
 
   private readonly reloadRequests$ = new BehaviorSubject<boolean>(true);
   private readonly selectedMemberId$ = new BehaviorSubject<number | null>(null);
+  private readonly range = availabilityRange();
 
   public constructor(
     private availabilityService: AvailabilityService,
@@ -104,7 +107,7 @@ export class AvailabilityComponent {
       this.selectedMemberId$,
       this.memberSessionService.activeMember$
     ]).pipe(
-      map(([data, selectedId, activeMember]) => buildView(data, selectedId, activeMember))
+      map(([data, selectedId, activeMember]) => buildView(data, selectedId, activeMember, this.range))
     );
   }
 
@@ -296,7 +299,7 @@ export class AvailabilityComponent {
 
     const loaded$ = forkJoin({
       group: this.groupService.getGroup(groupName),
-      entries: this.availabilityService.list(groupName)
+      entries: this.availabilityService.list(groupName, this.range.minDate, this.range.maxDate)
     }).pipe(
       map(({group, entries}) => ({
         members: (group.members ?? []).map(member => ({id: member.id, displayName: member.displayName})),
@@ -418,9 +421,23 @@ function resolveSelectedMember(members: AvailabilityMemberOption[],
   return members.length > 0 ? members[0] : null;
 }
 
+interface AvailabilityRange {
+  minDate: Date;
+  maxDate: Date;
+}
+
+function availabilityRange(): AvailabilityRange {
+  const today = new Date();
+  const minDate = new Date(today.getFullYear(), today.getMonth(), 1);
+  const maxDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  maxDate.setDate(maxDate.getDate() + 90);
+  return {minDate, maxDate};
+}
+
 function buildView(data: AvailabilityData,
                    selectedId: number | null,
-                   activeMember: ActiveMember | null): AvailabilityView {
+                   activeMember: ActiveMember | null,
+                   range: AvailabilityRange): AvailabilityView {
   const selectedMember = resolveSelectedMember(data.members, selectedId, activeMember);
   const selectedEntries = selectedMember
     ? data.entries.filter(entry => entry.memberId === selectedMember.id)
@@ -443,6 +460,8 @@ function buildView(data: AvailabilityData,
       && selectedMember.id !== activeMember.id,
     dateClass: buildDateClass(dayEntries),
     weekdays: WEEKDAYS,
+    minDate: range.minDate,
+    maxDate: range.maxDate,
     loading: data.loading,
     failed: data.failed
   };

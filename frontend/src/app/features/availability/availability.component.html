@@ -61,6 +61,8 @@
             <p class="text-sm">Tap a day to mark it free, then busy, then clear it.</p>
             <div class="w-full max-w-md">
               <mat-calendar [dateClass]="state.dateClass"
+                            [minDate]="state.minDate"
+                            [maxDate]="state.maxDate"
                             (selectedChange)="onDaySelected($event, state)"></mat-calendar>
             </div>
           </div>
