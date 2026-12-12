@@ -184,3 +184,13 @@ body {
     border-radius: 0 !important;
   }
 }
+
+.availability-free .mat-calendar-body-cell-content {
+  background-color: #dcfce7;
+  border-radius: 9999px;
+}
+
+.availability-busy .mat-calendar-body-cell-content {
+  background-color: #fee2e2;
+  border-radius: 9999px;
+}

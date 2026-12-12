@@ -1,9 +1,27 @@
 import {Component} from '@angular/core';
-import {BehaviorSubject, Observable, of} from 'rxjs';
-import {catchError, map, startWith, switchMap} from 'rxjs/operators';
+import {HttpErrorResponse} from '@angular/common/http';
+import {MatDialog} from '@angular/material/dialog';
+import {BehaviorSubject, combineLatest, forkJoin, Observable, of} from 'rxjs';
+import {catchError, map, startWith, switchMap, take, tap} from 'rxjs/operators';
 import {AuthService} from '../../services/auth.service';
 import {AvailabilityService} from '../../services/availability.service';
-import {AvailabilityEntry} from '../../models/availability/availability.models';
+import {GroupService} from '../../services/group.service';
+import {MemberSessionService} from '../../services/member-session.service';
+import {ActiveMember} from '../../models/groups/group.models';
+import {
+  AvailabilityEntry,
+  AvailabilityStatus,
+  SaveAvailability
+} from '../../models/availability/availability.models';
+import {
+  ConfirmAvailabilityDialogComponent,
+  ConfirmAvailabilityDialogData
+} from '../../dialogs/confirm-availability-dialog/confirm-availability-dialog.component';
+
+export interface AvailabilityMemberOption {
+  id: number;
+  displayName: string;
+}
 
 export interface MemberAvailability {
   memberId: number;
@@ -13,13 +31,39 @@ export interface MemberAvailability {
   blocks: AvailabilityEntry[];
 }
 
-interface AvailabilityState {
-  members: MemberAvailability[];
+export interface WeekdayOption {
+  iso: number;
+  label: string;
+}
+
+export interface AvailabilityView {
+  members: AvailabilityMemberOption[];
+  groupedMembers: MemberAvailability[];
+  selectedMember: AvailabilityMemberOption | null;
+  selectedEntries: AvailabilityEntry[];
+  isEditingOther: boolean;
+  dateClass: (date: Date) => string;
+  weekdays: WeekdayOption[];
   loading: boolean;
   failed: boolean;
 }
 
-const WEEKDAY_LABELS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+interface AvailabilityData {
+  members: AvailabilityMemberOption[];
+  entries: AvailabilityEntry[];
+  loading: boolean;
+  failed: boolean;
+}
+
+const WEEKDAYS: WeekdayOption[] = [
+  {iso: 1, label: 'Mon'},
+  {iso: 2, label: 'Tue'},
+  {iso: 3, label: 'Wed'},
+  {iso: 4, label: 'Thu'},
+  {iso: 5, label: 'Fri'},
+  {iso: 6, label: 'Sat'},
+  {iso: 7, label: 'Sun'}
+];
 
 @Component({
   selector: 'app-availability',
@@ -28,20 +72,208 @@ const WEEKDAY_LABELS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 })
 export class AvailabilityComponent {
 
-  public readonly state$: Observable<AvailabilityState>;
-  private readonly reloadRequests$ = new BehaviorSubject<void>(undefined);
+  public readonly view$: Observable<AvailabilityView>;
+
+  public blockDate = '';
+  public blockStart = '';
+  public blockEnd = '';
+  public weeklyStart: Record<number, string> = {};
+  public weeklyEnd: Record<number, string> = {};
+  public writeError: string | null = null;
+  public writeInFlight = false;
+
+  private readonly reloadRequests$ = new BehaviorSubject<boolean>(true);
+  private readonly selectedMemberId$ = new BehaviorSubject<number | null>(null);
 
   public constructor(
     private availabilityService: AvailabilityService,
+    private groupService: GroupService,
     private authService: AuthService,
+    private memberSessionService: MemberSessionService,
+    private dialog: MatDialog
   ) {
-    this.state$ = this.reloadRequests$.pipe(
-      switchMap(() => this.requestAvailability())
+    const data$ = this.reloadRequests$.pipe(
+      switchMap(showLoading => this.requestData(showLoading)),
+      tap(() => {
+        this.writeInFlight = false;
+      })
+    );
+
+    this.view$ = combineLatest([
+      data$,
+      this.selectedMemberId$,
+      this.memberSessionService.activeMember$
+    ]).pipe(
+      map(([data, selectedId, activeMember]) => buildView(data, selectedId, activeMember))
     );
   }
 
   public retry(): void {
-    this.reloadRequests$.next();
+    this.reloadRequests$.next(true);
+  }
+
+  public onMemberSelected(event: Event): void {
+    const memberId = Number((event.target as HTMLSelectElement).value);
+    if (Number.isFinite(memberId)) {
+      this.weeklyStart = {};
+      this.weeklyEnd = {};
+      this.selectedMemberId$.next(memberId);
+    }
+  }
+
+  public onDaySelected(date: Date | null, state: AvailabilityView): void {
+    if (!date || !state.selectedMember) {
+      return;
+    }
+
+    const groupName = this.groupName();
+    if (!groupName) {
+      return;
+    }
+
+    const memberId = state.selectedMember.id;
+    const key = localDateKey(date);
+    const existing = state.selectedEntries.find(entry => entry.kind === 'DAY' && entry.date === key) ?? null;
+
+    if (!existing) {
+      this.confirmThenRun(state, () => this.availabilityService.create(
+        groupName, memberId, {kind: 'DAY', status: 'FREE', date: key}));
+    } else if (existing.status === 'FREE') {
+      this.confirmThenRun(state, () => this.availabilityService.update(
+        groupName, memberId, existing.id, {kind: 'DAY', status: 'BUSY', date: key}));
+    } else {
+      this.confirmThenRun(state, () => this.availabilityService.delete(groupName, memberId, existing.id));
+    }
+  }
+
+  public onBlockDate(event: Event): void {
+    this.blockDate = inputValue(event);
+  }
+
+  public onBlockStart(event: Event): void {
+    this.blockStart = inputValue(event);
+  }
+
+  public onBlockEnd(event: Event): void {
+    this.blockEnd = inputValue(event);
+  }
+
+  public get blockValid(): boolean {
+    return this.blockDate.length > 0
+      && this.blockStart.length > 0
+      && this.blockEnd.length > 0
+      && this.blockEnd > this.blockStart;
+  }
+
+  public addTimeBlock(state: AvailabilityView): void {
+    if (!state.selectedMember || !this.blockValid) {
+      return;
+    }
+
+    const groupName = this.groupName();
+    if (!groupName) {
+      return;
+    }
+
+    const memberId = state.selectedMember.id;
+    const body: SaveAvailability = {
+      kind: 'BLOCK',
+      status: 'FREE',
+      date: this.blockDate,
+      startTime: this.blockStart,
+      endTime: this.blockEnd
+    };
+
+    this.confirmThenRun(state, () => this.availabilityService.create(groupName, memberId, body), () => {
+      this.blockStart = '';
+      this.blockEnd = '';
+    });
+  }
+
+  public weeklyEntry(state: AvailabilityView, iso: number): AvailabilityEntry | null {
+    return state.selectedEntries.find(entry => entry.kind === 'WEEKLY' && entry.dayOfWeek === iso) ?? null;
+  }
+
+  public toggleWeekly(iso: number, state: AvailabilityView): void {
+    if (!state.selectedMember) {
+      return;
+    }
+
+    const groupName = this.groupName();
+    if (!groupName) {
+      return;
+    }
+
+    const memberId = state.selectedMember.id;
+    const existing = this.weeklyEntry(state, iso);
+
+    if (!existing) {
+      this.confirmThenRun(state, () => this.availabilityService.create(
+        groupName, memberId, {kind: 'WEEKLY', status: 'FREE', dayOfWeek: iso}));
+    } else {
+      this.confirmThenRun(state, () => this.availabilityService.delete(groupName, memberId, existing.id));
+    }
+  }
+
+  public onWeeklyStart(iso: number, event: Event): void {
+    this.weeklyStart = {...this.weeklyStart, [iso]: inputValue(event)};
+  }
+
+  public onWeeklyEnd(iso: number, event: Event): void {
+    this.weeklyEnd = {...this.weeklyEnd, [iso]: inputValue(event)};
+  }
+
+  public weeklyTimesValid(iso: number): boolean {
+    const start = this.weeklyStart[iso] ?? '';
+    const end = this.weeklyEnd[iso] ?? '';
+    if (!start && !end) {
+      return true;
+    }
+    return start.length > 0 && end.length > 0 && end > start;
+  }
+
+  public applyWeeklyTimes(iso: number, state: AvailabilityView): void {
+    if (!state.selectedMember || !this.weeklyTimesValid(iso)) {
+      return;
+    }
+
+    const entry = this.weeklyEntry(state, iso);
+    const groupName = this.groupName();
+    if (!entry || !groupName) {
+      return;
+    }
+
+    const start = this.weeklyStart[iso] || null;
+    const end = this.weeklyEnd[iso] || null;
+    const body: SaveAvailability = {
+      kind: 'WEEKLY',
+      status: entry.status,
+      dayOfWeek: iso,
+      startTime: start,
+      endTime: end
+    };
+
+    this.confirmThenRun(state, () => this.availabilityService.update(
+      groupName, state.selectedMember!.id, entry.id, body));
+  }
+
+  public timeRange(entry: AvailabilityEntry): string {
+    if (!entry.startTime || !entry.endTime) {
+      return 'all day';
+    }
+    return `${shortTime(entry.startTime)} – ${shortTime(entry.endTime)}`;
+  }
+
+  public statusLabel(status: AvailabilityStatus): string {
+    return status === 'BUSY' ? 'Busy' : 'Free';
+  }
+
+  public weekdayLabel(dayOfWeek: number | null): string {
+    if (dayOfWeek === null || dayOfWeek < 1 || dayOfWeek > 7) {
+      return '';
+    }
+    const labels = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    return labels[dayOfWeek - 1];
   }
 
   public trackByMemberId(_index: number, member: MemberAvailability): number {
@@ -52,45 +284,168 @@ export class AvailabilityComponent {
     return entry.id;
   }
 
-  public weekdayLabel(dayOfWeek: number | null): string {
-    if (dayOfWeek === null || dayOfWeek < 1 || dayOfWeek > 7) {
-      return '';
-    }
-    return WEEKDAY_LABELS[dayOfWeek - 1];
+  public trackByWeekday(_index: number, day: WeekdayOption): number {
+    return day.iso;
   }
 
-  public timeRange(entry: AvailabilityEntry): string {
-    if (!entry.startTime || !entry.endTime) {
-      return 'all day';
-    }
-    return `${shortTime(entry.startTime)} – ${shortTime(entry.endTime)}`;
-  }
-
-  public statusLabel(status: string): string {
-    return status === 'BUSY' ? 'Busy' : 'Free';
-  }
-
-  private requestAvailability(): Observable<AvailabilityState> {
-    const groupName = this.authService.claims()?.groupName;
-
+  private requestData(showLoading: boolean): Observable<AvailabilityData> {
+    const groupName = this.groupName();
     if (!groupName) {
-      return of({members: [], loading: false, failed: true});
+      return of({members: [], entries: [], loading: false, failed: true});
     }
 
-    return this.availabilityService.list(groupName).pipe(
-      map((entries: AvailabilityEntry[]) => ({
-        members: groupByMember(entries),
+    const loaded$ = forkJoin({
+      group: this.groupService.getGroup(groupName),
+      entries: this.availabilityService.list(groupName)
+    }).pipe(
+      map(({group, entries}) => ({
+        members: (group.members ?? []).map(member => ({id: member.id, displayName: member.displayName})),
+        entries,
         loading: false,
         failed: false
       })),
-      startWith({members: [], loading: true, failed: false}),
-      catchError(() => of({members: [], loading: false, failed: true}))
+      catchError(() => of({members: [], entries: [], loading: false, failed: true}))
     );
+
+    return showLoading
+      ? loaded$.pipe(startWith({members: [], entries: [], loading: true, failed: false}))
+      : loaded$;
   }
+
+  private confirmThenRun(state: AvailabilityView,
+                         action: () => Observable<unknown>,
+                         onSuccess?: () => void): void {
+    if (this.writeInFlight) {
+      return;
+    }
+    if (!state.isEditingOther || !state.selectedMember) {
+      this.runWrite(action, onSuccess);
+      return;
+    }
+
+    const actingName = this.memberSessionService.currentMember()?.displayName ?? 'your group';
+    const data: ConfirmAvailabilityDialogData = {
+      actingName,
+      targetName: state.selectedMember.displayName
+    };
+    const dialogRef = this.dialog.open<ConfirmAvailabilityDialogComponent, ConfirmAvailabilityDialogData, boolean>(
+      ConfirmAvailabilityDialogComponent,
+      {data, width: '90vw', maxWidth: '28rem'}
+    );
+
+    dialogRef.afterClosed().pipe(take(1)).subscribe(confirmed => {
+      if (confirmed) {
+        this.runWrite(action, onSuccess);
+      }
+    });
+  }
+
+  private runWrite(action: () => Observable<unknown>, onSuccess?: () => void): void {
+    if (this.writeInFlight) {
+      return;
+    }
+    this.writeInFlight = true;
+    this.writeError = null;
+    action().pipe(take(1)).subscribe({
+      next: () => {
+        onSuccess?.();
+        this.reloadRequests$.next(false);
+      },
+      error: (error: HttpErrorResponse) => {
+        this.writeError = this.errorMessage(error, 'Could not save that change. Please try again.');
+        this.reloadRequests$.next(false);
+      }
+    });
+  }
+
+  private errorMessage(error: HttpErrorResponse, fallback: string): string {
+    if (error.status < 500 && typeof error.error === 'string' && error.error.trim().length > 0) {
+      return error.error;
+    }
+    return fallback;
+  }
+
+  private groupName(): string | null {
+    return this.authService.claims()?.groupName ?? null;
+  }
+}
+
+function inputValue(event: Event): string {
+  return (event.target as HTMLInputElement | HTMLSelectElement).value;
 }
 
 function shortTime(value: string): string {
   return value.slice(0, 5);
+}
+
+function localDateKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function buildDateClass(dayEntries: Map<string, AvailabilityEntry>): (date: Date) => string {
+  return (date: Date) => {
+    if (!date) {
+      return '';
+    }
+    const entry = dayEntries.get(localDateKey(date));
+    if (!entry) {
+      return '';
+    }
+    return entry.status === 'BUSY' ? 'availability-busy' : 'availability-free';
+  };
+}
+
+function resolveSelectedMember(members: AvailabilityMemberOption[],
+                               selectedId: number | null,
+                               activeMember: ActiveMember | null): AvailabilityMemberOption | null {
+  if (selectedId !== null) {
+    const selected = members.find(member => member.id === selectedId);
+    if (selected) {
+      return selected;
+    }
+  }
+
+  if (activeMember !== null) {
+    const active = members.find(member => member.id === activeMember.id);
+    if (active) {
+      return active;
+    }
+  }
+
+  return members.length > 0 ? members[0] : null;
+}
+
+function buildView(data: AvailabilityData,
+                   selectedId: number | null,
+                   activeMember: ActiveMember | null): AvailabilityView {
+  const selectedMember = resolveSelectedMember(data.members, selectedId, activeMember);
+  const selectedEntries = selectedMember
+    ? data.entries.filter(entry => entry.memberId === selectedMember.id)
+    : [];
+
+  const dayEntries = new Map<string, AvailabilityEntry>();
+  for (const entry of selectedEntries) {
+    if (entry.kind === 'DAY' && entry.date) {
+      dayEntries.set(entry.date, entry);
+    }
+  }
+
+  return {
+    members: data.members,
+    groupedMembers: groupByMember(data.entries),
+    selectedMember,
+    selectedEntries,
+    isEditingOther: selectedMember !== null
+      && activeMember !== null
+      && selectedMember.id !== activeMember.id,
+    dateClass: buildDateClass(dayEntries),
+    weekdays: WEEKDAYS,
+    loading: data.loading,
+    failed: data.failed
+  };
 }
 
 function groupByMember(entries: AvailabilityEntry[]): MemberAvailability[] {

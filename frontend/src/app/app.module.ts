@@ -39,6 +39,7 @@ import { DateFormatPipe } from './utilities/date-format.pipe';
 import { JoinComponent } from './features/join/join.component';
 import { ExistingGroupDialogComponent } from './dialogs/existing-group-dialog/existing-group-dialog.component';
 import { CreateGroupDialogComponent } from './dialogs/create-group-dialog/create-group-dialog.component';
+import { ConfirmAvailabilityDialogComponent } from './dialogs/confirm-availability-dialog/confirm-availability-dialog.component';
 import { SelectUserComponent } from './features/select-user/select-user.component';
 import { PaginationPipe } from './pipes/pagination.pipe';
 import { MobileSelectUserComponent } from './features/select-user/mobile-select-user/mobile-select-user.component';
@@ -95,6 +96,7 @@ const appRoutes: Routes = [
     JoinComponent,
     ExistingGroupDialogComponent,
     CreateGroupDialogComponent,
+    ConfirmAvailabilityDialogComponent,
     SelectUserComponent,
     PaginationPipe,
     MobileSelectUserComponent,
