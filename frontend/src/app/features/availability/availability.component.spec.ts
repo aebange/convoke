@@ -164,6 +164,11 @@ describe('AvailabilityComponent', () => {
       ])
     });
 
+    expect(byTestId('availability-picker')).not.toBeNull();
+    expect(byTestId('availability-calendar')).not.toBeNull();
+    expect(byTestId('availability-time-block')).not.toBeNull();
+    expect(byTestId('availability-weekly')).not.toBeNull();
+
     const members = allByTestId('availability-member');
     expect(members.length).toBe(3);
 

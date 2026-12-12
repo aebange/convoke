@@ -26,7 +26,19 @@ describe('ProfileComponent', () => {
 
     const availabilityService = jasmine.createSpyObj<AvailabilityService>(
       'AvailabilityService', ['list', 'create', 'update', 'delete']);
-    availabilityService.list.and.returnValue(of([] as AvailabilityEntry[]));
+    availabilityService.list.and.returnValue(of([
+      {
+        id: 1,
+        memberId: 1,
+        displayName: 'Alice',
+        kind: 'DAY',
+        status: 'FREE',
+        date: '2026-12-24',
+        dayOfWeek: null,
+        startTime: null,
+        endTime: null
+      }
+    ] as AvailabilityEntry[]));
     availabilityService.create.and.returnValue(of({} as AvailabilityEntry));
     availabilityService.update.and.returnValue(of({} as AvailabilityEntry));
     availabilityService.delete.and.returnValue(of(undefined));
@@ -67,12 +79,17 @@ describe('ProfileComponent', () => {
     expect(text).not.toContain('See when everyone in your group is free or busy.');
   });
 
-  it('hosts the availability section with the member picker, calendar and weekly row', () => {
+  it('hosts the availability sections with the member picker, calendar, time block and weekly row', () => {
     const root: HTMLElement = fixture.nativeElement;
 
+    expect(root.querySelector('[data-testid="availability-picker"]')).not.toBeNull();
     expect(root.querySelector('[data-testid="availability-member-select"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="availability-calendar"]')).not.toBeNull();
     expect(root.querySelector('mat-calendar')).not.toBeNull();
+    expect(root.querySelector('[data-testid="availability-time-block"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="availability-weekly"]')).not.toBeNull();
     expect(root.querySelector('[data-testid="weekly-toggle-1"]')).not.toBeNull();
-    expect(root.querySelector('[data-testid="availability-input-panel"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="availability-member"]')).not.toBeNull();
+    expect(root.querySelector('[data-testid="availability-member-name"]')?.textContent).toContain('Alice');
   });
 });
