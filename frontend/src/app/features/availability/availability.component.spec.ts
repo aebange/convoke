@@ -149,6 +149,18 @@ describe('AvailabilityComponent', () => {
     fixture.detectChanges();
   }
 
+  function pointerTap(day: number, endX = 0, endY = 0): void {
+    const cell = calendarCell(day);
+    cell.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, button: 0, pointerId: 1, clientX: 100, clientY: 100
+    }));
+    cell.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true, button: 0, pointerId: 1, clientX: 100 + endX, clientY: 100 + endY
+    }));
+    fixture.detectChanges();
+    fixture.detectChanges();
+  }
+
   it('renders each member with their day, block and weekly entries', () => {
     configure({
       members: [member(1, 'Alice'), member(2, 'Bob'), member(3, 'Carol')],
@@ -212,6 +224,24 @@ describe('AvailabilityComponent', () => {
     fixture.detectChanges();
 
     expect(calendarCell(15).classList.contains('availability-free')).toBeTrue();
+  });
+
+  it('toggles a day with one pointer tap', () => {
+    configure({members: [member(1, 'Alice')], active: activeMember(1, 'Alice'), entries: of([])});
+
+    pointerTap(15);
+
+    expect(availabilityService.create).toHaveBeenCalledTimes(1);
+    expect(availabilityService.create).toHaveBeenCalledWith(
+      'MyGroup', 1, {kind: 'DAY', status: 'FREE', date: expectedDate(15)});
+  });
+
+  it('ignores a pointer drag across the calendar', () => {
+    configure({members: [member(1, 'Alice')], active: activeMember(1, 'Alice'), entries: of([])});
+
+    pointerTap(15, 60, 30);
+
+    expect(availabilityService.create).not.toHaveBeenCalled();
   });
 
   it('tapping a day sends a FREE whole-day entry without any other input', () => {

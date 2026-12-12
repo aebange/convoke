@@ -1,10 +1,10 @@
-import {AfterViewChecked, Component, DestroyRef, ViewChild} from '@angular/core';
+import {Component, DestroyRef, ViewChild} from '@angular/core';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {HttpErrorResponse} from '@angular/common/http';
 import {MatDialog} from '@angular/material/dialog';
 import {MatCalendar} from '@angular/material/datepicker';
 import {BehaviorSubject, combineLatest, forkJoin, Observable, of} from 'rxjs';
-import {catchError, map, startWith, switchMap, take, tap} from 'rxjs/operators';
+import {catchError, map, startWith, switchMap, take} from 'rxjs/operators';
 import {AuthService} from '../../services/auth.service';
 import {AvailabilityService} from '../../services/availability.service';
 import {GroupService} from '../../services/group.service';
@@ -45,6 +45,7 @@ export interface AvailabilityView {
   selectedEntries: AvailabilityEntry[];
   isEditingOther: boolean;
   dateClass: (date: Date) => string;
+  dateFilter: () => boolean;
   weekdays: WeekdayOption[];
   minDate: Date;
   maxDate: Date;
@@ -74,7 +75,7 @@ const WEEKDAYS: WeekdayOption[] = [
   templateUrl: './availability.component.html',
   styleUrls: ['./availability.component.scss']
 })
-export class AvailabilityComponent implements AfterViewChecked {
+export class AvailabilityComponent {
 
   public readonly view$: Observable<AvailabilityView>;
 
@@ -98,11 +99,11 @@ export class AvailabilityComponent implements AfterViewChecked {
     failed: false
   });
   private readonly range = availabilityRange();
-  private calendarVersion = 0;
-  private syncedCalendarVersion = -1;
   private nextTempId = -1;
   private pendingDayWrite = false;
   private reloadSkipped = false;
+  private pointerStart: {x: number; y: number; pointerId: number; date: Date} | null = null;
+  private suppressNextSelection = false;
 
   public constructor(
     private availabilityService: AvailabilityService,
@@ -129,21 +130,8 @@ export class AvailabilityComponent implements AfterViewChecked {
       this.selectedMemberId$,
       this.memberSessionService.activeMember$
     ]).pipe(
-      tap(() => {
-        this.calendarVersion++;
-      }),
       map(([data, selectedId, activeMember]) => buildView(data, selectedId, activeMember, this.range))
     );
-  }
-
-  public ngAfterViewChecked(): void {
-    if (this.calendar && this.calendarVersion !== this.syncedCalendarVersion) {
-      this.syncedCalendarVersion = this.calendarVersion;
-      // Material's month view only re-reads dateClass when it initialises. The async pipe
-      // updates the dateClass input but does not refresh the cells, so nudge the view after
-      // each state change to keep the day colours in sync.
-      this.calendar.updateTodaysDate();
-    }
   }
 
   public retry(): void {
@@ -160,21 +148,62 @@ export class AvailabilityComponent implements AfterViewChecked {
   }
 
   public onDaySelected(date: Date | null, state: AvailabilityView): void {
-    if (!date || !state.selectedMember || this.writeInFlight) {
+    if (!date) {
+      return;
+    }
+    if (this.suppressNextSelection) {
+      this.suppressNextSelection = false;
       return;
     }
 
-    const memberId = state.selectedMember.id;
-    const displayName = state.selectedMember.displayName;
-    const key = localDateKey(date);
-    const run = () => this.performDayToggle(memberId, displayName, key);
+    this.toggleDay(date, state);
+  }
 
-    if (!state.isEditingOther) {
-      run();
+  // Material replaces the date cells when a cell gains focus, so the click event after a
+  // first tap is never delivered. Treat a short press without movement as the tap instead.
+  public onCalendarPointerDown(event: PointerEvent): void {
+    if (event.button !== 0 || !this.calendar) {
       return;
     }
 
-    this.confirmWith(state, run);
+    const cell = (event.target as HTMLElement)?.closest?.('.mat-calendar-body-cell') as HTMLElement | null;
+    if (!cell || cell.classList.contains('mat-calendar-body-disabled')) {
+      return;
+    }
+
+    const day = Number((cell.querySelector('.mat-calendar-body-cell-content')?.textContent ?? '').trim());
+    const active = this.calendar.activeDate;
+    if (!Number.isInteger(day) || day < 1 || !active) {
+      return;
+    }
+
+    this.pointerStart = {
+      x: event.clientX,
+      y: event.clientY,
+      pointerId: event.pointerId,
+      date: new Date(active.getFullYear(), active.getMonth(), day)
+    };
+  }
+
+  public onCalendarPointerUp(event: PointerEvent): void {
+    const start = this.pointerStart;
+    this.pointerStart = null;
+    if (!start || start.pointerId !== event.pointerId || event.button !== 0) {
+      return;
+    }
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) {
+      return;
+    }
+
+    this.suppressNextSelection = true;
+    setTimeout(() => {
+      this.suppressNextSelection = false;
+    }, 500);
+    this.toggleDay(start.date, this.currentView());
+  }
+
+  public onCalendarPointerCancel(): void {
+    this.pointerStart = null;
   }
 
   public onBlockDate(event: Event): void {
@@ -355,6 +384,33 @@ export class AvailabilityComponent implements AfterViewChecked {
     }
 
     this.confirmWith(state, () => this.runWrite(action, onSuccess));
+  }
+
+  private toggleDay(date: Date, state: AvailabilityView): void {
+    if (!state.selectedMember || this.writeInFlight) {
+      return;
+    }
+
+    const memberId = state.selectedMember.id;
+    const displayName = state.selectedMember.displayName;
+    const key = localDateKey(date);
+    const run = () => this.performDayToggle(memberId, displayName, key);
+
+    if (!state.isEditingOther) {
+      run();
+      return;
+    }
+
+    this.confirmWith(state, run);
+  }
+
+  private currentView(): AvailabilityView {
+    return buildView(
+      this.stateSubject.value,
+      this.selectedMemberId$.value,
+      this.memberSessionService.currentMember(),
+      this.range
+    );
   }
 
   private confirmWith(state: AvailabilityView, run: () => void): void {
@@ -580,6 +636,9 @@ function buildView(data: AvailabilityData,
       && activeMember !== null
       && selectedMember.id !== activeMember.id,
     dateClass: buildDateClass(dayEntries),
+    // A new function on every state change makes MatCalendar re-initialise its month view,
+    // which is the only time it re-reads dateClass and repaints the day marks.
+    dateFilter: () => true,
     weekdays: WEEKDAYS,
     minDate: range.minDate,
     maxDate: range.maxDate,

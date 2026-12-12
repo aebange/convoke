@@ -60,8 +60,12 @@
               <p class="text-sm">Tap a day to mark it free, then busy, then clear it.</p>
               <mat-calendar class="w-full"
                             [dateClass]="state.dateClass"
+                            [dateFilter]="state.dateFilter"
                             [minDate]="state.minDate"
                             [maxDate]="state.maxDate"
+                            (pointerdown)="onCalendarPointerDown($event)"
+                            (pointerup)="onCalendarPointerUp($event)"
+                            (pointercancel)="onCalendarPointerCancel()"
                             (selectedChange)="onDaySelected($event, state)"></mat-calendar>
               <div class="flex flex-wrap items-center gap-3 text-xs" data-testid="availability-legend">
                 <span class="flex items-center gap-1" data-testid="availability-legend-free">
