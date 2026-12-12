@@ -101,6 +101,8 @@ export class AvailabilityComponent implements AfterViewChecked {
   private calendarVersion = 0;
   private syncedCalendarVersion = -1;
   private nextTempId = -1;
+  private pendingDayWrite = false;
+  private reloadSkipped = false;
 
   public constructor(
     private availabilityService: AvailabilityService,
@@ -114,6 +116,10 @@ export class AvailabilityComponent implements AfterViewChecked {
       switchMap(showLoading => this.requestData(showLoading)),
       takeUntilDestroyed(this.destroyRef)
     ).subscribe(data => {
+      if (this.pendingDayWrite) {
+        this.reloadSkipped = true;
+        return;
+      }
       this.stateSubject.next(data);
       this.writeInFlight = false;
     });
@@ -422,6 +428,7 @@ export class AvailabilityComponent implements AfterViewChecked {
         : [...previous.entries, optimisticEntry];
 
     this.stateSubject.next({...previous, entries});
+    this.pendingDayWrite = true;
     this.writeInFlight = true;
     this.writeError = null;
 
@@ -430,19 +437,31 @@ export class AvailabilityComponent implements AfterViewChecked {
         if (!deleting && serverEntry) {
           const current = this.stateSubject.value;
           const reconciled: AvailabilityEntry = {...optimisticEntry, id: (serverEntry as AvailabilityEntry).id};
-          this.stateSubject.next({
-            ...current,
-            entries: current.entries.map(entry => entry.id === optimisticEntry.id ? reconciled : entry)
-          });
+          const exists = current.entries.some(entry => entry.id === optimisticEntry.id);
+          const nextEntries = exists
+            ? current.entries.map(entry => entry.id === optimisticEntry.id ? reconciled : entry)
+            : [...current.entries, reconciled];
+          this.stateSubject.next({...current, entries: nextEntries});
         }
+        this.pendingDayWrite = false;
         this.writeInFlight = false;
+        this.reloadIfSkipped();
       },
       error: (error: HttpErrorResponse) => {
         this.stateSubject.next(previous);
+        this.pendingDayWrite = false;
         this.writeInFlight = false;
         this.writeError = this.errorMessage(error, 'Could not save that change. Please try again.');
+        this.reloadIfSkipped();
       }
     });
+  }
+
+  private reloadIfSkipped(): void {
+    if (this.reloadSkipped) {
+      this.reloadSkipped = false;
+      this.reloadRequests$.next(false);
+    }
   }
 
   private runWrite(action: () => Observable<unknown>, onSuccess?: () => void): void {
