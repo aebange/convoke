@@ -1,0 +1,17 @@
+<div class="flex flex-col gap-4 p-6 text-primary" data-testid="confirm-availability-dialog">
+  <h2 class="text-xl font-semibold">Edit someone else's availability?</h2>
+  <p data-testid="confirm-availability-text" class="text-sm">
+    You are acting as <strong>{{ data.actingName }}</strong> and are about to change
+    <strong>{{ data.targetName }}</strong>'s availability.
+  </p>
+  <div class="flex justify-end gap-3">
+    <button type="button" data-testid="confirm-availability-cancel" (click)="cancel()"
+            class="rounded-lg border border-primary px-4 py-2 font-semibold text-primary">
+      Cancel
+    </button>
+    <button type="button" data-testid="confirm-availability-confirm" (click)="confirm()"
+            class="rounded-lg bg-primary px-4 py-2 font-semibold text-white">
+      Continue
+    </button>
+  </div>
+</div>

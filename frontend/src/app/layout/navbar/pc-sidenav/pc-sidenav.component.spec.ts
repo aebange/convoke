@@ -52,6 +52,15 @@ describe('PcSidenavComponent', () => {
     expect(link.textContent).toContain('History');
   });
 
+  it('links to the current group profile page and no longer has an availability link', () => {
+    const link = fixture.nativeElement.querySelector('[data-testid="desktop-profile-link"]') as HTMLAnchorElement;
+
+    expect(link).not.toBeNull();
+    expect(link.getAttribute('href')).toBe('/page/42/profile');
+    expect(link.textContent).toContain('Profile');
+    expect(fixture.nativeElement.querySelector('[data-testid="desktop-availability-link"]')).toBeNull();
+  });
+
   it('links to the current group admin page', () => {
     const link = fixture.nativeElement.querySelector('[data-testid="desktop-admin-link"]') as HTMLAnchorElement;
 
