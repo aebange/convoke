@@ -60,6 +60,28 @@
                             [maxDate]="state.maxDate"
                             (selectedChange)="onDaySelected($event, state)"></mat-calendar>
             </div>
+            <div class="flex flex-wrap items-center gap-3 text-xs" data-testid="availability-legend">
+              <span class="flex items-center gap-1" data-testid="availability-legend-free">
+                <span class="availability-swatch-free inline-flex h-6 w-6 items-center justify-center rounded-full font-semibold"
+                      aria-hidden="true">F</span>
+                <span>Free</span>
+              </span>
+              <span class="flex items-center gap-1" data-testid="availability-legend-busy">
+                <span class="availability-swatch-busy inline-flex h-6 w-6 items-center justify-center rounded-full font-semibold"
+                      aria-hidden="true">B</span>
+                <span>Busy</span>
+              </span>
+              <span class="flex items-center gap-1" data-testid="availability-legend-unset">
+                <span class="availability-swatch-unset inline-flex h-6 w-6 items-center justify-center rounded-full font-semibold"
+                      aria-hidden="true">–</span>
+                <span>Not set</span>
+              </span>
+              <span class="flex items-center gap-1" data-testid="availability-legend-today">
+                <span class="availability-swatch-today inline-flex h-6 w-6 items-center justify-center rounded-full font-semibold"
+                      aria-hidden="true">T</span>
+                <span>Today</span>
+              </span>
+            </div>
           </div>
 
           <div class="flex flex-col gap-2">

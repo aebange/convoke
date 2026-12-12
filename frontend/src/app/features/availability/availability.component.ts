@@ -1,6 +1,8 @@
-import {Component} from '@angular/core';
+import {AfterViewChecked, Component, DestroyRef, ViewChild} from '@angular/core';
+import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {HttpErrorResponse} from '@angular/common/http';
 import {MatDialog} from '@angular/material/dialog';
+import {MatCalendar} from '@angular/material/datepicker';
 import {BehaviorSubject, combineLatest, forkJoin, Observable, of} from 'rxjs';
 import {catchError, map, startWith, switchMap, take, tap} from 'rxjs/operators';
 import {AuthService} from '../../services/auth.service';
@@ -72,7 +74,7 @@ const WEEKDAYS: WeekdayOption[] = [
   templateUrl: './availability.component.html',
   styleUrls: ['./availability.component.scss']
 })
-export class AvailabilityComponent {
+export class AvailabilityComponent implements AfterViewChecked {
 
   public readonly view$: Observable<AvailabilityView>;
 
@@ -84,31 +86,58 @@ export class AvailabilityComponent {
   public writeError: string | null = null;
   public writeInFlight = false;
 
+  @ViewChild(MatCalendar)
+  private calendar?: MatCalendar<Date>;
+
   private readonly reloadRequests$ = new BehaviorSubject<boolean>(true);
   private readonly selectedMemberId$ = new BehaviorSubject<number | null>(null);
+  private readonly stateSubject = new BehaviorSubject<AvailabilityData>({
+    members: [],
+    entries: [],
+    loading: true,
+    failed: false
+  });
   private readonly range = availabilityRange();
+  private calendarVersion = 0;
+  private syncedCalendarVersion = -1;
+  private nextTempId = -1;
 
   public constructor(
     private availabilityService: AvailabilityService,
     private groupService: GroupService,
     private authService: AuthService,
     private memberSessionService: MemberSessionService,
-    private dialog: MatDialog
+    private dialog: MatDialog,
+    private destroyRef: DestroyRef
   ) {
-    const data$ = this.reloadRequests$.pipe(
+    this.reloadRequests$.pipe(
       switchMap(showLoading => this.requestData(showLoading)),
-      tap(() => {
-        this.writeInFlight = false;
-      })
-    );
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(data => {
+      this.stateSubject.next(data);
+      this.writeInFlight = false;
+    });
 
     this.view$ = combineLatest([
-      data$,
+      this.stateSubject,
       this.selectedMemberId$,
       this.memberSessionService.activeMember$
     ]).pipe(
+      tap(() => {
+        this.calendarVersion++;
+      }),
       map(([data, selectedId, activeMember]) => buildView(data, selectedId, activeMember, this.range))
     );
+  }
+
+  public ngAfterViewChecked(): void {
+    if (this.calendar && this.calendarVersion !== this.syncedCalendarVersion) {
+      this.syncedCalendarVersion = this.calendarVersion;
+      // Material's month view only re-reads dateClass when it initialises. The async pipe
+      // updates the dateClass input but does not refresh the cells, so nudge the view after
+      // each state change to keep the day colours in sync.
+      this.calendar.updateTodaysDate();
+    }
   }
 
   public retry(): void {
@@ -125,28 +154,21 @@ export class AvailabilityComponent {
   }
 
   public onDaySelected(date: Date | null, state: AvailabilityView): void {
-    if (!date || !state.selectedMember) {
-      return;
-    }
-
-    const groupName = this.groupName();
-    if (!groupName) {
+    if (!date || !state.selectedMember || this.writeInFlight) {
       return;
     }
 
     const memberId = state.selectedMember.id;
+    const displayName = state.selectedMember.displayName;
     const key = localDateKey(date);
-    const existing = state.selectedEntries.find(entry => entry.kind === 'DAY' && entry.date === key) ?? null;
+    const run = () => this.performDayToggle(memberId, displayName, key);
 
-    if (!existing) {
-      this.confirmThenRun(state, () => this.availabilityService.create(
-        groupName, memberId, {kind: 'DAY', status: 'FREE', date: key}));
-    } else if (existing.status === 'FREE') {
-      this.confirmThenRun(state, () => this.availabilityService.update(
-        groupName, memberId, existing.id, {kind: 'DAY', status: 'BUSY', date: key}));
-    } else {
-      this.confirmThenRun(state, () => this.availabilityService.delete(groupName, memberId, existing.id));
+    if (!state.isEditingOther) {
+      run();
+      return;
     }
+
+    this.confirmWith(state, run);
   }
 
   public onBlockDate(event: Event): void {
@@ -326,6 +348,14 @@ export class AvailabilityComponent {
       return;
     }
 
+    this.confirmWith(state, () => this.runWrite(action, onSuccess));
+  }
+
+  private confirmWith(state: AvailabilityView, run: () => void): void {
+    if (!state.selectedMember) {
+      return;
+    }
+
     const actingName = this.memberSessionService.currentMember()?.displayName ?? 'your group';
     const data: ConfirmAvailabilityDialogData = {
       actingName,
@@ -338,7 +368,79 @@ export class AvailabilityComponent {
 
     dialogRef.afterClosed().pipe(take(1)).subscribe(confirmed => {
       if (confirmed) {
-        this.runWrite(action, onSuccess);
+        run();
+      }
+    });
+  }
+
+  private performDayToggle(memberId: number, displayName: string, date: string): void {
+    if (this.writeInFlight) {
+      return;
+    }
+
+    const groupName = this.groupName();
+    if (!groupName) {
+      return;
+    }
+
+    const previous = this.stateSubject.value;
+    const existing = previous.entries.find(entry =>
+      entry.memberId === memberId && entry.kind === 'DAY' && entry.date === date) ?? null;
+
+    let optimisticEntry: AvailabilityEntry;
+    let action: () => Observable<AvailabilityEntry | void>;
+    let deleting = false;
+
+    if (!existing) {
+      optimisticEntry = {
+        id: this.nextTempId--,
+        memberId,
+        displayName,
+        kind: 'DAY',
+        status: 'FREE',
+        date,
+        dayOfWeek: null,
+        startTime: null,
+        endTime: null
+      };
+      action = () => this.availabilityService.create(
+        groupName, memberId, {kind: 'DAY', status: 'FREE', date});
+    } else if (existing.status === 'FREE') {
+      optimisticEntry = {...existing, status: 'BUSY'};
+      action = () => this.availabilityService.update(
+        groupName, memberId, existing.id, {kind: 'DAY', status: 'BUSY', date});
+    } else {
+      optimisticEntry = existing;
+      deleting = true;
+      action = () => this.availabilityService.delete(groupName, memberId, existing.id);
+    }
+
+    const entries = deleting
+      ? previous.entries.filter(entry => entry.id !== optimisticEntry.id)
+      : existing
+        ? previous.entries.map(entry => entry.id === existing.id ? optimisticEntry : entry)
+        : [...previous.entries, optimisticEntry];
+
+    this.stateSubject.next({...previous, entries});
+    this.writeInFlight = true;
+    this.writeError = null;
+
+    action().pipe(take(1)).subscribe({
+      next: (serverEntry) => {
+        if (!deleting && serverEntry) {
+          const current = this.stateSubject.value;
+          const reconciled: AvailabilityEntry = {...optimisticEntry, id: (serverEntry as AvailabilityEntry).id};
+          this.stateSubject.next({
+            ...current,
+            entries: current.entries.map(entry => entry.id === optimisticEntry.id ? reconciled : entry)
+          });
+        }
+        this.writeInFlight = false;
+      },
+      error: (error: HttpErrorResponse) => {
+        this.stateSubject.next(previous);
+        this.writeInFlight = false;
+        this.writeError = this.errorMessage(error, 'Could not save that change. Please try again.');
       }
     });
   }

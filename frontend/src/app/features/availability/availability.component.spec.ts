@@ -4,7 +4,8 @@ import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {MatDatepickerModule} from '@angular/material/datepicker';
 import {MatNativeDateModule} from '@angular/material/core';
 import {MatDialog, MatDialogConfig, MatDialogRef} from '@angular/material/dialog';
-import {BehaviorSubject, Observable, of, throwError} from 'rxjs';
+import {HttpErrorResponse} from '@angular/common/http';
+import {BehaviorSubject, Observable, of, Subject, throwError} from 'rxjs';
 import {AvailabilityComponent} from './availability.component';
 import {AvailabilityService} from '../../services/availability.service';
 import {GroupService} from '../../services/group.service';
@@ -130,16 +131,21 @@ describe('AvailabilityComponent', () => {
     fixture.detectChanges();
   }
 
-  function clickCalendarDay(day: number): void {
+  function calendarCell(day: number): HTMLElement {
     const cells = Array.from(
-      fixture.nativeElement.querySelectorAll('.mat-calendar-body-cell')) as HTMLButtonElement[];
+      fixture.nativeElement.querySelectorAll('.mat-calendar-body-cell')) as HTMLElement[];
     const cell = cells.find(candidate => {
       const content = candidate.querySelector('.mat-calendar-body-cell-content');
       return (content?.textContent ?? '').trim() === String(day);
     });
 
     expect(cell).withContext(`calendar cell for day ${day}`).toBeDefined();
-    cell!.click();
+    return cell!;
+  }
+
+  function clickCalendarDay(day: number): void {
+    calendarCell(day).click();
+    fixture.detectChanges();
     fixture.detectChanges();
   }
 
@@ -173,6 +179,36 @@ describe('AvailabilityComponent', () => {
     expect(carol.querySelector('[data-testid="availability-day-entry"]')?.textContent).toContain('2026-12-26');
   });
 
+  it('renders a legend for Free, Busy and Not set using the calendar colour classes', () => {
+    configure({members: [member(1, 'Alice')], active: activeMember(1, 'Alice'), entries: of([])});
+
+    const free = byTestId('availability-legend-free');
+    const busy = byTestId('availability-legend-busy');
+    const unset = byTestId('availability-legend-unset');
+
+    expect(free?.textContent).toContain('Free');
+    expect(busy?.textContent).toContain('Busy');
+    expect(unset?.textContent).toContain('Not set');
+    expect(free?.querySelector('.availability-swatch-free')).not.toBeNull();
+    expect(busy?.querySelector('.availability-swatch-busy')).not.toBeNull();
+  });
+
+  it('keeps a day mark after changing month and returning', () => {
+    configure({members: [member(1, 'Alice')], active: activeMember(1, 'Alice'), entries: of([])});
+
+    clickCalendarDay(15);
+    expect(calendarCell(15).classList.contains('availability-free')).toBeTrue();
+
+    (fixture.nativeElement.querySelector('.mat-calendar-next-button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.mat-calendar-previous-button') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    fixture.detectChanges();
+
+    expect(calendarCell(15).classList.contains('availability-free')).toBeTrue();
+  });
+
   it('tapping a day sends a FREE whole-day entry without any other input', () => {
     configure({members: [member(1, 'Alice')], active: activeMember(1, 'Alice'), entries: of([])});
 
@@ -181,6 +217,41 @@ describe('AvailabilityComponent', () => {
     expect(availabilityService.create).toHaveBeenCalledWith(
       'MyGroup', 1, {kind: 'DAY', status: 'FREE', date: expectedDate(15)});
     expect(dialog.open).not.toHaveBeenCalled();
+  });
+
+  it('colours a tapped day immediately before the write resolves', () => {
+    const response = new Subject<AvailabilityEntry>();
+    configure({members: [member(1, 'Alice')], active: activeMember(1, 'Alice'), entries: of([])});
+    availabilityService.create.and.returnValue(response.asObservable());
+
+    clickCalendarDay(15);
+
+    expect(calendarCell(15).classList.contains('availability-free')).toBeTrue();
+
+    response.next(entry({id: 100, memberId: 1, displayName: 'Alice', date: expectedDate(15)}));
+    response.complete();
+    fixture.detectChanges();
+  });
+
+  it('cycles a day free, busy and cleared with the colour changing each tap', () => {
+    const day = expectedDate(15);
+    configure({members: [member(1, 'Alice')], active: activeMember(1, 'Alice'), entries: of([])});
+    availabilityService.create.and.callFake((_group, _member, body) => of(entry({
+      id: 100, memberId: 1, displayName: 'Alice', date: body.date ?? day, status: 'FREE'
+    })));
+    availabilityService.update.and.callFake((_group, _member, id, body) => of(entry({
+      id, memberId: 1, displayName: 'Alice', date: body.date ?? day, status: 'BUSY'
+    })));
+
+    clickCalendarDay(15);
+    expect(calendarCell(15).classList.contains('availability-free')).toBeTrue();
+
+    clickCalendarDay(15);
+    expect(calendarCell(15).classList.contains('availability-busy')).toBeTrue();
+
+    clickCalendarDay(15);
+    expect(calendarCell(15).classList.contains('availability-free')).toBeFalse();
+    expect(calendarCell(15).classList.contains('availability-busy')).toBeFalse();
   });
 
   it('switches a free whole day to busy', () => {
@@ -208,6 +279,21 @@ describe('AvailabilityComponent', () => {
     clickCalendarDay(15);
 
     expect(availabilityService.delete).toHaveBeenCalledWith('MyGroup', 1, 8);
+  });
+
+  it('rolls a tapped day back and shows the error when the write fails', () => {
+    configure({members: [member(1, 'Alice')], active: activeMember(1, 'Alice'), entries: of([])});
+    availabilityService.create.and.returnValue(throwError(() => new HttpErrorResponse({
+      status: 409,
+      error: 'That day already has a whole-day availability entry'
+    })));
+
+    clickCalendarDay(15);
+    fixture.detectChanges();
+
+    expect(calendarCell(15).classList.contains('availability-free')).toBeFalse();
+    expect(byTestId('availability-write-error')?.textContent)
+      .toContain('That day already has a whole-day availability entry');
   });
 
   it('adds a time block only when the range is valid', () => {
@@ -367,24 +453,24 @@ describe('AvailabilityComponent', () => {
     expect(availabilityService.delete).not.toHaveBeenCalled();
   });
 
-  it('re-renders the group list from the service after a write', () => {
+  it('shows the tapped day in the group list immediately, before the write resolves', () => {
+    const response = new Subject<AvailabilityEntry>();
     const day = expectedDate(15);
-    const saved = entry({id: 11, memberId: 1, displayName: 'Alice', kind: 'DAY', date: day});
 
-    configure({
-      members: [member(1, 'Alice')],
-      active: activeMember(1, 'Alice'),
-      entries: [of([]), of([saved])]
-    });
+    configure({members: [member(1, 'Alice')], active: activeMember(1, 'Alice'), entries: of([])});
+    availabilityService.create.and.returnValue(response.asObservable());
 
     expect(allByTestId('availability-member').length).toBe(0);
 
     clickCalendarDay(15);
-    fixture.detectChanges();
 
     expect(allByTestId('availability-member').length).toBe(1);
     expect(byTestId('availability-member-name')?.textContent).toContain('Alice');
     expect(byTestId('availability-day-entry')?.textContent).toContain(day);
+
+    response.next(entry({id: 11, memberId: 1, displayName: 'Alice', date: day}));
+    response.complete();
+    fixture.detectChanges();
   });
 
   it('shows a friendly empty state when nobody has availability', () => {
