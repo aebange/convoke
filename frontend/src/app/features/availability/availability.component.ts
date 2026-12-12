@@ -177,6 +177,10 @@ export class AvailabilityComponent {
       return;
     }
 
+    // Keeps the tap from focusing the cell, whose focus-state background would cover the
+    // availability colour. Keyboard focus is unaffected.
+    event.preventDefault();
+
     this.pointerStart = {
       x: event.clientX,
       y: event.clientY,
