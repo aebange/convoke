@@ -31,11 +31,10 @@ describe('MobileFooterComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('History');
   });
 
-  it('includes an Availability navigation item', () => {
-    const link = fixture.nativeElement.querySelector('[data-testid="mobile-availability-link"]') as HTMLElement;
-
-    expect(link).not.toBeNull();
-    expect(link.textContent).toContain('Availability');
+  it('no longer has an Availability item but keeps Profile', () => {
+    expect(fixture.nativeElement.querySelector('[data-testid="mobile-availability-link"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-testid="mobile-profile-link"]')).not.toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Profile');
   });
 
   it('stops observing router events after destruction', () => {

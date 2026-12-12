@@ -62,7 +62,7 @@ import { AdminComponent } from './features/admin/admin.component';
 
 // Set up the routes.  If no route is found, then take the user to the NotFoundComponent
 // NOTE:  The **ORDER** of these routes matters.  The NotFoundComponent should always be last
-const appRoutes: Routes = [
+export const appRoutes: Routes = [
   // Public landing route: authenticated users go to events when a member is saved, otherwise member selection
   { path: '',                     component: JoinComponent, canActivate: [redirectIfAuthenticatedGuard] },
   { path: 'page/select-user/:groupId', component: SelectUserComponent, canActivate: [authGuard] },
@@ -77,7 +77,7 @@ const appRoutes: Routes = [
       { path: 'members', component: MembersComponent, data: { animation: 'members' } },
       { path: 'votes',   component: VotesComponent, data: { animation: 'votes' } },
       { path: 'history', component: HistoryComponent, data: { animation: 'history' } },
-      { path: 'availability', component: AvailabilityComponent, data: { animation: 'availability' } },
+      { path: 'availability', redirectTo: 'profile' },
       { path: 'admin',   component: AdminComponent, data: { animation: 'admin' } },
       { path: 'profile', component: ProfileComponent, data: { animation: 'profile' } },
     ]

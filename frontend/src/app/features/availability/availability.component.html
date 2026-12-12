@@ -1,9 +1,4 @@
-<div class="flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto">
-  <div class="flex flex-col gap-1">
-    <span class="text-3xl font-semibold text-primary tracking-tight">Availability</span>
-    <span class="text-primary text-sm tracking-wider">See when everyone in your group is free or busy.</span>
-  </div>
-
+<div class="flex flex-col w-full gap-5">
   <ng-container *ngIf="view$ | async as state">
     <div *ngIf="state.loading" data-testid="availability-loading"
          class="flex items-center justify-center gap-3 rounded-lg border border-primary bg-white p-6 text-primary">
