@@ -39,6 +39,7 @@ import { DateFormatPipe } from './utilities/date-format.pipe';
 import { JoinComponent } from './features/join/join.component';
 import { ExistingGroupDialogComponent } from './dialogs/existing-group-dialog/existing-group-dialog.component';
 import { CreateGroupDialogComponent } from './dialogs/create-group-dialog/create-group-dialog.component';
+import { ConfirmAvailabilityDialogComponent } from './dialogs/confirm-availability-dialog/confirm-availability-dialog.component';
 import { SelectUserComponent } from './features/select-user/select-user.component';
 import { PaginationPipe } from './pipes/pagination.pipe';
 import { MobileSelectUserComponent } from './features/select-user/mobile-select-user/mobile-select-user.component';
@@ -56,11 +57,12 @@ import { MembersComponent } from './features/members/members.component';
 import { VotesComponent } from './features/votes/votes.component';
 import { ProfileComponent } from './features/profile/profile.component';
 import { HistoryComponent } from './features/history/history.component';
+import { AvailabilityComponent } from './features/availability/availability.component';
 import { AdminComponent } from './features/admin/admin.component';
 
 // Set up the routes.  If no route is found, then take the user to the NotFoundComponent
 // NOTE:  The **ORDER** of these routes matters.  The NotFoundComponent should always be last
-const appRoutes: Routes = [
+export const appRoutes: Routes = [
   // Public landing route: authenticated users go to events when a member is saved, otherwise member selection
   { path: '',                     component: JoinComponent, canActivate: [redirectIfAuthenticatedGuard] },
   { path: 'page/select-user/:groupId', component: SelectUserComponent, canActivate: [authGuard] },
@@ -75,6 +77,7 @@ const appRoutes: Routes = [
       { path: 'members', component: MembersComponent, data: { animation: 'members' } },
       { path: 'votes',   component: VotesComponent, data: { animation: 'votes' } },
       { path: 'history', component: HistoryComponent, data: { animation: 'history' } },
+      { path: 'availability', redirectTo: 'profile' },
       { path: 'admin',   component: AdminComponent, data: { animation: 'admin' } },
       { path: 'profile', component: ProfileComponent, data: { animation: 'profile' } },
     ]
@@ -93,6 +96,7 @@ const appRoutes: Routes = [
     JoinComponent,
     ExistingGroupDialogComponent,
     CreateGroupDialogComponent,
+    ConfirmAvailabilityDialogComponent,
     SelectUserComponent,
     PaginationPipe,
     MobileSelectUserComponent,
@@ -109,6 +113,7 @@ const appRoutes: Routes = [
     MembersComponent,
     VotesComponent,
     HistoryComponent,
+    AvailabilityComponent,
     AdminComponent,
     ProfileComponent,
   ],

@@ -184,3 +184,24 @@ body {
     border-radius: 0 !important;
   }
 }
+
+.availability-free .mat-calendar-body-cell-content,
+.availability-swatch-free {
+  background-color: #dcfce7;
+  border-radius: 9999px;
+}
+
+.availability-busy .mat-calendar-body-cell-content,
+.availability-swatch-busy {
+  background-color: #fee2e2;
+  border-radius: 9999px;
+}
+
+.availability-swatch-unset {
+  background-color: transparent;
+  border: 1px dashed var(--mat-datepicker-calendar-date-today-outline-color, rgba(0, 0, 0, 0.38));
+}
+
+.availability-swatch-today {
+  border: 1px solid var(--mat-datepicker-calendar-date-today-outline-color, rgba(0, 0, 0, 0.38));
+}

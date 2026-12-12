@@ -1,0 +1,108 @@
+package com.convoke.controllers;
+
+import com.convoke.models.availability.GetAvailabilityDTO;
+import com.convoke.models.availability.SaveAvailabilityDTO;
+import com.convoke.models.members.ActingMember;
+import com.convoke.security.ActingMemberParam;
+import com.convoke.security.GroupPrincipal;
+import com.convoke.services.AvailabilityService;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+
+@Controller
+public class AvailabilityController {
+
+    private static final int DEFAULT_RANGE_DAYS = 90;
+    private static final int MAX_RANGE_DAYS = 366;
+
+    private final AvailabilityService availabilityService;
+
+    public AvailabilityController(AvailabilityService availabilityService) {
+        this.availabilityService = availabilityService;
+    }
+
+    @ResponseBody
+    @RequestMapping(value = "/api/groups/{name}/availability", method = RequestMethod.GET)
+    public ResponseEntity<List<GetAvailabilityDTO>> list(
+            @PathVariable("name") String name,
+            @RequestParam(value = "from", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(value = "to", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @AuthenticationPrincipal GroupPrincipal principal) {
+        availabilityService.assertGroupAccess(name, principal.getId());
+
+        LocalDate rangeFrom = from != null ? from : LocalDate.now();
+        LocalDate rangeTo = to != null ? to : rangeFrom.plusDays(DEFAULT_RANGE_DAYS);
+
+        if (rangeTo.isBefore(rangeFrom)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The to date must not be before the from date");
+        }
+        long inclusiveDays = ChronoUnit.DAYS.between(rangeFrom, rangeTo) + 1;
+        if (inclusiveDays > MAX_RANGE_DAYS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The date range must be " + MAX_RANGE_DAYS + " days or fewer");
+        }
+
+        return ResponseEntity.ok(availabilityService.list(principal.getId(), rangeFrom, rangeTo));
+    }
+
+    @ResponseBody
+    @RequestMapping(value = "/api/groups/{name}/members/{memberId}/availability",
+            method = RequestMethod.POST)
+    public ResponseEntity<GetAvailabilityDTO> create(
+            @PathVariable("name") String name,
+            @PathVariable("memberId") int memberId,
+            @RequestBody SaveAvailabilityDTO body,
+            @ActingMemberParam ActingMember actor,
+            @AuthenticationPrincipal GroupPrincipal principal) {
+        availabilityService.assertGroupAccess(name, principal.getId());
+        GetAvailabilityDTO created = availabilityService.create(principal.getId(), memberId, body, actor);
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @ResponseBody
+    @RequestMapping(value = "/api/groups/{name}/members/{memberId}/availability/{entryId}",
+            method = RequestMethod.PUT)
+    public ResponseEntity<GetAvailabilityDTO> update(
+            @PathVariable("name") String name,
+            @PathVariable("memberId") int memberId,
+            @PathVariable("entryId") int entryId,
+            @RequestBody SaveAvailabilityDTO body,
+            @ActingMemberParam ActingMember actor,
+            @AuthenticationPrincipal GroupPrincipal principal) {
+        availabilityService.assertGroupAccess(name, principal.getId());
+        GetAvailabilityDTO updated = availabilityService.update(
+                principal.getId(), memberId, entryId, body, actor);
+        return ResponseEntity.ok(updated);
+    }
+
+    @ResponseBody
+    @RequestMapping(value = "/api/groups/{name}/members/{memberId}/availability/{entryId}",
+            method = RequestMethod.DELETE)
+    public ResponseEntity<Void> delete(
+            @PathVariable("name") String name,
+            @PathVariable("memberId") int memberId,
+            @PathVariable("entryId") int entryId,
+            @ActingMemberParam ActingMember actor,
+            @AuthenticationPrincipal GroupPrincipal principal) {
+        availabilityService.assertGroupAccess(name, principal.getId());
+        availabilityService.delete(principal.getId(), memberId, entryId, actor);
+        return ResponseEntity.noContent().build();
+    }
+}
