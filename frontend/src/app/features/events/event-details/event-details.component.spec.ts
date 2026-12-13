@@ -74,6 +74,51 @@ describe('EventDetailsComponent', () => {
     expect(byTestId(harness, 'event-details-status')?.textContent).toContain('Proposed');
   });
 
+  it('shows the location and all-day', async () => {
+    const harness = await render(of(event({location: 'The Blue Door', allDay: true})));
+
+    expect(byTestId(harness, 'event-details-location')?.textContent).toContain('The Blue Door');
+    expect(byTestId(harness, 'event-details-time')?.textContent).toContain('All day');
+    expect(byTestId(harness, 'event-details-no-location')).toBeNull();
+  });
+
+  it('shows the start and end time range', async () => {
+    const harness = await render(of(event({
+      allDay: false,
+      startTime: '19:30:00',
+      endTime: '22:00:00'
+    })));
+
+    expect(byTestId(harness, 'event-details-time')?.textContent).toContain('19:30 – 22:00');
+  });
+
+  it('shows the start time only when there is no end time', async () => {
+    const harness = await render(of(event({
+      allDay: false,
+      startTime: '19:30:00',
+      endTime: null
+    })));
+
+    const time = byTestId(harness, 'event-details-time')?.textContent ?? '';
+    expect(time).toContain('19:30');
+    expect(time).not.toContain('–');
+  });
+
+  it('shows that no location was given', async () => {
+    const harness = await render(of(event({location: null})));
+
+    expect(byTestId(harness, 'event-details-no-location')?.textContent).toContain('No location');
+    expect(byTestId(harness, 'event-details-location')).toBeNull();
+  });
+
+  it('renders a location containing HTML as plain text', async () => {
+    const harness = await render(of(event({location: '<img src=x onerror=alert(1)>'})));
+
+    const location = byTestId(harness, 'event-details-location');
+    expect(location?.textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(location?.querySelector('img')).toBeNull();
+  });
+
   it('shows the not-found message for a 404', async () => {
     const harness = await render(throwError(() => new HttpErrorResponse({status: 404})));
 

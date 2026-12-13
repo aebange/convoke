@@ -4,6 +4,7 @@ import {catchError, map, startWith, switchMap} from 'rxjs/operators';
 import {AuthService} from '../../services/auth.service';
 import {EventsService} from '../../services/events.service';
 import {EventStatus, EventSummary} from '../../models/events/event.models';
+import {formatEventTime} from '../../utilities/event-time';
 
 interface EventsState {
   groupId: number | null;
@@ -37,6 +38,10 @@ export class EventsComponent {
 
   public trackById(_index: number, event: EventSummary): number {
     return event.id;
+  }
+
+  public eventTimeLabel(event: EventSummary): string {
+    return formatEventTime(event);
   }
 
   public statusLabel(status: EventStatus): string {

@@ -6,6 +6,7 @@ import {catchError, map, startWith, switchMap} from 'rxjs/operators';
 import {AuthService} from '../../../services/auth.service';
 import {EventsService} from '../../../services/events.service';
 import {EventStatus, EventSummary} from '../../../models/events/event.models';
+import {formatEventTime} from '../../../utilities/event-time';
 
 interface EventDetailsState {
   event: EventSummary | null;
@@ -44,6 +45,10 @@ export class EventDetailsComponent {
 
   public statusLabel(status: EventStatus): string {
     return status === 'CONFIRMED' ? 'Confirmed' : 'Proposed';
+  }
+
+  public eventTimeLabel(event: EventSummary): string {
+    return formatEventTime(event);
   }
 
   public statusClass(status: EventStatus): string {
