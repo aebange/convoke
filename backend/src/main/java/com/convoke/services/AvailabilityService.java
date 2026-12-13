@@ -3,9 +3,11 @@ package com.convoke.services;
 import com.convoke.models.availability.AvailabilityKind;
 import com.convoke.models.availability.AvailabilityStatus;
 import com.convoke.models.availability.GetAvailabilityDTO;
+import com.convoke.models.availability.GetAvailabilitySummaryDTO;
 import com.convoke.models.availability.SaveAvailabilityDTO;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.ActingMember;
+import com.convoke.models.members.GetMemberDTO;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -20,6 +22,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -27,12 +30,16 @@ import java.util.Locale;
 @Service
 public class AvailabilityService {
 
+    public static final int DEFAULT_RANGE_DAYS = 90;
+    public static final int MAX_RANGE_DAYS = 366;
+
     private static final int MAX_ENTRIES_PER_MEMBER = 500;
     private static final int MAX_DATE_YEARS = 2;
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
 
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final GroupHistoryService groupHistoryService;
+    private final AvailabilityResolver availabilityResolver;
 
     private record EntryShape(AvailabilityKind kind,
                               AvailabilityStatus status,
@@ -42,10 +49,41 @@ public class AvailabilityService {
                               LocalTime endTime) {
     }
 
+    public record DateRange(LocalDate from, LocalDate to) {
+    }
+
     public AvailabilityService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
-                               GroupHistoryService groupHistoryService) {
+                               GroupHistoryService groupHistoryService,
+                               AvailabilityResolver availabilityResolver) {
         this.namedParameterJdbcTemplate = namedParameterJdbcTemplate;
         this.groupHistoryService = groupHistoryService;
+        this.availabilityResolver = availabilityResolver;
+    }
+
+    /**
+     * Applies the list endpoint's defaults (today .. today + 90 days) and validates the
+     * range. Shared by the list and summary endpoints so both enforce the same limits.
+     */
+    public static DateRange resolveRange(LocalDate from, LocalDate to) {
+        LocalDate rangeFrom = from != null ? from : LocalDate.now();
+        LocalDate rangeTo = to != null ? to : rangeFrom.plusDays(DEFAULT_RANGE_DAYS);
+        validateRange(rangeFrom, rangeTo);
+        return new DateRange(rangeFrom, rangeTo);
+    }
+
+    private static void validateRange(LocalDate from, LocalDate to) {
+        if (from == null || to == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A from and to date are required");
+        }
+        if (to.isBefore(from)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The to date must not be before the from date");
+        }
+        long inclusiveDays = ChronoUnit.DAYS.between(from, to) + 1;
+        if (inclusiveDays > MAX_RANGE_DAYS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The date range must be " + MAX_RANGE_DAYS + " days or fewer");
+        }
     }
 
     /**
@@ -75,12 +113,7 @@ public class AvailabilityService {
      * week. Results are ordered by member, kind and date.
      */
     public List<GetAvailabilityDTO> list(int groupId, LocalDate from, LocalDate to) {
-        if (from == null || to == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A from and to date are required");
-        }
-        if (to.isBefore(from)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The to date must not be before the from date");
-        }
+        validateRange(from, to);
 
         String sql = """
                 SELECT a.id, a.member_id, m.display_name, a.kind, a.status,
@@ -106,6 +139,41 @@ public class AvailabilityService {
             entries.add(mapRowToDTO(rs));
         }
         return entries;
+    }
+
+    /**
+     * Returns the resolved availability grid for every member of the group. The group is
+     * taken from the authenticated principal; the path name is only cross-checked.
+     */
+    @Transactional(readOnly = true)
+    public GetAvailabilitySummaryDTO summary(String groupName, int groupId, LocalDate from, LocalDate to) {
+        assertGroupAccess(groupName, groupId);
+        DateRange range = resolveRange(from, to);
+        List<GetAvailabilityDTO> entries = list(groupId, range.from(), range.to());
+        List<GetMemberDTO> members = fetchGroupMembers(groupId);
+        return availabilityResolver.resolve(range.from(), range.to(), members, entries);
+    }
+
+    private List<GetMemberDTO> fetchGroupMembers(int groupId) {
+        String sql = """
+                SELECT id, group_id, display_name
+                FROM members
+                WHERE group_id = :groupId
+                ORDER BY display_name ASC, id ASC
+                """;
+
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet(sql,
+                new MapSqlParameterSource("groupId", groupId));
+
+        List<GetMemberDTO> members = new ArrayList<>();
+        while (rs.next()) {
+            GetMemberDTO member = new GetMemberDTO();
+            member.setId(rs.getInt("id"));
+            member.setGroupId(rs.getInt("group_id"));
+            member.setDisplayName(rs.getString("display_name"));
+            members.add(member);
+        }
+        return members;
     }
 
     @Transactional(rollbackFor = Exception.class)

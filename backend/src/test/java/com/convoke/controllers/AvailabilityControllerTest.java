@@ -2,9 +2,11 @@ package com.convoke.controllers;
 
 import com.convoke.config.AppConfig;
 import com.convoke.config.SecurityConfig;
+import com.convoke.models.availability.AvailabilityDayStatus;
 import com.convoke.models.availability.AvailabilityKind;
 import com.convoke.models.availability.AvailabilityStatus;
 import com.convoke.models.availability.GetAvailabilityDTO;
+import com.convoke.models.availability.GetAvailabilitySummaryDTO;
 import com.convoke.models.availability.SaveAvailabilityDTO;
 import com.convoke.models.members.ActingMember;
 import com.convoke.security.JwtService;
@@ -215,5 +217,98 @@ class AvailabilityControllerTest {
                         .param("to", "2027-01-10")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void summaryRequiresAuthentication() throws Exception {
+        mockMvc.perform(get("/api/groups/MyGroup/availability/summary"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void summaryReturnsResolvedGridWithoutActingMemberHeader() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        LocalDate from = LocalDate.of(2026, 3, 2);
+        LocalDate to = LocalDate.of(2026, 3, 8);
+
+        GetAvailabilitySummaryDTO summary = new GetAvailabilitySummaryDTO();
+        summary.setFrom(from);
+        summary.setTo(to);
+
+        GetAvailabilitySummaryDTO.WindowSummary window = new GetAvailabilitySummaryDTO.WindowSummary();
+        window.setStartTime(java.time.LocalTime.of(9, 0));
+        window.setEndTime(java.time.LocalTime.of(12, 0));
+        window.setStatus(AvailabilityStatus.BUSY);
+
+        GetAvailabilitySummaryDTO.DaySummary day = new GetAvailabilitySummaryDTO.DaySummary();
+        day.setDate(from);
+        day.setStatus(AvailabilityDayStatus.PARTIAL);
+        day.setWindows(List.of(window));
+
+        GetAvailabilitySummaryDTO.MemberSummary member = new GetAvailabilitySummaryDTO.MemberSummary();
+        member.setMemberId(5);
+        member.setDisplayName("Alice");
+        member.setDays(List.of(day));
+
+        summary.setMembers(List.of(member));
+        when(availabilityService.summary("MyGroup", 7, from, to)).thenReturn(summary);
+
+        mockMvc.perform(get("/api/groups/MyGroup/availability/summary")
+                        .param("from", from.toString())
+                        .param("to", to.toString())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.from").value("2026-03-02"))
+                .andExpect(jsonPath("$.to").value("2026-03-08"))
+                .andExpect(jsonPath("$.members[0].displayName").value("Alice"))
+                .andExpect(jsonPath("$.members[0].days[0].status").value("PARTIAL"))
+                .andExpect(jsonPath("$.members[0].days[0].windows[0].startTime").value("09:00:00"))
+                .andExpect(jsonPath("$.members[0].days[0].windows[0].endTime").value("12:00:00"))
+                .andExpect(jsonPath("$.members[0].days[0].windows[0].status").value("BUSY"));
+
+        verify(availabilityService).summary("MyGroup", 7, from, to);
+    }
+
+    @Test
+    void summaryAppliesDefaultRangeWhenDatesAreOmitted() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        when(availabilityService.summary(eq("MyGroup"), eq(7), any(LocalDate.class), any(LocalDate.class)))
+                .thenReturn(new GetAvailabilitySummaryDTO());
+
+        mockMvc.perform(get("/api/groups/MyGroup/availability/summary")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<LocalDate> fromCaptor = ArgumentCaptor.forClass(LocalDate.class);
+        ArgumentCaptor<LocalDate> toCaptor = ArgumentCaptor.forClass(LocalDate.class);
+        verify(availabilityService).summary(eq("MyGroup"), eq(7), fromCaptor.capture(), toCaptor.capture());
+        assertThat(fromCaptor.getValue()).isEqualTo(LocalDate.now());
+        assertThat(toCaptor.getValue()).isEqualTo(fromCaptor.getValue().plusDays(90));
+    }
+
+    @Test
+    void summaryRejectsToDateBeforeFromDate() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(get("/api/groups/MyGroup/availability/summary")
+                        .param("from", "2027-01-01")
+                        .param("to", "2026-01-01")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(availabilityService);
+    }
+
+    @Test
+    void summaryRejectsRangeLongerThan366Days() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(get("/api/groups/MyGroup/availability/summary")
+                        .param("from", "2026-01-01")
+                        .param("to", "2027-01-10")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(availabilityService);
     }
 }
