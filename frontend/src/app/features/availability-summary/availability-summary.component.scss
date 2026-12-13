@@ -49,8 +49,21 @@
   justify-content: center;
   width: 2.5rem;
   height: 2.5rem;
+  padding: 0;
+  border: none;
   border-radius: 0.5rem;
+  background-color: transparent;
+  font: inherit;
   font-weight: 600;
+}
+
+button.summary-cell {
+  cursor: pointer;
+}
+
+.summary-cell:focus-visible {
+  outline: 2px solid #0b3d2e;
+  outline-offset: 2px;
 }
 
 .summary-cell-free {

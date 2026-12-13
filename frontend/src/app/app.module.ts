@@ -79,6 +79,7 @@ export const appRoutes: Routes = [
       { path: 'votes',   component: VotesComponent, data: { animation: 'votes' } },
       { path: 'history', component: HistoryComponent, data: { animation: 'history' } },
       { path: 'availability', redirectTo: 'profile' },
+      { path: 'availability-summary', component: AvailabilitySummaryComponent, data: { animation: 'availability-summary' } },
       { path: 'admin',   component: AdminComponent, data: { animation: 'admin' } },
       { path: 'profile', component: ProfileComponent, data: { animation: 'profile' } },
     ]

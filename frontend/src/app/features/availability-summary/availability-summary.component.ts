@@ -1,4 +1,4 @@
-import {Component, Input} from '@angular/core';
+import {Component, HostListener, Input} from '@angular/core';
 import {BehaviorSubject, Observable, of} from 'rxjs';
 import {catchError, map, startWith, switchMap} from 'rxjs/operators';
 import {AuthService} from '../../services/auth.service';
@@ -7,7 +7,8 @@ import {
   AvailabilityDayStatus,
   AvailabilitySummary,
   SummaryDay,
-  SummaryMember
+  SummaryMember,
+  SummaryWindow
 } from '../../models/availability/availability.models';
 
 export type SummaryPreset = 'week' | 'two-weeks' | 'month';
@@ -22,6 +23,11 @@ interface SummaryState {
   summary: AvailabilitySummary | null;
   loading: boolean;
   failed: boolean;
+}
+
+interface SelectedCell {
+  member: SummaryMember;
+  day: SummaryDay;
 }
 
 const PRESET_DAYS: Record<SummaryPreset, number> = {
@@ -42,10 +48,12 @@ const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
 export class AvailabilitySummaryComponent {
 
   public readonly state$: Observable<SummaryState>;
+  public readonly detail$: Observable<SelectedCell | null>;
   private readonly window$ = new BehaviorSubject<SummaryViewWindow>({
     preset: 'two-weeks',
     start: startOfToday()
   });
+  private readonly selected$ = new BehaviorSubject<SelectedCell | null>(null);
 
   public constructor(
     private availabilityService: AvailabilityService,
@@ -54,6 +62,7 @@ export class AvailabilitySummaryComponent {
     this.state$ = this.window$.pipe(
       switchMap(window => this.requestSummary(window))
     );
+    this.detail$ = this.selected$.asObservable();
   }
 
   @Input()
@@ -65,6 +74,7 @@ export class AvailabilitySummaryComponent {
   }
 
   public selectPreset(preset: SummaryPreset, state: SummaryState): void {
+    this.closeDetail();
     this.window$.next({preset, start: state.window.start});
   }
 
@@ -77,10 +87,12 @@ export class AvailabilitySummaryComponent {
   }
 
   public today(state: SummaryState): void {
+    this.closeDetail();
     this.window$.next({preset: state.window.preset, start: startOfToday()});
   }
 
   public retry(state: SummaryState): void {
+    this.closeDetail();
     this.window$.next({preset: state.window.preset, start: state.window.start});
   }
 
@@ -169,7 +181,85 @@ export class AvailabilitySummaryComponent {
     return day.date;
   }
 
+  public trackByWindow(index: number, window: SummaryWindow): string {
+    return `${index}-${window.startTime}-${window.endTime}-${window.status}`;
+  }
+
+  public onCellClick(member: SummaryMember, day: SummaryDay, event: MouseEvent): void {
+    if (event.detail === 0) {
+      this.openDetail(member, day);
+      return;
+    }
+    this.toggleDetail(member, day);
+  }
+
+  public onCellFocus(member: SummaryMember, day: SummaryDay, event: FocusEvent): void {
+    const target = event.target as HTMLElement | null;
+    if (target && target.matches(':focus-visible')) {
+      this.openDetail(member, day);
+    }
+  }
+
+  public isSelected(member: SummaryMember, day: SummaryDay): boolean {
+    const selected = this.selected$.value;
+    return selected !== null
+      && selected.member.memberId === member.memberId
+      && selected.day.date === day.date;
+  }
+
+  public statusTitle(status: AvailabilityDayStatus): string {
+    switch (status) {
+      case 'FREE':
+        return 'Free';
+      case 'BUSY':
+        return 'Busy';
+      case 'PARTIAL':
+        return 'Partly';
+      default:
+        return 'No info';
+    }
+  }
+
+  public detailDate(date: string): string {
+    const parsed = parseLocalDate(date);
+    return `${WEEKDAY_LABELS[parsed.getDay()]} ${parsed.getDate()} ${MONTH_LABELS[parsed.getMonth()]}`;
+  }
+
+  public windowLabel(window: SummaryWindow): string {
+    return `${this.statusTitle(window.status)} ${this.windowTime(window)}`;
+  }
+
+  public windowTime(window: SummaryWindow): string {
+    return `${shortTime(window.startTime)}–${shortTime(window.endTime)}`;
+  }
+
+  public cellTitle(member: SummaryMember, day: SummaryDay): string {
+    const base = `${member.displayName}, ${this.detailDate(day.date)}: ${this.statusTitle(day.status)}`;
+    if (day.windows.length === 0) {
+      return base;
+    }
+    return `${base} · ${day.windows.map(window => this.windowLabel(window)).join(', ')}`;
+  }
+
+  @HostListener('document:keydown.escape')
+  public closeDetail(): void {
+    this.selected$.next(null);
+  }
+
+  public openDetail(member: SummaryMember, day: SummaryDay): void {
+    this.selected$.next({member, day});
+  }
+
+  private toggleDetail(member: SummaryMember, day: SummaryDay): void {
+    if (this.isSelected(member, day)) {
+      this.closeDetail();
+      return;
+    }
+    this.openDetail(member, day);
+  }
+
   private shift(state: SummaryState, direction: number): void {
+    this.closeDetail();
     const days = daysInPreset(state.window.preset);
     this.window$.next({
       preset: state.window.preset,
@@ -220,4 +310,8 @@ function sameDay(left: Date, right: Date): boolean {
 
 function formatDate(date: Date): string {
   return `${date.getDate()} ${MONTH_LABELS[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+function shortTime(value: string | null): string {
+  return value ? value.slice(0, 5) : '—';
 }

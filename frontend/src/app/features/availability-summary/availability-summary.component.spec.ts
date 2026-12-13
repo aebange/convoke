@@ -82,6 +82,11 @@ describe('AvailabilitySummaryComponent', () => {
     fixture.detectChanges();
   }
 
+  function tap(memberId: number, date: string): void {
+    cell(memberId, date).dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1}));
+    fixture.detectChanges();
+  }
+
   function lastRequest(): {groupName: string, from: string, to: string} {
     const args = availabilityService.summary.calls.mostRecent().args;
     return {
@@ -260,6 +265,93 @@ describe('AvailabilitySummaryComponent', () => {
 
     expect(byTestId('summary-error')).not.toBeNull();
     expect(availabilityService.summary).not.toHaveBeenCalled();
+  });
+
+  it('renders each cell as a button', () => {
+    configure();
+
+    expect(cell(1, '2026-03-10').tagName).toBe('BUTTON');
+  });
+
+  it('opens a detail panel with the time windows when a partial cell is tapped', () => {
+    configure();
+
+    tap(1, '2026-03-12');
+
+    expect(byTestId('summary-detail')).not.toBeNull();
+    expect(byTestId('summary-detail-title')?.textContent).toContain('Alice');
+    expect(byTestId('summary-detail-title')?.textContent).toContain('Thu 12 Mar');
+    expect(byTestId('summary-detail-status')?.textContent).toContain('Partly');
+
+    const windows = fixture.nativeElement.querySelectorAll('[data-testid="summary-detail-window"]');
+    expect(windows.length).toBe(1);
+    expect((windows[0] as HTMLElement).textContent).toContain('Busy 09:00–12:00');
+    expect(byTestId('summary-detail-no-windows')).toBeNull();
+  });
+
+  it('shows the status and no windows for free and busy cells', () => {
+    configure();
+
+    tap(1, '2026-03-10');
+    expect(byTestId('summary-detail-status')?.textContent).toContain('Free');
+    expect(byTestId('summary-detail-no-windows')).not.toBeNull();
+    expect(byTestId('summary-detail-windows')).toBeNull();
+
+    tap(1, '2026-03-11');
+    expect(byTestId('summary-detail-title')?.textContent).toContain('Wed 11 Mar');
+    expect(byTestId('summary-detail-status')?.textContent).toContain('Busy');
+    expect(byTestId('summary-detail-no-windows')).not.toBeNull();
+  });
+
+  it('closes the detail panel on a second tap, Escape, or the close button', () => {
+    configure();
+
+    tap(1, '2026-03-12');
+    expect(byTestId('summary-detail')).not.toBeNull();
+
+    tap(1, '2026-03-12');
+    expect(byTestId('summary-detail')).toBeNull();
+
+    tap(1, '2026-03-12');
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+    fixture.detectChanges();
+    expect(byTestId('summary-detail')).toBeNull();
+
+    tap(1, '2026-03-12');
+    (byTestId('summary-detail-close') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(byTestId('summary-detail')).toBeNull();
+  });
+
+  it('opens the detail panel on keyboard activation and keeps it open', () => {
+    configure();
+    const keyboardActivate = (): MouseEvent => new MouseEvent('click', {bubbles: true, detail: 0});
+
+    cell(1, '2026-03-12').dispatchEvent(keyboardActivate());
+    fixture.detectChanges();
+    expect(byTestId('summary-detail')).not.toBeNull();
+
+    cell(1, '2026-03-12').dispatchEvent(keyboardActivate());
+    fixture.detectChanges();
+    expect(byTestId('summary-detail')).not.toBeNull();
+  });
+
+  it('closes the detail panel when the range changes', () => {
+    configure();
+    tap(1, '2026-03-12');
+    expect(byTestId('summary-detail')).not.toBeNull();
+
+    click('summary-next');
+
+    expect(byTestId('summary-detail')).toBeNull();
+  });
+
+  it('exposes the status and windows in the cell title for hover', () => {
+    configure();
+
+    expect(cell(1, '2026-03-10').getAttribute('title')).toBe('Alice, Tue 10 Mar: Free');
+    expect(cell(1, '2026-03-12').getAttribute('title'))
+      .toBe('Alice, Thu 12 Mar: Partly · Busy 09:00–12:00');
   });
 
   function buildSummary(from: Date, to: Date): AvailabilitySummary {

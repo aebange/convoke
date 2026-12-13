@@ -106,18 +106,61 @@
                   {{ member.displayName }}
                 </th>
                 <td *ngFor="let day of member.days; trackBy: trackByDate" class="px-1 py-1 text-center">
-                  <span data-testid="summary-cell" role="img"
-                        class="summary-cell"
-                        [ngClass]="cellClass(day.status)"
-                        [attr.data-member-id]="member.memberId"
-                        [attr.data-date]="day.date"
-                        [attr.aria-label]="cellLabel(member, day)">
+                  <button type="button" data-testid="summary-cell"
+                          class="summary-cell"
+                          [ngClass]="cellClass(day.status)"
+                          [attr.data-member-id]="member.memberId"
+                          [attr.data-date]="day.date"
+                          [attr.aria-label]="cellLabel(member, day)"
+                          [attr.aria-pressed]="isSelected(member, day)"
+                          [attr.title]="cellTitle(member, day)"
+                          (click)="onCellClick(member, day, $event)"
+                          (focus)="onCellFocus(member, day, $event)">
                     {{ statusLetter(day.status) }}
-                  </span>
+                  </button>
                 </td>
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <p data-testid="summary-scroll-hint" class="text-xs text-gray-500 md:hidden">
+          Scroll sideways to see the whole range.
+        </p>
+
+        <div *ngIf="detail$ | async as detail" data-testid="summary-detail"
+             class="flex flex-col gap-2 rounded-lg border border-border-primary bg-white p-4 text-primary">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex flex-col gap-1">
+              <span data-testid="summary-detail-title" class="text-lg font-semibold">
+                {{ detail.member.displayName }} · {{ detailDate(detail.day.date) }}
+              </span>
+              <span data-testid="summary-detail-status" class="text-sm">
+                Status: {{ statusTitle(detail.day.status) }}
+              </span>
+            </div>
+            <button type="button" data-testid="summary-detail-close" aria-label="Close details"
+                    class="rounded-lg border border-border-primary px-3 py-1"
+                    (click)="closeDetail()">
+              <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
+          </div>
+
+          <div *ngIf="detail.day.windows.length > 0" data-testid="summary-detail-windows"
+               class="flex flex-col gap-1">
+            <span class="text-sm font-semibold">Time blocks</span>
+            <ul class="flex flex-col gap-1">
+              <li *ngFor="let window of detail.day.windows; trackBy: trackByWindow"
+                  data-testid="summary-detail-window" class="text-sm">
+                {{ windowLabel(window) }}
+              </li>
+            </ul>
+          </div>
+
+          <p *ngIf="detail.day.windows.length === 0" data-testid="summary-detail-no-windows"
+             class="text-sm text-gray-500">
+            No time blocks on this day.
+          </p>
         </div>
       </ng-container>
     </ng-container>
