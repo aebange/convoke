@@ -21,10 +21,18 @@ How to Add / Read Events Through the API
           "title": "Games night",
           "description": "Bring snacks",   // may be null
           "status": "PROPOSED",            // PROPOSED or CONFIRMED
+          "location": "The Blue Door",     // may be null, at most 200 characters
+          "allDay": false,                 // true when there is no time of day
+          "startTime": "19:30:00",         // null when allDay is true
+          "endTime": "22:00:00",           // may be null when there is a startTime
           "createdById": 3,
           "createdByName": "Alice",
           "createdAt": "2026-12-13T18:30:00"
         }
+
+   The time fields are local wall-clock times of day with no date and no time zone.
+   The date of an event comes from its candidate dates and confirmed date. A response
+   serializes a time in HH:mm:ss form; a request may send either HH:mm or HH:mm:ss.
 
    Every query filters on the authenticated group id. Fetching another group's event id
    returns 404 and never reveals that the event exists.
@@ -34,11 +42,25 @@ How to Add / Read Events Through the API
 
         X-Convoke-Member: <memberId>
 
-        { "title": "Games night", "description": "Bring snacks" }
+        {
+          "title": "Games night",
+          "description": "Bring snacks",
+          "location": "The Blue Door",
+          "allDay": false,
+          "startTime": "19:30",
+          "endTime": "22:00"
+        }
 
    - title is required, is trimmed, and must be at most 200 characters.
    - description is optional, is trimmed, and must be at most 2000 characters.
-   - A blank description is stored as null.
+   - location is optional, is trimmed, and must be at most 200 characters.
+   - A blank description or location is stored as null.
+   - allDay is optional and defaults to true when omitted, so an event needs nothing
+     beyond a title. `true` means the event has no time of day.
+   - When allDay is false, startTime is required and endTime is optional. Both are
+     local wall-clock times, and endTime must be after startTime on the same day.
+   - When allDay is true, startTime and endTime must be omitted; sending either is a
+     400 error and is never silently dropped.
    - New events start with status PROPOSED.
    - Creation writes one EVENT_CREATED entry to the group history with the title as
      the detail, attributed to the acting member.

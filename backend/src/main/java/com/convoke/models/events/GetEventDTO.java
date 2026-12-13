@@ -1,12 +1,17 @@
 package com.convoke.models.events;
 
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 
 public class GetEventDTO {
     private int id;
     private String title;
     private String description;
     private String status;
+    private String location;
+    private boolean allDay;
+    private LocalTime startTime;
+    private LocalTime endTime;
     private int createdById;
     private String createdByName;
     private LocalDateTime createdAt;
@@ -22,6 +27,18 @@ public class GetEventDTO {
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    public String getLocation() { return location; }
+    public void setLocation(String location) { this.location = location; }
+
+    public boolean isAllDay() { return allDay; }
+    public void setAllDay(boolean allDay) { this.allDay = allDay; }
+
+    public LocalTime getStartTime() { return startTime; }
+    public void setStartTime(LocalTime startTime) { this.startTime = startTime; }
+
+    public LocalTime getEndTime() { return endTime; }
+    public void setEndTime(LocalTime endTime) { this.endTime = endTime; }
 
     public int getCreatedById() { return createdById; }
     public void setCreatedById(int createdById) { this.createdById = createdById; }

@@ -26,6 +26,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 
 import static org.hamcrest.Matchers.containsString;
@@ -169,6 +170,35 @@ class EventControllerTest {
     }
 
     @Test
+    void createWithTimedEventReturnsCreated() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        GetEventDTO timed = event(42, "Games night");
+        timed.setLocation("The Blue Door");
+        timed.setAllDay(false);
+        timed.setStartTime(LocalTime.of(19, 30));
+        timed.setEndTime(LocalTime.of(22, 0));
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
+                .thenReturn(timed);
+
+        mockMvc.perform(post("/api/groups/MyGroup/events")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\",\"location\":\"The Blue Door\","
+                                + "\"allDay\":false,\"startTime\":\"19:30\",\"endTime\":\"22:00\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(42))
+                .andExpect(jsonPath("$.location").value("The Blue Door"))
+                .andExpect(jsonPath("$.allDay").value(false))
+                .andExpect(jsonPath("$.startTime").value("19:30:00"))
+                .andExpect(jsonPath("$.endTime").value("22:00:00"));
+
+        verify(eventService).create(eq(7), eq(actor), any(SaveEventDTO.class));
+    }
+
+    @Test
     void createWithBlankTitleReturnsBadRequest() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
         ActingMember actor = new ActingMember(5, "Alice");
@@ -191,6 +221,7 @@ class EventControllerTest {
         dto.setTitle(title);
         dto.setDescription("Bring snacks");
         dto.setStatus("PROPOSED");
+        dto.setAllDay(true);
         dto.setCreatedById(5);
         dto.setCreatedByName("Alice");
         dto.setCreatedAt(LocalDateTime.of(2026, 12, 13, 18, 30));
