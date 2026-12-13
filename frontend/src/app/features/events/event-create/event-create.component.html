@@ -1,7 +1,7 @@
 <div class="flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto">
   <div class="flex flex-col gap-1">
     <span class="text-3xl font-semibold text-primary tracking-tight">Create event</span>
-    <span class="text-primary text-sm tracking-wider">Give it a title. Everything else can wait.</span>
+    <span class="text-primary text-sm tracking-wider">Give it a title. Add a location or a time if you like.</span>
   </div>
 
   <form [formGroup]="form" (ngSubmit)="submit()" data-testid="event-create-form"
@@ -10,7 +10,7 @@
       <span class="text-sm font-semibold">Title</span>
       <input formControlName="title" type="text" data-testid="event-create-title"
              placeholder="Games night" autocomplete="off"
-             class="rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+             class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
       <span *ngIf="titleControl.touched && titleControl.invalid"
             data-testid="event-create-title-error" class="text-sm text-red-600">
         {{ titleErrorMessage() }}
@@ -21,13 +21,52 @@
       <span class="text-sm font-semibold">Description <span class="font-normal text-gray-500">(optional)</span></span>
       <textarea formControlName="description" rows="5" data-testid="event-create-description"
                 placeholder="Bring snacks, pick a game..."
-                class="rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"></textarea>
+                class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"></textarea>
       <span *ngIf="descriptionControl.touched && descriptionControl.invalid"
             data-testid="event-create-description-error" class="text-sm text-red-600">
         The description must be 2000 characters or fewer.
       </span>
       <span class="text-xxs text-gray-500">{{ descriptionLength }} / 2000</span>
     </label>
+
+    <label class="flex flex-col gap-1">
+      <span class="text-sm font-semibold">Location <span class="font-normal text-gray-500">(optional)</span></span>
+      <input formControlName="location" type="text" data-testid="event-create-location"
+             placeholder="The Blue Door" autocomplete="off"
+             class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+      <span *ngIf="locationControl.touched && locationControl.invalid"
+            data-testid="event-create-location-error" class="text-sm text-red-600">
+        The location must be 200 characters or fewer.
+      </span>
+    </label>
+
+    <label class="flex items-center gap-2">
+      <input formControlName="allDay" type="checkbox" data-testid="event-create-all-day"
+             (change)="onAllDayChange($event)" class="h-4 w-4"/>
+      <span class="text-sm font-semibold">All day</span>
+    </label>
+
+    <div *ngIf="!allDayControl.value" class="flex flex-col gap-4 sm:flex-row">
+      <label class="flex flex-col gap-1 w-full">
+        <span class="text-sm font-semibold">Starts <span class="font-normal text-gray-500">(required)</span></span>
+        <input formControlName="startTime" type="time" data-testid="event-create-start"
+               class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+        <span *ngIf="startTimeControl.touched && form.hasError('startTimeRequired')"
+              data-testid="event-create-start-error" class="text-sm text-red-600">
+          A start time is required.
+        </span>
+      </label>
+
+      <label class="flex flex-col gap-1 w-full">
+        <span class="text-sm font-semibold">Ends <span class="font-normal text-gray-500">(optional)</span></span>
+        <input formControlName="endTime" type="time" data-testid="event-create-end"
+               class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+        <span *ngIf="endTimeControl.touched && form.hasError('endTimeNotAfterStart')"
+              data-testid="event-create-end-error" class="text-sm text-red-600">
+          The end time must be after the start time.
+        </span>
+      </label>
+    </div>
 
     <div *ngIf="failed" data-testid="event-create-error"
          class="rounded-lg border border-red-600 bg-red-50 p-3 text-sm text-red-700">

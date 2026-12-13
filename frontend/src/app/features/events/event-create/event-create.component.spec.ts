@@ -20,6 +20,10 @@ describe('EventCreateComponent', () => {
     title: 'Games night',
     description: 'Bring snacks',
     status: 'PROPOSED',
+    location: null,
+    allDay: true,
+    startTime: null,
+    endTime: null,
     createdById: 5,
     createdByName: 'Alice',
     createdAt: '2026-12-13T18:30:00',
@@ -64,6 +68,13 @@ describe('EventCreateComponent', () => {
     fixture.detectChanges();
   }
 
+  function setAllDay(checked: boolean): void {
+    const checkbox = byTestId('event-create-all-day') as HTMLInputElement;
+    checkbox.checked = checked;
+    checkbox.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+  }
+
   it('blocks submit and shows an error when the title is empty', () => {
     configure();
 
@@ -79,16 +90,21 @@ describe('EventCreateComponent', () => {
 
     typeInto('event-create-title', '  Games night  ');
     typeInto('event-create-description', '  Bring snacks  ');
+    typeInto('event-create-location', '  The Blue Door  ');
     submit();
 
     expect(eventsService.create).toHaveBeenCalledWith('MyGroup', {
       title: 'Games night',
-      description: 'Bring snacks'
+      description: 'Bring snacks',
+      location: 'The Blue Door',
+      allDay: true,
+      startTime: null,
+      endTime: null
     });
     expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events', 42]);
   });
 
-  it('accepts a title without a description', () => {
+  it('sends location and all-day by default for a title-only event', () => {
     configure();
     eventsService.create.and.returnValue(of(event({id: 42})));
 
@@ -97,9 +113,107 @@ describe('EventCreateComponent', () => {
 
     expect(eventsService.create).toHaveBeenCalledWith('MyGroup', {
       title: 'Games night',
-      description: null
+      description: null,
+      location: null,
+      allDay: true,
+      startTime: null,
+      endTime: null
     });
     expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events', 42]);
+  });
+
+  it('shows start and end inputs only when all-day is switched off', () => {
+    configure();
+
+    expect(byTestId('event-create-start')).toBeNull();
+    expect(byTestId('event-create-end')).toBeNull();
+
+    setAllDay(false);
+
+    expect(byTestId('event-create-start')).not.toBeNull();
+    expect(byTestId('event-create-end')).not.toBeNull();
+
+    setAllDay(true);
+
+    expect(byTestId('event-create-start')).toBeNull();
+    expect(byTestId('event-create-end')).toBeNull();
+  });
+
+  it('requires a start time when not all-day', () => {
+    configure();
+
+    typeInto('event-create-title', 'Games night');
+    setAllDay(false);
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-start-error')?.textContent).toContain('A start time is required');
+  });
+
+  it('rejects an end time that is not after the start time', () => {
+    configure();
+
+    typeInto('event-create-title', 'Games night');
+    setAllDay(false);
+    typeInto('event-create-start', '20:00');
+    typeInto('event-create-end', '19:00');
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-end-error')?.textContent).toContain('The end time must be after the start time');
+  });
+
+  it('sends the start and end times when the event is not all-day', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42, allDay: false})));
+
+    typeInto('event-create-title', 'Games night');
+    setAllDay(false);
+    typeInto('event-create-start', '19:30');
+    typeInto('event-create-end', '22:00');
+    submit();
+
+    expect(eventsService.create).toHaveBeenCalledWith('MyGroup', {
+      title: 'Games night',
+      description: null,
+      location: null,
+      allDay: false,
+      startTime: '19:30',
+      endTime: '22:00'
+    });
+  });
+
+  it('clears and disables the time inputs when all-day is switched back on', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+
+    typeInto('event-create-title', 'Games night');
+    setAllDay(false);
+    typeInto('event-create-start', '19:30');
+    typeInto('event-create-end', '22:00');
+    setAllDay(true);
+    submit();
+
+    expect(byTestId('event-create-start')).toBeNull();
+    expect(eventsService.create).toHaveBeenCalledWith('MyGroup', {
+      title: 'Games night',
+      description: null,
+      location: null,
+      allDay: true,
+      startTime: null,
+      endTime: null
+    });
+  });
+
+  it('shows an error for a location over 200 characters', () => {
+    configure();
+
+    typeInto('event-create-title', 'Games night');
+    typeInto('event-create-location', 'L'.repeat(201));
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-location-error')?.textContent).toContain('200 characters or fewer');
   });
 
   it('keeps the entered values and shows an error when creation fails', () => {
