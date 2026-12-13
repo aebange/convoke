@@ -165,6 +165,37 @@ class EventsApiLocalPostgresTest {
     }
 
     @Test
+    void nameMismatchReturnsNotFoundAndCreatesNothing() throws Exception {
+        GroupFixture groupA = createGroup("Alice");
+        GroupFixture groupB = createGroup("Bob");
+        Member alice = groupA.members().get(0);
+        String tokenA = tokenFor(groupA.groupId(), groupA.groupName());
+
+        int eventInA = createEvent(groupA, alice, "Games night");
+
+        mockMvc.perform(get("/api/groups/{name}/events", groupB.groupName())
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Group not found"));
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", groupB.groupName(), eventInA)
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Group not found"));
+
+        mockMvc.perform(post("/api/groups/{name}/events", groupB.groupName())
+                        .header("Authorization", "Bearer " + tokenA)
+                        .header("X-Convoke-Member", String.valueOf(alice.id()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Sneaky event\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Group not found"));
+
+        assertThat(eventCount(groupA.groupId())).isEqualTo(1);
+        assertThat(eventCount(groupB.groupId())).isZero();
+    }
+
+    @Test
     void createRequiresAnActingMemberFromTheSameGroup() throws Exception {
         GroupFixture groupA = createGroup("Alice");
         GroupFixture groupB = createGroup("Bob");
