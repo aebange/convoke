@@ -45,6 +45,8 @@ import { PaginationPipe } from './pipes/pagination.pipe';
 import { MobileSelectUserComponent } from './features/select-user/mobile-select-user/mobile-select-user.component';
 import { PcSelectUserComponent } from './features/select-user/pc-select-user/pc-select-user.component';
 import { EventsComponent } from './features/events/events.component';
+import { EventCreateComponent } from './features/events/event-create/event-create.component';
+import { EventDetailsComponent } from './features/events/event-details/event-details.component';
 import { MobileFooterComponent } from './layout/footer/mobile-footer/mobile-footer.component';
 import { NavbarComponent } from './layout/navbar/navbar.component';
 import { PcHeaderComponent } from './layout/pc-header/pc-header.component';
@@ -74,6 +76,8 @@ export const appRoutes: Routes = [
     component: AppShellComponent,
     canActivate: [authGuard, activeMemberGuard],
     children: [
+      { path: 'events/new', component: EventCreateComponent, data: { animation: 'event-create' } },
+      { path: 'events/:eventId', component: EventDetailsComponent, data: { animation: 'event-details' } },
       { path: 'events',  component: EventsComponent, data: { animation: 'events' } },
       { path: 'members', component: MembersComponent, data: { animation: 'members' } },
       { path: 'votes',   component: VotesComponent, data: { animation: 'votes' } },
@@ -104,6 +108,8 @@ export const appRoutes: Routes = [
     MobileSelectUserComponent,
     PcSelectUserComponent,
     EventsComponent,
+    EventCreateComponent,
+    EventDetailsComponent,
     MobileFooterComponent,
     NavbarComponent,
     PcHeaderComponent,

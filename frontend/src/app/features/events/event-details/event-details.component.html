@@ -1,0 +1,64 @@
+<div class="flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto text-primary">
+  <a *ngIf="groupId !== null" [routerLink]="['/page', groupId, 'events']"
+     data-testid="event-details-back"
+     class="flex w-fit items-center gap-2 rounded-lg border border-primary px-3 py-1 text-sm font-semibold">
+    <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+    <span>Back to events</span>
+  </a>
+
+  <ng-container *ngIf="state$ | async as state">
+    <div *ngIf="state.loading" data-testid="event-details-loading"
+         class="flex items-center justify-center gap-3 rounded-lg border border-primary bg-white p-6">
+      <i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i>
+      <span>Loading event...</span>
+    </div>
+
+    <div *ngIf="!state.loading && state.notFound" data-testid="event-details-not-found"
+         class="flex flex-col gap-1 rounded-lg border border-dashed border-primary bg-white p-6">
+      <span class="text-lg font-semibold">Event not found.</span>
+      <span class="text-sm">It may have been removed, or it belongs to another group.</span>
+    </div>
+
+    <div *ngIf="!state.loading && state.failed" data-testid="event-details-error"
+         class="flex flex-col items-start gap-3 rounded-lg border border-primary bg-white p-6">
+      <span>Unable to load the event.</span>
+      <button type="button" (click)="retry()"
+              class="rounded-lg bg-primary px-4 py-2 font-semibold text-white">
+        Try again
+      </button>
+    </div>
+
+    <article *ngIf="!state.loading && !state.failed && !state.notFound && state.event as event"
+             data-testid="event-details"
+             class="flex flex-col gap-4 w-full max-w-3xl rounded-lg border border-primary bg-white p-5">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <h1 data-testid="event-details-title" class="text-3xl font-semibold tracking-tight">{{ event.title }}</h1>
+        <span data-testid="event-details-status" [ngClass]="statusClass(event.status)">
+          {{ statusLabel(event.status) }}
+        </span>
+      </div>
+
+      <p *ngIf="event.description" data-testid="event-details-description" class="whitespace-pre-line text-sm">
+        {{ event.description }}
+      </p>
+      <p *ngIf="!event.description" data-testid="event-details-no-description" class="text-sm text-gray-500">
+        No description yet.
+      </p>
+
+      <dl class="flex flex-wrap gap-x-8 gap-y-2 border-t border-border-primary pt-3 text-sm">
+        <div class="flex flex-col">
+          <dt class="text-gray-500">Created by</dt>
+          <dd data-testid="event-details-creator" class="font-semibold">{{ event.createdByName }}</dd>
+        </div>
+        <div class="flex flex-col">
+          <dt class="text-gray-500">Created</dt>
+          <dd>
+            <time data-testid="event-details-date" [attr.datetime]="event.createdAt" class="font-semibold">
+              {{ event.createdAt | date: 'medium' }}
+            </time>
+          </dd>
+        </div>
+      </dl>
+    </article>
+  </ng-container>
+</div>

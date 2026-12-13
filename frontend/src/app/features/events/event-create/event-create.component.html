@@ -1,0 +1,49 @@
+<div class="flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto">
+  <div class="flex flex-col gap-1">
+    <span class="text-3xl font-semibold text-primary tracking-tight">Create event</span>
+    <span class="text-primary text-sm tracking-wider">Give it a title. Everything else can wait.</span>
+  </div>
+
+  <form [formGroup]="form" (ngSubmit)="submit()" data-testid="event-create-form"
+        class="flex flex-col gap-4 w-full max-w-2xl rounded-lg border border-primary bg-white p-4 text-primary">
+    <label class="flex flex-col gap-1">
+      <span class="text-sm font-semibold">Title</span>
+      <input formControlName="title" type="text" data-testid="event-create-title"
+             placeholder="Games night" autocomplete="off"
+             class="rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+      <span *ngIf="titleControl.touched && titleControl.invalid"
+            data-testid="event-create-title-error" class="text-sm text-red-600">
+        {{ titleErrorMessage() }}
+      </span>
+    </label>
+
+    <label class="flex flex-col gap-1">
+      <span class="text-sm font-semibold">Description <span class="font-normal text-gray-500">(optional)</span></span>
+      <textarea formControlName="description" rows="5" data-testid="event-create-description"
+                placeholder="Bring snacks, pick a game..."
+                class="rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"></textarea>
+      <span *ngIf="descriptionControl.touched && descriptionControl.invalid"
+            data-testid="event-create-description-error" class="text-sm text-red-600">
+        The description must be 2000 characters or fewer.
+      </span>
+      <span class="text-xxs text-gray-500">{{ descriptionLength }} / 2000</span>
+    </label>
+
+    <div *ngIf="failed" data-testid="event-create-error"
+         class="rounded-lg border border-red-600 bg-red-50 p-3 text-sm text-red-700">
+      Unable to create the event. Check your connection and try again.
+    </div>
+
+    <div class="flex flex-wrap items-center gap-3">
+      <button type="submit" data-testid="event-create-submit" [disabled]="submitting"
+              class="rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-60">
+        {{ submitting ? 'Creating...' : 'Create event' }}
+      </button>
+      <a *ngIf="groupId !== null" [routerLink]="['/page', groupId, 'events']"
+         data-testid="event-create-cancel"
+         class="rounded-lg border border-primary px-4 py-2 font-semibold text-primary">
+        Cancel
+      </a>
+    </div>
+  </form>
+</div>
