@@ -1,52 +1,64 @@
-<!-- Page Wrapper -->
-<div class="flex flex-col w-full h-full p-5 gap-5 relative">
-
-  <!-- Title & Subtitle -->
-  <div class="flex flex-col -gap-0.5">
-    <!-- Title -->
-    <div class="text-3xl font-semibold text-primary tracking-tight">
-      <span>Welcome back, Alex!</span>
-    </div>
-
-    <!-- Subtitle -->
-    <div class="text-primary text-sm tracking-wider">
-      <span>You have 0 items awaiting review.</span>
-    </div>
+<div class="flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto">
+  <div class="flex flex-col gap-1">
+    <span class="text-3xl font-semibold text-primary tracking-tight">Events</span>
+    <span class="text-primary text-sm tracking-wider">Everything your group is planning.</span>
   </div>
 
-  <!-- Stat Roller -->
-  <div class="flex flex-col h-[140px] p-5 w-full justify-between bg-primary rounded-lg text-white" *ngIf="false">
-    <!-- Card Title -->
-    <span class="tracking-widest uppercase text-sm">Next Group Event</span>
-    <!-- Card Value -->
-    <span class="text-4xl font-bold">15 Days</span>
-    <!-- Card Subtitle -->
-    <div class="flex flex-row w-full items-center gap-2">
-      <i class="fa-solid fa-check"></i>
-      <span>4 / 7 responses</span>
+  <ng-container *ngIf="state$ | async as state">
+    <a *ngIf="state.groupId !== null"
+       [routerLink]="['/page', state.groupId, 'events', 'new']"
+       data-testid="create-event-link"
+       class="flex w-full h-[70px] gap-4 bg-primary rounded-lg items-center justify-center text-white text-2xl font-bold">
+      <i class="fa-solid fa-calendar-plus" aria-hidden="true"></i>
+      <span>Create Event</span>
+    </a>
+
+    <div *ngIf="state.loading" data-testid="events-loading"
+         class="flex items-center justify-center gap-3 rounded-lg border border-primary bg-white p-6 text-primary">
+      <i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i>
+      <span>Loading events...</span>
     </div>
-  </div>
 
-  <!-- No Events Card -->
-  <div class="flex flex-col h-[140px] p-5 w-full justify-between border border-dashed bg-white border-primary rounded-lg text-primary">
-    <!-- Card Title -->
-    <span class="tracking-widest uppercase text-sm">No Pending Events</span>
-    <!-- Card Value -->
-    <span class="text-4xl font-bold">45 Days</span>
-    <!-- Card Subtitle -->
-    <div class="flex flex-row w-full items-center gap-2">
-      <span>Since something has happened</span>
+    <div *ngIf="!state.loading && state.failed" data-testid="events-error"
+         class="flex flex-col items-start gap-3 rounded-lg border border-primary bg-white p-6 text-primary">
+      <span>Unable to load the events.</span>
+      <button type="button" (click)="retry()"
+              class="rounded-lg bg-primary px-4 py-2 font-semibold text-white">
+        Try again
+      </button>
     </div>
-  </div>
 
-  <!-- Conditional Create Event Button -->
-  <button class="flex w-full h-[70px] gap-4 bg-primary rounded-lg items-center justify-center text-white text-2xl font-bold">
-    <i class="fa-solid fa-calendar-plus"></i>
-    <span>Create Event</span>
-  </button>
+    <div *ngIf="!state.loading && !state.failed && state.events.length === 0" data-testid="events-empty"
+         class="flex flex-col gap-1 rounded-lg border border-dashed border-primary bg-white p-6 text-primary">
+      <span class="text-lg font-semibold">No events yet.</span>
+      <span class="text-sm">Create the first event for your group.</span>
+    </div>
 
-  <!-- Create Event Button -->
-  <div class="flex absolute w-16 h-16 rounded-full bg-primary bottom-5 right-5 items-center justify-center text-white">
-    <i class="fa-solid fa-plus text-lg"></i>
-  </div>
+    <ul *ngIf="!state.loading && !state.failed && state.events.length > 0" data-testid="events-list"
+        class="flex flex-col gap-3 w-full max-w-3xl">
+      <li *ngFor="let event of state.events; trackBy: trackById">
+        <a [routerLink]="['/page', state.groupId, 'events', event.id]"
+           data-testid="event-card"
+           class="flex flex-col gap-3 rounded-lg border border-primary bg-white p-4 text-primary">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <span data-testid="event-title" class="text-lg font-semibold">{{ event.title }}</span>
+            <span data-testid="event-status" [ngClass]="statusClass(event.status)">
+              {{ statusLabel(event.status) }}
+            </span>
+          </div>
+
+          <p *ngIf="event.description" data-testid="event-description" class="text-sm line-clamp-3">
+            {{ event.description }}
+          </p>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-gray-500">
+            <span data-testid="event-creator">Created by {{ event.createdByName }}</span>
+            <time data-testid="event-date" [attr.datetime]="event.createdAt">
+              {{ event.createdAt | date: 'medium' }}
+            </time>
+          </div>
+        </a>
+      </li>
+    </ul>
+  </ng-container>
 </div>
