@@ -6,6 +6,8 @@ import {RouterTestingHarness, RouterTestingModule} from '@angular/router/testing
 import {of} from 'rxjs';
 import {appRoutes} from './app.module';
 import {AvailabilitySummaryComponent} from './features/availability-summary/availability-summary.component';
+import {EventCreateComponent} from './features/events/event-create/event-create.component';
+import {EventDetailsComponent} from './features/events/event-details/event-details.component';
 import {AvailabilityService} from './services/availability.service';
 import {AuthService} from './services/auth.service';
 import {activeMemberGuard, authGuard} from './guards/auth.guard';
@@ -46,6 +48,17 @@ describe('app routes', () => {
   it('adds the availability summary under the guarded page route', () => {
     expect(summaryRoute()?.component).toBe(AvailabilitySummaryComponent);
     expect(summaryRoute()?.data?.['animation']).toBe('availability-summary');
+    expect(pageRoute()?.canActivate).toEqual([authGuard, activeMemberGuard]);
+  });
+
+  it('adds the create and details event routes under the guarded page route', () => {
+    const children = pageRoute()?.children ?? [];
+    const createRoute = children.find(child => child.path === 'events/new');
+    const detailsRoute = children.find(child => child.path === 'events/:eventId');
+
+    expect(createRoute?.component).toBe(EventCreateComponent);
+    expect(detailsRoute?.component).toBe(EventDetailsComponent);
+    expect(children.indexOf(createRoute!)).toBeLessThan(children.indexOf(detailsRoute!));
     expect(pageRoute()?.canActivate).toEqual([authGuard, activeMemberGuard]);
   });
 });

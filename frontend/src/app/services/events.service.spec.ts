@@ -1,0 +1,112 @@
+import {TestBed} from '@angular/core/testing';
+import {HTTP_INTERCEPTORS} from '@angular/common/http';
+import {HttpClientTestingModule, HttpTestingController} from '@angular/common/http/testing';
+import {RouterTestingModule} from '@angular/router/testing';
+import {EventsService} from './events.service';
+import {AuthService, TOKEN_KEY} from './auth.service';
+import {MemberSessionService} from './member-session.service';
+import {AuthInterceptor} from '../interceptors/auth.interceptor';
+import {ActiveMember} from '../models/groups/group.models';
+import {EventSummary} from '../models/events/event.models';
+import {environment} from '../../environments/environment';
+
+describe('EventsService', () => {
+  const GROUP_ID = 7;
+  const MEMBER_ID = 41;
+
+  let service: EventsService;
+  let httpMock: HttpTestingController;
+  let memberSession: MemberSessionService;
+
+  function groupBase(name: string): string {
+    return `${environment.baseUrl}/api/groups/${encodeURIComponent(name)}`;
+  }
+
+  function tokenFor(groupId: number): string {
+    const payload = btoa(JSON.stringify({
+      sub: 'Group',
+      groupId,
+      groupName: 'MyGroup',
+      exp: Math.floor(Date.now() / 1000) + 3600
+    }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+
+    return `test-header.${payload}.test-signature`;
+  }
+
+  const event: EventSummary = {
+    id: 12,
+    title: 'Games night',
+    description: 'Bring snacks',
+    status: 'PROPOSED',
+    createdById: MEMBER_ID,
+    createdByName: 'Zoe',
+    createdAt: '2026-12-13T18:30:00'
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem(TOKEN_KEY, tokenFor(GROUP_ID));
+    TestBed.resetTestingModule();
+
+    TestBed.configureTestingModule({
+      imports: [HttpClientTestingModule, RouterTestingModule],
+      providers: [
+        {provide: HTTP_INTERCEPTORS, useClass: AuthInterceptor, multi: true}
+      ]
+    });
+
+    service = TestBed.inject(EventsService);
+    httpMock = TestBed.inject(HttpTestingController);
+    memberSession = TestBed.inject(MemberSessionService);
+  });
+
+  afterEach(() => {
+    httpMock.verify();
+    localStorage.clear();
+    TestBed.resetTestingModule();
+  });
+
+  it('lists events for the encoded group name with the bearer token', () => {
+    service.list('My Group').subscribe();
+
+    const request = httpMock.expectOne(`${groupBase('My Group')}/events`);
+    expect(request.request.method).toBe('GET');
+    expect(request.request.headers.get('Authorization')).toContain('Bearer ');
+    request.flush([event]);
+  });
+
+  it('gets one event by id', () => {
+    let result: EventSummary | undefined;
+
+    service.get('MyGroup', event.id).subscribe(value => {
+      result = value;
+    });
+
+    const request = httpMock.expectOne(`${groupBase('MyGroup')}/events/12`);
+    expect(request.request.method).toBe('GET');
+    request.flush(event);
+
+    expect(result).toEqual(event);
+  });
+
+  it('posts a new event and carries the acting member through the interceptor', () => {
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    memberSession.setActiveMember(zoe);
+    let result: EventSummary | undefined;
+
+    service.create('MyGroup', {title: 'Games night', description: 'Bring snacks'}).subscribe(value => {
+      result = value;
+    });
+
+    const request = httpMock.expectOne(`${groupBase('MyGroup')}/events`);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('X-Convoke-Member')).toBe(String(MEMBER_ID));
+    expect(request.request.body).toEqual({title: 'Games night', description: 'Bring snacks'});
+    request.flush(event);
+
+    expect(result).toEqual(event);
+  });
+});
