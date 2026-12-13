@@ -1,0 +1,199 @@
+package com.convoke.controllers;
+
+import com.convoke.config.AppConfig;
+import com.convoke.config.SecurityConfig;
+import com.convoke.models.events.GetEventDTO;
+import com.convoke.models.events.SaveEventDTO;
+import com.convoke.models.members.ActingMember;
+import com.convoke.security.JwtService;
+import com.convoke.security.LoginThrottle;
+import com.convoke.services.ActingMemberService;
+import com.convoke.services.AuthService;
+import com.convoke.services.EventService;
+import com.convoke.services.ExceptionService;
+import com.convoke.services.GroupDetailsService;
+import com.convoke.services.GroupSessionService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = EventController.class)
+@Import({SecurityConfig.class, AuthService.class, JwtService.class, AppConfig.class, LoginThrottle.class})
+@TestPropertySource(properties = {
+        "convoke.jwt.secret=" + EventControllerTest.SECRET,
+        "convoke.jwt.expiration-days=30"
+})
+class EventControllerTest {
+
+    static final String SECRET = "9xQ2fWmZ7vTbLk4nHs8dYc3aPe6uRj1iKg5oNq0wXzE=";
+    static final String SESSION_VERSION = "66666666-6666-6666-6666-666666666666";
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private JwtService jwtService;
+
+    @MockitoBean
+    private GroupDetailsService groupDetailsService;
+
+    @MockitoBean
+    private GroupSessionService groupSessionService;
+
+    @MockitoBean
+    private EventService eventService;
+
+    @MockitoBean
+    private ExceptionService exceptionService;
+
+    @MockitoBean
+    private ActingMemberService actingMemberService;
+
+    @BeforeEach
+    void allowCurrentSessions() {
+        lenient().when(groupSessionService.isCurrent(anyInt(), anyString())).thenReturn(true);
+    }
+
+    @Test
+    void eventsRequireAuthentication() throws Exception {
+        mockMvc.perform(get("/api/groups/MyGroup/events"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void listReturnsOkWithoutActingMemberHeader() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        when(eventService.list(7)).thenReturn(List.of(event(1, "Games night")));
+
+        mockMvc.perform(get("/api/groups/MyGroup/events")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1))
+                .andExpect(jsonPath("$[0].title").value("Games night"))
+                .andExpect(jsonPath("$[0].status").value("PROPOSED"))
+                .andExpect(jsonPath("$[0].createdByName").value("Alice"));
+
+        verify(eventService).assertGroupAccess("MyGroup", 7);
+        verify(eventService).list(7);
+    }
+
+    @Test
+    void getByIdReturnsOk() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        when(eventService.get(7, 1)).thenReturn(event(1, "Games night"));
+
+        mockMvc.perform(get("/api/groups/MyGroup/events/1")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1))
+                .andExpect(jsonPath("$.description").value("Bring snacks"));
+
+        verify(eventService).assertGroupAccess("MyGroup", 7);
+        verify(eventService).get(7, 1);
+    }
+
+    @Test
+    void getByIdReturnsNotFoundForUnknownEvent() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        when(eventService.get(7, 99))
+                .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found"));
+
+        mockMvc.perform(get("/api/groups/MyGroup/events/99")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Event not found"));
+    }
+
+    @Test
+    void writeWithoutActingMemberHeaderReturnsBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(post("/api/groups/MyGroup/events")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Acting member is required")));
+
+        verifyNoInteractions(eventService);
+    }
+
+    @Test
+    void createWithValidBodyReturnsCreated() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
+                .thenReturn(event(42, "Games night"));
+
+        mockMvc.perform(post("/api/groups/MyGroup/events")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\",\"description\":\"Bring snacks\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(42))
+                .andExpect(jsonPath("$.title").value("Games night"))
+                .andExpect(jsonPath("$.status").value("PROPOSED"))
+                .andExpect(jsonPath("$.createdById").value(5))
+                .andExpect(jsonPath("$.createdByName").value("Alice"));
+
+        verify(eventService).assertGroupAccess("MyGroup", 7);
+        verify(eventService).create(eq(7), eq(actor), any(SaveEventDTO.class));
+    }
+
+    @Test
+    void createWithBlankTitleReturnsBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST, "A title is required"));
+
+        mockMvc.perform(post("/api/groups/MyGroup/events")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"   \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("A title is required"));
+    }
+
+    private GetEventDTO event(int id, String title) {
+        GetEventDTO dto = new GetEventDTO();
+        dto.setId(id);
+        dto.setTitle(title);
+        dto.setDescription("Bring snacks");
+        dto.setStatus("PROPOSED");
+        dto.setCreatedById(5);
+        dto.setCreatedByName("Alice");
+        dto.setCreatedAt(LocalDateTime.of(2026, 12, 13, 18, 30));
+        return dto;
+    }
+}

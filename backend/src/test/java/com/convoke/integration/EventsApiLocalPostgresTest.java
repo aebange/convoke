@@ -1,0 +1,310 @@
+package com.convoke.integration;
+
+import com.convoke.security.JwtService;
+import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@EnabledIfEnvironmentVariable(
+        named = "CONVOKE_TEST_DB_URL",
+        matches = "^jdbc:postgresql://.*/[^/?]+_test(?:\\?.*)?$")
+@EnabledIfEnvironmentVariable(named = "CONVOKE_TEST_DB_USER", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "CONVOKE_TEST_DB_PASSWORD", matches = ".+")
+class EventsApiLocalPostgresTest {
+
+    private static final String TEST_SCHEMA = "public";
+    private static final String DATABASE_NAME = databaseNameFromUrl(System.getenv("CONVOKE_TEST_DB_URL"));
+    private static final String JWT_SECRET = "Y29udm9rZS10ZXN0LW9ubHktand0LXNlY3JldC0zMmI=";
+
+    @Autowired
+    private NamedParameterJdbcTemplate namedParameterJdbcTemplate;
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private JwtService jwtService;
+
+    private final List<Integer> createdGroupIds = new ArrayList<>();
+
+    @DynamicPropertySource
+    static void datasourceProperties(DynamicPropertyRegistry registry) {
+        registry.add("app.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("app.datasource.url", () -> System.getenv("CONVOKE_TEST_DB_URL"));
+        registry.add("app.datasource.username", () -> System.getenv("CONVOKE_TEST_DB_USER"));
+        registry.add("app.datasource.password", () -> System.getenv("CONVOKE_TEST_DB_PASSWORD"));
+        registry.add("app.datasource.schema", () -> TEST_SCHEMA);
+        registry.add("app.datasource.database-name", () -> DATABASE_NAME);
+        registry.add("app.datasource.maxPoolSize", () -> "3");
+        registry.add("app.datasource.flyway-migrate-on-startup", () -> "true");
+        registry.add("app.datasource.flyway-clean-on-startup", () -> "false");
+        registry.add("convoke.jwt.secret", () -> JWT_SECRET);
+        registry.add("convoke.jwt.expiration-days", () -> "30");
+    }
+
+    @AfterEach
+    void deleteCreatedGroups() {
+        if (createdGroupIds.isEmpty()) {
+            return;
+        }
+        MapSqlParameterSource params = new MapSqlParameterSource("ids", createdGroupIds);
+        namedParameterJdbcTemplate.update("DELETE FROM events WHERE group_id IN (:ids)", params);
+        namedParameterJdbcTemplate.update("DELETE FROM groups WHERE id IN (:ids)", params);
+        createdGroupIds.clear();
+    }
+
+    @Test
+    void createsAndReadsAnEventWithCreatorName() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        MvcResult created = mockMvc.perform(post("/api/groups/{name}/events", group.groupName())
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", String.valueOf(bob.id()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\",\"description\":\"Bring snacks\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.title").value("Games night"))
+                .andExpect(jsonPath("$.description").value("Bring snacks"))
+                .andExpect(jsonPath("$.status").value("PROPOSED"))
+                .andExpect(jsonPath("$.createdById").value(bob.id()))
+                .andExpect(jsonPath("$.createdByName").value(bob.name()))
+                .andReturn();
+
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(eventId))
+                .andExpect(jsonPath("$.title").value("Games night"))
+                .andExpect(jsonPath("$.description").value("Bring snacks"))
+                .andExpect(jsonPath("$.createdByName").value(bob.name()));
+    }
+
+    @Test
+    void acceptsEventWithOnlyATitle() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        mockMvc.perform(post("/api/groups/{name}/events", group.groupName())
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", String.valueOf(alice.id()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"  Games night  \"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.title").value("Games night"))
+                .andExpect(jsonPath("$.description").value(nullValue()));
+    }
+
+    @Test
+    void listsAllEventsNewestFirstWithoutActingMemberHeader() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        createEvent(group, alice, "First");
+        createEvent(group, alice, "Second");
+        createEvent(group, alice, "Third");
+
+        mockMvc.perform(get("/api/groups/{name}/events", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(3)))
+                .andExpect(jsonPath("$[*].title", contains("Third", "Second", "First")));
+    }
+
+    @Test
+    void eventsAreIsolatedBetweenGroups() throws Exception {
+        GroupFixture groupA = createGroup("Alice");
+        GroupFixture groupB = createGroup("Bob");
+        Member alice = groupA.members().get(0);
+        Member bob = groupB.members().get(0);
+        String tokenA = tokenFor(groupA.groupId(), groupA.groupName());
+
+        int eventInB = createEvent(groupB, bob, "Secret party");
+
+        mockMvc.perform(get("/api/groups/{name}/events", groupA.groupName())
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", groupA.groupName(), eventInB)
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Event not found"));
+    }
+
+    @Test
+    void createRequiresAnActingMemberFromTheSameGroup() throws Exception {
+        GroupFixture groupA = createGroup("Alice");
+        GroupFixture groupB = createGroup("Bob");
+        Member bob = groupB.members().get(0);
+        String tokenA = tokenFor(groupA.groupId(), groupA.groupName());
+
+        mockMvc.perform(post("/api/groups/{name}/events", groupA.groupName())
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Acting member is required"));
+
+        mockMvc.perform(post("/api/groups/{name}/events", groupA.groupName())
+                        .header("Authorization", "Bearer " + tokenA)
+                        .header("X-Convoke-Member", String.valueOf(bob.id()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Invalid acting member"));
+
+        assertThat(eventCount(groupA.groupId())).isZero();
+    }
+
+    @Test
+    void rejectsBlankOrOverlongFields() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        postEvent(group, alice, "{\"title\":\"   \"}")
+                .andExpect(status().isBadRequest());
+        postEvent(group, alice, "{\"title\":\"" + "A".repeat(201) + "\"}")
+                .andExpect(status().isBadRequest());
+        postEvent(group, alice, "{\"title\":\"Games night\",\"description\":\""
+                + "D".repeat(2001) + "\"}")
+                .andExpect(status().isBadRequest());
+
+        assertThat(eventCount(group.groupId())).isZero();
+    }
+
+    @Test
+    void creatingAnEventRecordsHistoryForTheActingMember() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        createEvent(group, bob, "Games night");
+
+        mockMvc.perform(get("/api/groups/{name}/history", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action=='EVENT_CREATED')]", hasSize(1)))
+                .andExpect(jsonPath("$[0].action").value("EVENT_CREATED"))
+                .andExpect(jsonPath("$[0].actorName").value(bob.name()))
+                .andExpect(jsonPath("$[0].details").value("Games night"));
+    }
+
+    private int createEvent(GroupFixture group, Member actor, String title) throws Exception {
+        MvcResult created = postEvent(group, actor, "{\"title\":\"" + title + "\"}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        return JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+    }
+
+    private org.springframework.test.web.servlet.ResultActions postEvent(GroupFixture group,
+                                                                         Member actor,
+                                                                         String json) throws Exception {
+        return mockMvc.perform(post("/api/groups/{name}/events", group.groupName())
+                .header("Authorization", "Bearer " + tokenFor(group.groupId(), group.groupName()))
+                .header("X-Convoke-Member", String.valueOf(actor.id()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
+
+    private int eventCount(int groupId) {
+        Integer count = namedParameterJdbcTemplate.queryForObject(
+                "SELECT count(*) FROM events WHERE group_id = :groupId",
+                new MapSqlParameterSource("groupId", groupId),
+                Integer.class);
+        return count != null ? count : 0;
+    }
+
+    private GroupFixture createGroup(String... memberNames) {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        String groupName = "CON26API-" + suffix;
+
+        Integer groupId = namedParameterJdbcTemplate.queryForObject("""
+                        INSERT INTO groups (name, password_hash, admin_passphrase_hash)
+                        VALUES (:name, :passwordHash, :adminPassphraseHash)
+                        RETURNING id
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("name", groupName)
+                        .addValue("passwordHash", "$2a$10$test-only-group-password-hash")
+                        .addValue("adminPassphraseHash", "$2a$10$test-only-admin-passphrase-hash"),
+                Integer.class);
+        assertThat(groupId).isNotNull();
+        createdGroupIds.add(groupId);
+
+        List<Member> members = new ArrayList<>();
+        for (String name : memberNames) {
+            String uniqueName = name + "-" + suffix;
+            Integer memberId = namedParameterJdbcTemplate.queryForObject("""
+                            INSERT INTO members (group_id, display_name, avatar)
+                            VALUES (:groupId, :displayName, 'default')
+                            RETURNING id
+                            """,
+                    new MapSqlParameterSource()
+                            .addValue("groupId", groupId)
+                            .addValue("displayName", uniqueName),
+                    Integer.class);
+            assertThat(memberId).isNotNull();
+            members.add(new Member(memberId, uniqueName));
+        }
+
+        return new GroupFixture(groupId, groupName, members);
+    }
+
+    private String tokenFor(int groupId, String groupName) {
+        String sessionVersion = namedParameterJdbcTemplate.queryForObject(
+                "SELECT session_version::text FROM groups WHERE id = :groupId",
+                new MapSqlParameterSource("groupId", groupId),
+                String.class);
+        return jwtService.issue(groupId, groupName, sessionVersion);
+    }
+
+    private static String databaseNameFromUrl(String url) {
+        if (url == null) {
+            return "convoke_test";
+        }
+        int queryIndex = url.indexOf('?');
+        String withoutQuery = queryIndex >= 0 ? url.substring(0, queryIndex) : url;
+        int slashIndex = withoutQuery.lastIndexOf('/');
+        return slashIndex >= 0 ? withoutQuery.substring(slashIndex + 1) : "convoke_test";
+    }
+
+    private record Member(int id, String name) {
+    }
+
+    private record GroupFixture(int groupId, String groupName, List<Member> members) {
+    }
+}

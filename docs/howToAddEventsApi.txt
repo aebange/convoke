@@ -1,0 +1,52 @@
+How to Add / Read Events Through the API
+----------------------------------------
+
+1. Endpoints
+   All endpoints are scoped to the authenticated group. The group comes from the JWT
+   principal; the {name} path variable is only cross-checked and a mismatch returns 404
+   "Group not found".
+
+        GET  /api/groups/{name}/events            list the group's events, newest first
+        GET  /api/groups/{name}/events/{id}       one event, or 404 "Event not found"
+        POST /api/groups/{name}/events            create an event, returns 201
+
+2. Reading events
+   GET requests need only the Authorization bearer token. They do not need
+   X-Convoke-Member.
+
+   An event is returned as:
+
+        {
+          "id": 12,
+          "title": "Games night",
+          "description": "Bring snacks",   // may be null
+          "status": "PROPOSED",            // PROPOSED or CONFIRMED
+          "createdById": 3,
+          "createdByName": "Alice",
+          "createdAt": "2026-12-13T18:30:00"
+        }
+
+   Every query filters on the authenticated group id. Fetching another group's event id
+   returns 404 and never reveals that the event exists.
+
+3. Creating an event
+   POST /api/groups/{name}/events with a JSON body and the acting member header:
+
+        X-Convoke-Member: <memberId>
+
+        { "title": "Games night", "description": "Bring snacks" }
+
+   - title is required, is trimmed, and must be at most 200 characters.
+   - description is optional, is trimmed, and must be at most 2000 characters.
+   - A blank description is stored as null.
+   - New events start with status PROPOSED.
+   - Creation writes one EVENT_CREATED entry to the group history with the title as
+     the detail, attributed to the acting member.
+
+   The acting member header is validated by ActingMemberResolver (see
+   howToResolveActingMember.txt). It is attribution only and never grants access.
+
+4. Implementation map
+   - EventController                REST endpoints
+   - EventService                   validation, group-scoped queries, history recording
+   - GroupHistoryAction.EVENT_CREATED
