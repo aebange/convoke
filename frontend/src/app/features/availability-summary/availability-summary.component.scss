@@ -1,0 +1,92 @@
+:host {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.summary-page > * {
+  flex-shrink: 0;
+}
+
+.summary-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.summary-table th,
+.summary-table td {
+  border-bottom: 1px solid #c0c8c3;
+}
+
+.summary-table tbody tr:last-child th,
+.summary-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.summary-sticky {
+  position: sticky;
+  left: 0;
+  z-index: 10;
+  background-color: #ffffff;
+  box-shadow: 1px 0 0 #c0c8c3;
+}
+
+.summary-name-column {
+  min-width: 7rem;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary-date-header {
+  min-width: 3.25rem;
+}
+
+.summary-today-header {
+  background-color: #e6f0ec;
+  color: #0b3d2e;
+}
+
+.summary-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  border: none;
+  border-radius: 0.5rem;
+  background-color: transparent;
+  font: inherit;
+  font-weight: 600;
+}
+
+button.summary-cell {
+  cursor: pointer;
+}
+
+.summary-cell:focus-visible {
+  outline: 2px solid #0b3d2e;
+  outline-offset: 2px;
+}
+
+.summary-cell-free {
+  background-color: #dcfce7;
+  color: #166534;
+}
+
+.summary-cell-busy {
+  background-color: #fee2e2;
+  color: #991b1b;
+}
+
+.summary-cell-partial {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
+.summary-cell-none {
+  border: 1px dashed #9ca3af;
+  color: #6b7280;
+}

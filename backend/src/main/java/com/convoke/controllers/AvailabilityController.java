@@ -1,6 +1,7 @@
 package com.convoke.controllers;
 
 import com.convoke.models.availability.GetAvailabilityDTO;
+import com.convoke.models.availability.GetAvailabilitySummaryDTO;
 import com.convoke.models.availability.SaveAvailabilityDTO;
 import com.convoke.models.members.ActingMember;
 import com.convoke.security.ActingMemberParam;
@@ -17,17 +18,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 @Controller
 public class AvailabilityController {
-
-    private static final int DEFAULT_RANGE_DAYS = 90;
-    private static final int MAX_RANGE_DAYS = 366;
 
     private final AvailabilityService availabilityService;
 
@@ -45,21 +41,22 @@ public class AvailabilityController {
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @AuthenticationPrincipal GroupPrincipal principal) {
         availabilityService.assertGroupAccess(name, principal.getId());
+        AvailabilityService.DateRange range = AvailabilityService.resolveRange(from, to);
+        return ResponseEntity.ok(availabilityService.list(principal.getId(), range.from(), range.to()));
+    }
 
-        LocalDate rangeFrom = from != null ? from : LocalDate.now();
-        LocalDate rangeTo = to != null ? to : rangeFrom.plusDays(DEFAULT_RANGE_DAYS);
-
-        if (rangeTo.isBefore(rangeFrom)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "The to date must not be before the from date");
-        }
-        long inclusiveDays = ChronoUnit.DAYS.between(rangeFrom, rangeTo) + 1;
-        if (inclusiveDays > MAX_RANGE_DAYS) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "The date range must be " + MAX_RANGE_DAYS + " days or fewer");
-        }
-
-        return ResponseEntity.ok(availabilityService.list(principal.getId(), rangeFrom, rangeTo));
+    @ResponseBody
+    @RequestMapping(value = "/api/groups/{name}/availability/summary", method = RequestMethod.GET)
+    public ResponseEntity<GetAvailabilitySummaryDTO> summary(
+            @PathVariable("name") String name,
+            @RequestParam(value = "from", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(value = "to", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @AuthenticationPrincipal GroupPrincipal principal) {
+        AvailabilityService.DateRange range = AvailabilityService.resolveRange(from, to);
+        return ResponseEntity.ok(
+                availabilityService.summary(name, principal.getId(), range.from(), range.to()));
     }
 
     @ResponseBody

@@ -70,6 +70,18 @@ describe('AvailabilityService', () => {
     request.flush([]);
   });
 
+  it('requests the summary at the summary URL with the from and to params', () => {
+    service.summary('My Group', new Date(2026, 2, 10), new Date(2026, 2, 23)).subscribe();
+
+    const request = httpMock.expectOne(candidate =>
+      candidate.url === `${groupBase('My Group')}/availability/summary`
+      && candidate.params.get('from') === '2026-03-10'
+      && candidate.params.get('to') === '2026-03-23');
+
+    expect(request.request.method).toBe('GET');
+    request.flush({from: '2026-03-10', to: '2026-03-23', members: []});
+  });
+
   it('does not send date parameters when no range is given', () => {
     service.list('MyGroup').subscribe();
 
