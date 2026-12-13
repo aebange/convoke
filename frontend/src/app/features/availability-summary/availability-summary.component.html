@@ -1,0 +1,125 @@
+<div class="flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto">
+  <div class="flex flex-col gap-1">
+    <span class="text-3xl font-semibold text-primary tracking-tight">Availability summary</span>
+    <span class="text-primary text-sm tracking-wider">Who is free, at a glance, for the chosen date range.</span>
+  </div>
+
+  <ng-container *ngIf="state$ | async as state">
+    <section data-testid="summary-controls"
+             class="flex flex-col gap-3 rounded-lg border border-border-primary bg-white p-4 text-primary">
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" data-testid="summary-preset-week"
+                class="rounded-lg border border-border-primary px-3 py-1 text-sm font-semibold"
+                [ngClass]="{'bg-primary text-white': state.window.preset === 'week'}"
+                (click)="selectPreset('week', state)">{{ presetLabel('week') }}</button>
+        <button type="button" data-testid="summary-preset-two-weeks"
+                class="rounded-lg border border-border-primary px-3 py-1 text-sm font-semibold"
+                [ngClass]="{'bg-primary text-white': state.window.preset === 'two-weeks'}"
+                (click)="selectPreset('two-weeks', state)">{{ presetLabel('two-weeks') }}</button>
+        <button type="button" data-testid="summary-preset-month"
+                class="rounded-lg border border-border-primary px-3 py-1 text-sm font-semibold"
+                [ngClass]="{'bg-primary text-white': state.window.preset === 'month'}"
+                (click)="selectPreset('month', state)">{{ presetLabel('month') }}</button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" data-testid="summary-previous" aria-label="Previous range"
+                class="rounded-lg border border-border-primary px-3 py-1"
+                (click)="previous(state)">
+          <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
+        </button>
+        <span data-testid="summary-range" class="text-sm font-semibold">{{ rangeLabel(state.window) }}</span>
+        <button type="button" data-testid="summary-next" aria-label="Next range"
+                class="rounded-lg border border-border-primary px-3 py-1"
+                (click)="next(state)">
+          <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+        </button>
+        <button type="button" data-testid="summary-today"
+                class="rounded-lg border border-border-primary px-3 py-1 text-sm font-semibold"
+                (click)="today(state)">Today</button>
+      </div>
+    </section>
+
+    <div *ngIf="state.loading" data-testid="summary-loading"
+         class="flex items-center justify-center gap-3 rounded-lg border border-border-primary bg-white p-6 text-primary">
+      <i class="fa-solid fa-circle-notch fa-spin"></i>
+      <span>Loading availability...</span>
+    </div>
+
+    <div *ngIf="!state.loading && state.failed" data-testid="summary-error"
+         class="flex flex-col items-start gap-3 rounded-lg border border-border-primary bg-white p-6 text-primary">
+      <span>Unable to load the availability summary.</span>
+      <button type="button" (click)="retry(state)"
+              class="rounded-lg bg-primary px-4 py-2 font-semibold text-white">
+        Try again
+      </button>
+    </div>
+
+    <ng-container *ngIf="!state.loading && !state.failed && state.summary as summary">
+      <div *ngIf="summary.members.length === 0" data-testid="summary-empty"
+           class="flex flex-col gap-1 rounded-lg border border-dashed border-border-primary bg-white p-6 text-primary">
+        <span class="text-lg font-semibold">No members yet.</span>
+        <span class="text-sm">Add members to the group to see their availability.</span>
+      </div>
+
+      <ng-container *ngIf="summary.members.length > 0">
+        <div data-testid="summary-legend"
+             class="flex flex-wrap items-center gap-3 rounded-lg border border-border-primary bg-white p-3 text-xs text-primary">
+          <span class="flex items-center gap-1" data-testid="summary-legend-free">
+            <span class="summary-cell summary-cell-free" aria-hidden="true">F</span>
+            <span>Free</span>
+          </span>
+          <span class="flex items-center gap-1" data-testid="summary-legend-busy">
+            <span class="summary-cell summary-cell-busy" aria-hidden="true">B</span>
+            <span>Busy</span>
+          </span>
+          <span class="flex items-center gap-1" data-testid="summary-legend-partial">
+            <span class="summary-cell summary-cell-partial" aria-hidden="true">P</span>
+            <span>Partly</span>
+          </span>
+          <span class="flex items-center gap-1" data-testid="summary-legend-none">
+            <span class="summary-cell summary-cell-none" aria-hidden="true">–</span>
+            <span>No info</span>
+          </span>
+        </div>
+
+        <div class="overflow-x-auto rounded-lg border border-border-primary bg-white">
+          <table data-testid="summary-grid" class="summary-table min-w-full text-sm">
+            <thead>
+              <tr>
+                <th scope="col" class="summary-sticky summary-name-column px-3 py-2 text-left text-xs uppercase tracking-wide text-gray-500">
+                  Member
+                </th>
+                <th *ngFor="let day of firstDays(summary); trackBy: trackByDate"
+                    scope="col" data-testid="summary-date-header" [attr.data-date]="day.date"
+                    class="summary-date-header px-1 py-2 text-center"
+                    [class.summary-today-header]="isToday(day.date)">
+                  <span class="block text-xxs uppercase tracking-wide text-gray-500">{{ weekdayLabel(day.date) }}</span>
+                  <span class="block text-sm font-semibold">{{ dayOfMonth(day.date) }}</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let member of summary.members; trackBy: trackByMember"
+                  data-testid="summary-member-row">
+                <th scope="row" class="summary-sticky summary-name-column px-3 py-2 text-left font-semibold">
+                  {{ member.displayName }}
+                </th>
+                <td *ngFor="let day of member.days; trackBy: trackByDate" class="px-1 py-1 text-center">
+                  <span data-testid="summary-cell" role="img"
+                        class="summary-cell"
+                        [ngClass]="cellClass(day.status)"
+                        [attr.data-member-id]="member.memberId"
+                        [attr.data-date]="day.date"
+                        [attr.aria-label]="cellLabel(member, day)">
+                    {{ statusLetter(day.status) }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </ng-container>
+    </ng-container>
+  </ng-container>
+</div>

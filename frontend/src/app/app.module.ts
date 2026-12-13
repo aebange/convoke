@@ -58,6 +58,7 @@ import { VotesComponent } from './features/votes/votes.component';
 import { ProfileComponent } from './features/profile/profile.component';
 import { HistoryComponent } from './features/history/history.component';
 import { AvailabilityComponent } from './features/availability/availability.component';
+import { AvailabilitySummaryComponent } from './features/availability-summary/availability-summary.component';
 import { AdminComponent } from './features/admin/admin.component';
 
 // Set up the routes.  If no route is found, then take the user to the NotFoundComponent
@@ -114,6 +115,7 @@ export const appRoutes: Routes = [
     VotesComponent,
     HistoryComponent,
     AvailabilityComponent,
+    AvailabilitySummaryComponent,
     AdminComponent,
     ProfileComponent,
   ],

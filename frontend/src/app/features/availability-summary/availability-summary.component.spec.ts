@@ -1,0 +1,300 @@
+import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {CommonModule} from '@angular/common';
+import {of, Subject, throwError} from 'rxjs';
+import {AvailabilitySummaryComponent} from './availability-summary.component';
+import {AvailabilityService} from '../../services/availability.service';
+import {AuthService} from '../../services/auth.service';
+import {
+  AvailabilityDayStatus,
+  AvailabilitySummary,
+  SummaryDay,
+  SummaryWindow
+} from '../../models/availability/availability.models';
+
+describe('AvailabilitySummaryComponent', () => {
+  const TODAY = new Date(2026, 2, 10, 12, 0, 0);
+
+  const ALICE_STATUSES: Record<string, AvailabilityDayStatus> = {
+    '2026-03-10': 'FREE',
+    '2026-03-11': 'BUSY',
+    '2026-03-12': 'PARTIAL',
+    '2026-03-13': 'NONE'
+  };
+
+  let fixture: ComponentFixture<AvailabilitySummaryComponent>;
+  let availabilityService: jasmine.SpyObj<AvailabilityService>;
+
+  beforeEach(() => {
+    jasmine.clock().install();
+    jasmine.clock().mockDate(TODAY);
+  });
+
+  afterEach(() => {
+    jasmine.clock().uninstall();
+  });
+
+  function configure(claims: {groupName?: string} | null = {groupName: 'MyGroup'}): void {
+    availabilityService = jasmine.createSpyObj<AvailabilityService>('AvailabilityService', ['summary']);
+    availabilityService.summary.and.callFake(
+      (_groupName: string, from: Date | string, to: Date | string) =>
+        of(buildSummary(from as Date, to as Date)));
+
+    TestBed.configureTestingModule({
+      declarations: [AvailabilitySummaryComponent],
+      imports: [CommonModule],
+      providers: [
+        {provide: AvailabilityService, useValue: availabilityService},
+        {
+          provide: AuthService,
+          useValue: {claims: () => claims} as unknown as AuthService
+        }
+      ]
+    });
+
+    fixture = TestBed.createComponent(AvailabilitySummaryComponent);
+    fixture.detectChanges();
+  }
+
+  function byTestId(testId: string): HTMLElement | null {
+    return fixture.nativeElement.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
+  }
+
+  function cells(): HTMLElement[] {
+    return Array.from(fixture.nativeElement.querySelectorAll('[data-testid="summary-cell"]'));
+  }
+
+  function cell(memberId: number, date: string): HTMLElement {
+    const element = fixture.nativeElement.querySelector(
+      `[data-testid="summary-cell"][data-member-id="${memberId}"][data-date="${date}"]`);
+    if (!element) {
+      throw new Error(`No cell for member ${memberId} on ${date}`);
+    }
+    return element as HTMLElement;
+  }
+
+  function dateHeaders(): HTMLElement[] {
+    return Array.from(fixture.nativeElement.querySelectorAll('[data-testid="summary-date-header"]'));
+  }
+
+  function click(testId: string): void {
+    const element = byTestId(testId) as HTMLButtonElement;
+    element.click();
+    fixture.detectChanges();
+  }
+
+  function lastRequest(): {groupName: string, from: string, to: string} {
+    const args = availabilityService.summary.calls.mostRecent().args;
+    return {
+      groupName: args[0],
+      from: isoDate(args[1] as Date),
+      to: isoDate(args[2] as Date)
+    };
+  }
+
+  it('renders one row per member and one column per date', () => {
+    configure();
+
+    const rows = fixture.nativeElement.querySelectorAll('[data-testid="summary-member-row"]');
+    expect(rows.length).toBe(2);
+    expect((rows[0] as HTMLElement).textContent).toContain('Alice');
+    expect((rows[1] as HTMLElement).textContent).toContain('Bob');
+
+    const headers = dateHeaders();
+    expect(headers.length).toBe(14);
+    expect(headers[0].getAttribute('data-date')).toBe('2026-03-10');
+    expect(headers[13].getAttribute('data-date')).toBe('2026-03-23');
+    expect(headers[0].textContent).toContain('Tue');
+    expect(headers[0].textContent).toContain('10');
+  });
+
+  it('shows a letter, colour and aria-label for every status', () => {
+    configure();
+
+    const free = cell(1, '2026-03-10');
+    expect(free.getAttribute('aria-label')).toBe('Alice, Tue 10 Mar: free');
+    expect(free.textContent).toContain('F');
+    expect(free.classList).toContain('summary-cell-free');
+
+    const busy = cell(1, '2026-03-11');
+    expect(busy.getAttribute('aria-label')).toBe('Alice, Wed 11 Mar: busy');
+    expect(busy.textContent).toContain('B');
+    expect(busy.classList).toContain('summary-cell-busy');
+
+    const partial = cell(1, '2026-03-12');
+    expect(partial.getAttribute('aria-label')).toBe('Alice, Thu 12 Mar: partly');
+    expect(partial.textContent).toContain('P');
+    expect(partial.classList).toContain('summary-cell-partial');
+
+    const none = cell(1, '2026-03-13');
+    expect(none.getAttribute('aria-label')).toBe('Alice, Fri 13 Mar: no info');
+    expect(none.textContent).toContain('–');
+    expect(none.classList).toContain('summary-cell-none');
+
+    expect(cells().length).toBe(28);
+  });
+
+  it('choosing a preset requests the new range and updates the header dates', () => {
+    configure();
+    expect(lastRequest()).toEqual({groupName: 'MyGroup', from: '2026-03-10', to: '2026-03-23'});
+
+    click('summary-preset-week');
+
+    expect(lastRequest()).toEqual({groupName: 'MyGroup', from: '2026-03-10', to: '2026-03-16'});
+    const headers = dateHeaders();
+    expect(headers.length).toBe(7);
+    expect(headers[6].getAttribute('data-date')).toBe('2026-03-16');
+
+    click('summary-preset-month');
+
+    expect(lastRequest()).toEqual({groupName: 'MyGroup', from: '2026-03-10', to: '2026-04-08'});
+    expect(dateHeaders().length).toBe(30);
+  });
+
+  it('next and previous step by the window length', () => {
+    configure();
+
+    click('summary-next');
+
+    expect(lastRequest()).toEqual({groupName: 'MyGroup', from: '2026-03-24', to: '2026-04-06'});
+    expect(dateHeaders()[0].getAttribute('data-date')).toBe('2026-03-24');
+
+    click('summary-previous');
+
+    expect(lastRequest()).toEqual({groupName: 'MyGroup', from: '2026-03-10', to: '2026-03-23'});
+    expect(dateHeaders()[0].getAttribute('data-date')).toBe('2026-03-10');
+  });
+
+  it('the Today button returns to the current window', () => {
+    configure();
+
+    click('summary-next');
+    expect(dateHeaders()[0].getAttribute('data-date')).toBe('2026-03-24');
+
+    click('summary-today');
+
+    expect(lastRequest()).toEqual({groupName: 'MyGroup', from: '2026-03-10', to: '2026-03-23'});
+    expect(dateHeaders()[0].getAttribute('data-date')).toBe('2026-03-10');
+  });
+
+  it('shows loading and then the grid', () => {
+    const subject = new Subject<AvailabilitySummary>();
+    availabilityService = jasmine.createSpyObj<AvailabilityService>('AvailabilityService', ['summary']);
+    availabilityService.summary.and.returnValue(subject.asObservable());
+
+    TestBed.configureTestingModule({
+      declarations: [AvailabilitySummaryComponent],
+      imports: [CommonModule],
+      providers: [
+        {provide: AvailabilityService, useValue: availabilityService},
+        {provide: AuthService, useValue: {claims: () => ({groupName: 'MyGroup'})} as unknown as AuthService}
+      ]
+    });
+    fixture = TestBed.createComponent(AvailabilitySummaryComponent);
+    fixture.detectChanges();
+
+    expect(byTestId('summary-loading')).not.toBeNull();
+    expect(byTestId('summary-grid')).toBeNull();
+
+    subject.next(buildSummary(new Date(2026, 2, 10), new Date(2026, 2, 23)));
+    subject.complete();
+    fixture.detectChanges();
+
+    expect(byTestId('summary-loading')).toBeNull();
+    expect(byTestId('summary-grid')).not.toBeNull();
+  });
+
+  it('shows the error state and retries the load', () => {
+    availabilityService = jasmine.createSpyObj<AvailabilityService>('AvailabilityService', ['summary']);
+    availabilityService.summary.and.returnValue(throwError(() => new Error('boom')));
+
+    TestBed.configureTestingModule({
+      declarations: [AvailabilitySummaryComponent],
+      imports: [CommonModule],
+      providers: [
+        {provide: AvailabilityService, useValue: availabilityService},
+        {provide: AuthService, useValue: {claims: () => ({groupName: 'MyGroup'})} as unknown as AuthService}
+      ]
+    });
+    fixture = TestBed.createComponent(AvailabilitySummaryComponent);
+    fixture.detectChanges();
+
+    expect(byTestId('summary-error')).not.toBeNull();
+    expect(byTestId('summary-grid')).toBeNull();
+
+    availabilityService.summary.and.returnValue(
+      of(buildSummary(new Date(2026, 2, 10), new Date(2026, 2, 23))));
+    const retry = (byTestId('summary-error') as HTMLElement).querySelector('button') as HTMLButtonElement;
+    retry.click();
+    fixture.detectChanges();
+
+    expect(availabilityService.summary).toHaveBeenCalledTimes(2);
+    expect(byTestId('summary-error')).toBeNull();
+    expect(byTestId('summary-grid')).not.toBeNull();
+  });
+
+  it('shows the empty state when the group has no members', () => {
+    availabilityService = jasmine.createSpyObj<AvailabilityService>('AvailabilityService', ['summary']);
+    availabilityService.summary.and.returnValue(of({
+      from: '2026-03-10',
+      to: '2026-03-23',
+      members: []
+    }));
+
+    TestBed.configureTestingModule({
+      declarations: [AvailabilitySummaryComponent],
+      imports: [CommonModule],
+      providers: [
+        {provide: AvailabilityService, useValue: availabilityService},
+        {provide: AuthService, useValue: {claims: () => ({groupName: 'MyGroup'})} as unknown as AuthService}
+      ]
+    });
+    fixture = TestBed.createComponent(AvailabilitySummaryComponent);
+    fixture.detectChanges();
+
+    expect(byTestId('summary-empty')).not.toBeNull();
+    expect(byTestId('summary-grid')).toBeNull();
+  });
+
+  it('shows the error state without a group name and does not call the service', () => {
+    configure(null);
+
+    expect(byTestId('summary-error')).not.toBeNull();
+    expect(availabilityService.summary).not.toHaveBeenCalled();
+  });
+
+  function buildSummary(from: Date, to: Date): AvailabilitySummary {
+    return {
+      from: isoDate(from),
+      to: isoDate(to),
+      members: [
+        {memberId: 1, displayName: 'Alice', days: buildDays(from, to, ALICE_STATUSES)},
+        {memberId: 2, displayName: 'Bob', days: buildDays(from, to, {})}
+      ]
+    };
+  }
+});
+
+function buildDays(from: Date,
+                   to: Date,
+                   statuses: Record<string, AvailabilityDayStatus>): SummaryDay[] {
+  const days: SummaryDay[] = [];
+  let cursor = from;
+
+  while (cursor.getTime() <= to.getTime()) {
+    const date = isoDate(cursor);
+    const windows: SummaryWindow[] = date === '2026-03-12'
+      ? [{startTime: '09:00:00', endTime: '12:00:00', status: 'BUSY'}]
+      : [];
+    days.push({date, status: statuses[date] ?? 'NONE', windows});
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1);
+  }
+
+  return days;
+}
+
+function isoDate(value: Date): string {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  const day = String(value.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
