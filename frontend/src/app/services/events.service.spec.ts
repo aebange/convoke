@@ -41,6 +41,10 @@ describe('EventsService', () => {
     title: 'Games night',
     description: 'Bring snacks',
     status: 'PROPOSED',
+    location: 'The Blue Door',
+    allDay: false,
+    startTime: '19:30:00',
+    endTime: '22:00:00',
     createdById: MEMBER_ID,
     createdByName: 'Zoe',
     createdAt: '2026-12-13T18:30:00'
@@ -97,14 +101,28 @@ describe('EventsService', () => {
     memberSession.setActiveMember(zoe);
     let result: EventSummary | undefined;
 
-    service.create('MyGroup', {title: 'Games night', description: 'Bring snacks'}).subscribe(value => {
+    service.create('MyGroup', {
+      title: 'Games night',
+      description: 'Bring snacks',
+      location: 'The Blue Door',
+      allDay: false,
+      startTime: '19:30',
+      endTime: '22:00'
+    }).subscribe(value => {
       result = value;
     });
 
     const request = httpMock.expectOne(`${groupBase('MyGroup')}/events`);
     expect(request.request.method).toBe('POST');
     expect(request.request.headers.get('X-Convoke-Member')).toBe(String(MEMBER_ID));
-    expect(request.request.body).toEqual({title: 'Games night', description: 'Bring snacks'});
+    expect(request.request.body).toEqual({
+      title: 'Games night',
+      description: 'Bring snacks',
+      location: 'The Blue Door',
+      allDay: false,
+      startTime: '19:30',
+      endTime: '22:00'
+    });
     request.flush(event);
 
     expect(result).toEqual(event);

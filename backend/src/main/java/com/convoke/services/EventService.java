@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -20,9 +21,11 @@ public class EventService {
 
     public static final int MAX_TITLE_LENGTH = 200;
     public static final int MAX_DESCRIPTION_LENGTH = 2000;
+    public static final int MAX_LOCATION_LENGTH = 200;
 
     private static final String SELECT_COLUMNS = """
             SELECT e.id, e.title, e.description, e.status,
+                   e.location, e.all_day, e.start_time, e.end_time,
                    e.created_by, m.display_name, e.created_at
             FROM events e
             JOIN members m ON m.id = e.created_by
@@ -31,7 +34,8 @@ public class EventService {
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final GroupHistoryService groupHistoryService;
 
-    private record ValidatedEvent(String title, String description) {
+    private record ValidatedEvent(String title, String description, String location,
+                                  boolean allDay, LocalTime startTime, LocalTime endTime) {
     }
 
     public EventService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
@@ -105,8 +109,10 @@ public class EventService {
 
     private int insert(int groupId, int createdById, ValidatedEvent event) {
         String sql = """
-                INSERT INTO events (group_id, created_by, title, description)
-                VALUES (:groupId, :createdById, :title, :description)
+                INSERT INTO events (group_id, created_by, title, description,
+                                    location, all_day, start_time, end_time)
+                VALUES (:groupId, :createdById, :title, :description,
+                        :location, :allDay, :startTime, :endTime)
                 RETURNING id
                 """;
 
@@ -115,7 +121,11 @@ public class EventService {
                         .addValue("groupId", groupId)
                         .addValue("createdById", createdById)
                         .addValue("title", event.title())
-                        .addValue("description", event.description()));
+                        .addValue("description", event.description())
+                        .addValue("location", event.location())
+                        .addValue("allDay", event.allDay())
+                        .addValue("startTime", event.startTime())
+                        .addValue("endTime", event.endTime()));
 
         if (!rs.next()) {
             throw new RuntimeException("Event insert returned no row");
@@ -146,6 +156,12 @@ public class EventService {
         event.setTitle(rs.getString("title"));
         event.setDescription(rs.getString("description"));
         event.setStatus(rs.getString("status"));
+        event.setLocation(rs.getString("location"));
+        event.setAllDay(rs.getBoolean("all_day"));
+        event.setStartTime(rs.getTime("start_time") != null
+                ? rs.getTime("start_time").toLocalTime() : null);
+        event.setEndTime(rs.getTime("end_time") != null
+                ? rs.getTime("end_time").toLocalTime() : null);
         event.setCreatedById(rs.getInt("created_by"));
         event.setCreatedByName(rs.getString("display_name"));
         event.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());
@@ -175,6 +191,35 @@ public class EventService {
                     "The description must be " + MAX_DESCRIPTION_LENGTH + " characters or fewer");
         }
 
-        return new ValidatedEvent(title, description);
+        String location = dto.getLocation() != null ? dto.getLocation().trim() : "";
+        if (location.isEmpty()) {
+            location = null;
+        }
+        if (location != null && location.length() > MAX_LOCATION_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The location must be " + MAX_LOCATION_LENGTH + " characters or fewer");
+        }
+
+        boolean allDay = dto.getAllDay() == null || dto.getAllDay();
+        LocalTime startTime = dto.getStartTime();
+        LocalTime endTime = dto.getEndTime();
+
+        if (allDay) {
+            if (startTime != null || endTime != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "An all-day event cannot have a start or end time");
+            }
+        } else {
+            if (startTime == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "A start time is required unless the event is all day");
+            }
+            if (endTime != null && !endTime.isAfter(startTime)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "The end time must be after the start time");
+            }
+        }
+
+        return new ValidatedEvent(title, description, location, allDay, startTime, endTime);
     }
 }

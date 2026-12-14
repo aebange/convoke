@@ -111,7 +111,47 @@ class EventsApiLocalPostgresTest {
     }
 
     @Test
-    void acceptsEventWithOnlyATitle() throws Exception {
+    void createsEventWithLocationAndTimedStartEnd() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"location\":\"  The Blue Door  \",\"allDay\":false,"
+                        + "\"startTime\":\"19:30\",\"endTime\":\"22:00\"}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.location").value("The Blue Door"))
+                .andExpect(jsonPath("$.allDay").value(false))
+                .andExpect(jsonPath("$.startTime").value("19:30:00"))
+                .andExpect(jsonPath("$.endTime").value("22:00:00"))
+                .andReturn();
+
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.location").value("The Blue Door"))
+                .andExpect(jsonPath("$.allDay").value(false))
+                .andExpect(jsonPath("$.startTime").value("19:30:00"))
+                .andExpect(jsonPath("$.endTime").value("22:00:00"));
+    }
+
+    @Test
+    void createsAllDayEventWithLocation() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+
+        postEvent(group, alice, "{\"title\":\"Picnic\",\"location\":\"The park\",\"allDay\":true}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.location").value("The park"))
+                .andExpect(jsonPath("$.allDay").value(true))
+                .andExpect(jsonPath("$.startTime").value(nullValue()))
+                .andExpect(jsonPath("$.endTime").value(nullValue()));
+    }
+
+    @Test
+    void eventWithOnlyATitleDefaultsToAllDayWithoutLocation() throws Exception {
         GroupFixture group = createGroup("Alice");
         Member alice = group.members().get(0);
         String token = tokenFor(group.groupId(), group.groupName());
@@ -123,7 +163,54 @@ class EventsApiLocalPostgresTest {
                         .content("{\"title\":\"  Games night  \"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.title").value("Games night"))
-                .andExpect(jsonPath("$.description").value(nullValue()));
+                .andExpect(jsonPath("$.description").value(nullValue()))
+                .andExpect(jsonPath("$.location").value(nullValue()))
+                .andExpect(jsonPath("$.allDay").value(true))
+                .andExpect(jsonPath("$.startTime").value(nullValue()))
+                .andExpect(jsonPath("$.endTime").value(nullValue()));
+    }
+
+    @Test
+    void acceptsStartTimeWithoutEndTime() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Doors open\","
+                        + "\"allDay\":false,\"startTime\":\"19:00\"}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.allDay").value(false))
+                .andExpect(jsonPath("$.startTime").value("19:00:00"))
+                .andExpect(jsonPath("$.endTime").value(nullValue()))
+                .andReturn();
+
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.startTime").value("19:00:00"))
+                .andExpect(jsonPath("$.endTime").value(nullValue()));
+    }
+
+    @Test
+    void rejectsInvalidTimeCombinations() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+
+        postEvent(group, alice, "{\"title\":\"All day with times\","
+                + "\"allDay\":true,\"startTime\":\"10:00\"}")
+                .andExpect(status().isBadRequest());
+        postEvent(group, alice, "{\"title\":\"Timed without start\",\"allDay\":false}")
+                .andExpect(status().isBadRequest());
+        postEvent(group, alice, "{\"title\":\"End before start\",\"allDay\":false,"
+                + "\"startTime\":\"20:00\",\"endTime\":\"19:00\"}")
+                .andExpect(status().isBadRequest());
+        postEvent(group, alice, "{\"title\":\"End equals start\",\"allDay\":false,"
+                + "\"startTime\":\"20:00\",\"endTime\":\"20:00\"}")
+                .andExpect(status().isBadRequest());
+
+        assertThat(eventCount(group.groupId())).isZero();
     }
 
     @Test
@@ -141,6 +228,32 @@ class EventsApiLocalPostgresTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(3)))
                 .andExpect(jsonPath("$[*].title", contains("Third", "Second", "First")));
+    }
+
+    @Test
+    void listReturnsLocationAndTimes() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        createEventFromJson(group, alice, "{\"title\":\"Games night\",\"location\":\"The Blue Door\","
+                + "\"allDay\":false,\"startTime\":\"18:00\",\"endTime\":\"20:00\"}");
+        createEventFromJson(group, alice, "{\"title\":\"All day picnic\",\"location\":\"The park\"}");
+
+        mockMvc.perform(get("/api/groups/{name}/events", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].title").value("All day picnic"))
+                .andExpect(jsonPath("$[0].location").value("The park"))
+                .andExpect(jsonPath("$[0].allDay").value(true))
+                .andExpect(jsonPath("$[0].startTime").value(nullValue()))
+                .andExpect(jsonPath("$[0].endTime").value(nullValue()))
+                .andExpect(jsonPath("$[1].title").value("Games night"))
+                .andExpect(jsonPath("$[1].location").value("The Blue Door"))
+                .andExpect(jsonPath("$[1].allDay").value(false))
+                .andExpect(jsonPath("$[1].startTime").value("18:00:00"))
+                .andExpect(jsonPath("$[1].endTime").value("20:00:00"));
     }
 
     @Test
@@ -233,8 +346,15 @@ class EventsApiLocalPostgresTest {
         postEvent(group, alice, "{\"title\":\"Games night\",\"description\":\""
                 + "D".repeat(2001) + "\"}")
                 .andExpect(status().isBadRequest());
+        postEvent(group, alice, "{\"title\":\"Games night\",\"location\":\""
+                + "L".repeat(201) + "\"}")
+                .andExpect(status().isBadRequest());
 
         assertThat(eventCount(group.groupId())).isZero();
+
+        postEvent(group, alice, "{\"title\":\"Games night\",\"location\":\"   \"}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.location").value(nullValue()));
     }
 
     @Test
@@ -255,7 +375,11 @@ class EventsApiLocalPostgresTest {
     }
 
     private int createEvent(GroupFixture group, Member actor, String title) throws Exception {
-        MvcResult created = postEvent(group, actor, "{\"title\":\"" + title + "\"}")
+        return createEventFromJson(group, actor, "{\"title\":\"" + title + "\"}");
+    }
+
+    private int createEventFromJson(GroupFixture group, Member actor, String json) throws Exception {
+        MvcResult created = postEvent(group, actor, json)
                 .andExpect(status().isCreated())
                 .andReturn();
         return JsonPath.read(created.getResponse().getContentAsString(), "$.id");

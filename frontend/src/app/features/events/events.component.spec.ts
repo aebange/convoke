@@ -16,6 +16,10 @@ describe('EventsComponent', () => {
     title: 'Games night',
     description: 'Bring snacks',
     status: 'PROPOSED',
+    location: null,
+    allDay: true,
+    startTime: null,
+    endTime: null,
     createdById: 5,
     createdByName: 'Alice',
     createdAt: '2026-12-13T18:30:00',
@@ -90,6 +94,29 @@ describe('EventsComponent', () => {
     expect(badges[0].textContent).toContain('Confirmed');
     expect(badges[1].textContent).toContain('Proposed');
     expect(badges[2].textContent).toContain('Proposed');
+  });
+
+  it('shows the location and time on each card', () => {
+    const timed = event({
+      id: 2,
+      title: 'Timed',
+      location: 'The Blue Door',
+      allDay: false,
+      startTime: '19:30:00',
+      endTime: '22:00:00'
+    });
+    const allDay = event({id: 1, title: 'All day', location: null, allDay: true});
+
+    configure(of([timed, allDay]));
+
+    const locations = allByTestId('event-location');
+    expect(locations.length).toBe(1);
+    expect(locations[0].textContent).toContain('The Blue Door');
+
+    const times = allByTestId('event-time');
+    expect(times.length).toBe(2);
+    expect(times[0].textContent).toContain('19:30 – 22:00');
+    expect(times[1].textContent).toContain('All day');
   });
 
   it('shows the empty state when the group has no events', () => {

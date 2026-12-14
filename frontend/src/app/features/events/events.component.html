@@ -51,6 +51,17 @@
             {{ event.description }}
           </p>
 
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-500">
+            <span *ngIf="event.location" data-testid="event-location" class="flex items-center gap-1">
+              <i class="fa-solid fa-location-dot" aria-hidden="true"></i>
+              <span>{{ event.location }}</span>
+            </span>
+            <span data-testid="event-time" class="flex items-center gap-1">
+              <i class="fa-regular fa-clock" aria-hidden="true"></i>
+              <span>{{ eventTimeLabel(event) }}</span>
+            </span>
+          </div>
+
           <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-gray-500">
             <span data-testid="event-creator">Created by {{ event.createdByName }}</span>
             <time data-testid="event-date" [attr.datetime]="event.createdAt">
