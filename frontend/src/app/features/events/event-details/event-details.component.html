@@ -97,36 +97,38 @@
 
               <app-date-availability [date]="date.date" [summary]="state.availability"></app-date-availability>
 
-              <ul *ngIf="event.votingConfig" data-testid="event-details-date-votes"
-                  class="flex flex-col gap-1">
-                <li *ngFor="let option of event.votingConfig.responseOptions; let i = index"
-                    [attr.data-testid]="'event-details-vote-group-' + date.id + '-' + i">
-                  <span class="font-semibold">{{ option }}:</span>
-                  <span *ngIf="votersForOption(date, optionIdAt(event, i)).length > 0"
-                        data-testid="event-details-vote-voters">
-                    {{ votersForOption(date, optionIdAt(event, i)).join(', ') }}
-                  </span>
-                  <span *ngIf="votersForOption(date, optionIdAt(event, i)).length === 0"
-                        class="text-gray-500">
-                    No votes yet
-                  </span>
-                </li>
-              </ul>
+              <ng-container *ngIf="event.votingConfig as votingConfig">
+                <ul data-testid="event-details-date-votes"
+                    class="flex flex-col gap-1">
+                  <li *ngFor="let option of votingConfig.responseOptions; let i = index"
+                      [attr.data-testid]="'event-details-vote-group-' + date.id + '-' + i">
+                    <span class="font-semibold">{{ option }}:</span>
+                    <span *ngIf="votersForOption(date, optionIdAt(event, i)).length > 0"
+                          data-testid="event-details-vote-voters">
+                      {{ votersForOption(date, optionIdAt(event, i)).join(', ') }}
+                    </span>
+                    <span *ngIf="votersForOption(date, optionIdAt(event, i)).length === 0"
+                          class="text-gray-500">
+                      No votes yet
+                    </span>
+                  </li>
+                </ul>
 
-              <div *ngIf="canVote(event)" data-testid="event-details-vote-buttons"
-                   class="flex flex-wrap gap-2">
-                <button *ngFor="let option of event.votingConfig.responseOptions; let i = index"
-                        type="button"
-                        [attr.data-testid]="'event-details-vote-option-' + date.id + '-' + i"
-                        [attr.aria-pressed]="isSelectedVote(date, optionIdAt(event, i))"
-                        [ngClass]="isSelectedVote(date, optionIdAt(event, i))
-                          ? 'rounded-lg bg-primary px-3 py-1 text-sm font-semibold text-white'
-                          : 'rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary'"
-                        [disabled]="votingInFlight"
-                        (click)="castVote(event, date, optionIdAt(event, i))">
-                  {{ option }}
-                </button>
-              </div>
+                <div *ngIf="canVote(event)" data-testid="event-details-vote-buttons"
+                     class="flex flex-wrap gap-2">
+                  <button *ngFor="let option of votingConfig.responseOptions; let i = index"
+                          type="button"
+                          [attr.data-testid]="'event-details-vote-option-' + date.id + '-' + i"
+                          [attr.aria-pressed]="isSelectedVote(date, optionIdAt(event, i))"
+                          [ngClass]="isSelectedVote(date, optionIdAt(event, i))
+                            ? 'rounded-lg bg-primary px-3 py-1 text-sm font-semibold text-white'
+                            : 'rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary'"
+                          [disabled]="votingInFlight"
+                          (click)="castVote(event, date, optionIdAt(event, i))">
+                    {{ option }}
+                  </button>
+                </div>
+              </ng-container>
             </li>
           </ul>
 
