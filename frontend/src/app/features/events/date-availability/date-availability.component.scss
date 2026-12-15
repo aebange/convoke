@@ -1,0 +1,41 @@
+:host {
+  display: block;
+  width: 100%;
+}
+
+.date-availability-cell {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+  font-weight: 600;
+}
+
+.date-availability-status {
+  width: 4.5rem;
+  white-space: nowrap;
+}
+
+.summary-cell-free {
+  background-color: #dcfce7;
+  color: #166534;
+}
+
+.summary-cell-busy {
+  background-color: #fee2e2;
+  color: #991b1b;
+}
+
+.summary-cell-partial {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
+.summary-cell-none {
+  border: 1px dashed #9ca3af;
+  color: #6b7280;
+}

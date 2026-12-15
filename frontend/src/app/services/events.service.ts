@@ -2,7 +2,12 @@ import {Injectable} from '@angular/core';
 import {HttpClient} from '@angular/common/http';
 import {Observable} from 'rxjs';
 import {environment} from '../../environments/environment';
-import {CreateEventRequest, EventSummary} from '../models/events/event.models';
+import {
+  AddEventDateRequest,
+  CastVoteRequest,
+  CreateEventRequest,
+  EventSummary
+} from '../models/events/event.models';
 
 @Injectable({
   providedIn: 'root'
@@ -28,6 +33,22 @@ export class EventsService {
     return this.http.post<EventSummary>(
       `${environment.baseUrl}/api/groups/${encodeURIComponent(groupName)}/events`,
       request
+    );
+  }
+
+  public addDate(groupName: string, eventId: number, date: string): Observable<EventSummary> {
+    const body: AddEventDateRequest = {date};
+    return this.http.post<EventSummary>(
+      `${environment.baseUrl}/api/groups/${encodeURIComponent(groupName)}/events/${eventId}/dates`,
+      body
+    );
+  }
+
+  public vote(groupName: string, eventId: number, dateId: number, optionId: number): Observable<EventSummary> {
+    const body: CastVoteRequest = {optionId};
+    return this.http.put<EventSummary>(
+      `${environment.baseUrl}/api/groups/${encodeURIComponent(groupName)}/events/${eventId}/dates/${dateId}/vote`,
+      body
     );
   }
 }

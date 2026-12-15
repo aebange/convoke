@@ -1,6 +1,8 @@
 package com.convoke.models.events;
 
+import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.List;
 
 public class SaveEventDTO {
     private String title;
@@ -10,6 +12,8 @@ public class SaveEventDTO {
     private LocalTime startTime;
     private LocalTime endTime;
     private VotingConfigDTO votingConfig;
+    private List<LocalDate> dates;
+    private LocalDate defaultDate;
 
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
@@ -31,4 +35,10 @@ public class SaveEventDTO {
 
     public VotingConfigDTO getVotingConfig() { return votingConfig; }
     public void setVotingConfig(VotingConfigDTO votingConfig) { this.votingConfig = votingConfig; }
+
+    public List<LocalDate> getDates() { return dates; }
+    public void setDates(List<LocalDate> dates) { this.dates = dates; }
+
+    public LocalDate getDefaultDate() { return defaultDate; }
+    public void setDefaultDate(LocalDate defaultDate) { this.defaultDate = defaultDate; }
 }

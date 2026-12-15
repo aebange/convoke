@@ -1,0 +1,20 @@
+<section *ngIf="date" data-testid="date-availability"
+         class="flex flex-col gap-2 rounded-lg border border-border-primary bg-white p-3 text-primary">
+  <span data-testid="date-availability-date" class="text-sm font-semibold">{{ dateLabel }}</span>
+  <ul class="flex flex-col gap-1">
+    <li *ngFor="let member of members; trackBy: trackByMember"
+        data-testid="date-availability-member"
+        [attr.data-member-id]="member.memberId"
+        class="flex items-center justify-between gap-2 text-sm">
+      <span data-testid="date-availability-member-name"
+            class="min-w-0 flex-1 truncate">{{ member.displayName }}</span>
+      <span class="flex shrink-0 items-center justify-end gap-2">
+        <span data-testid="date-availability-letter"
+              class="date-availability-cell"
+              [ngClass]="cellClass(member.status)">{{ statusLetter(member.status) }}</span>
+        <span data-testid="date-availability-status"
+              class="date-availability-status">{{ statusLabel(member.status) }}</span>
+      </span>
+    </li>
+  </ul>
+</section>

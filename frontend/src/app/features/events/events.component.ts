@@ -4,7 +4,12 @@ import {catchError, map, startWith, switchMap} from 'rxjs/operators';
 import {AuthService} from '../../services/auth.service';
 import {EventsService} from '../../services/events.service';
 import {EventStatus, EventSummary} from '../../models/events/event.models';
-import {formatEventTime, formatVotingCutoff} from '../../utilities/event-time';
+import {
+  findConfirmedDate,
+  formatEventDateAndTime,
+  formatEventTime,
+  formatVotingCutoff
+} from '../../utilities/event-time';
 
 interface EventsState {
   groupId: number | null;
@@ -40,8 +45,17 @@ export class EventsComponent {
     return event.id;
   }
 
-  public eventTimeLabel(event: EventSummary): string {
-    return formatEventTime(event);
+  public scheduleLabel(event: EventSummary): string {
+    if (event.votingConfig && event.dates.length > 0) {
+      return `${event.dates.length} dates proposed · ${formatEventTime(event)}`;
+    }
+    if (event.status === 'CONFIRMED') {
+      const date = findConfirmedDate(event);
+      if (date) {
+        return formatEventDateAndTime(event, date.date);
+      }
+    }
+    return '';
   }
 
   public votingCutoffLabel(event: EventSummary): string {

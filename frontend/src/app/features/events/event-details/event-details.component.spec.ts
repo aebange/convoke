@@ -3,11 +3,15 @@ import {TestBed} from '@angular/core/testing';
 import {CommonModule} from '@angular/common';
 import {HttpErrorResponse} from '@angular/common/http';
 import {RouterTestingHarness, RouterTestingModule} from '@angular/router/testing';
-import {Observable, of, throwError} from 'rxjs';
+import {Observable, of, Subject, throwError} from 'rxjs';
 import {EventDetailsComponent} from './event-details.component';
+import {DateAvailabilityComponent} from '../date-availability/date-availability.component';
 import {EventsService} from '../../../services/events.service';
+import {AvailabilityService} from '../../../services/availability.service';
 import {AuthService} from '../../../services/auth.service';
-import {EventSummary} from '../../../models/events/event.models';
+import {MemberSessionService} from '../../../services/member-session.service';
+import {AvailabilitySummary} from '../../../models/availability/availability.models';
+import {EventSummary, VotingConfig} from '../../../models/events/event.models';
 import {formatVotingCutoff} from '../../../utilities/event-time';
 
 @Component({template: ''})
@@ -16,6 +20,9 @@ class StubComponent {
 
 describe('EventDetailsComponent', () => {
   let eventsService: jasmine.SpyObj<EventsService>;
+  let availabilityService: jasmine.SpyObj<AvailabilityService>;
+
+  const ACTIVE_MEMBER = {id: 41, groupId: 7, displayName: 'Zoe'};
 
   const event = (overrides: Partial<EventSummary> = {}): EventSummary => ({
     id: 12,
@@ -30,27 +37,66 @@ describe('EventDetailsComponent', () => {
     createdByName: 'Alice',
     createdAt: '2026-12-13T18:30:00',
     votingConfig: null,
+    dates: [],
+    defaultDateId: null,
+    confirmedDateId: null,
     ...overrides
   });
 
+  const votingConfig = (overrides: Partial<VotingConfig> = {}): VotingConfig => ({
+    votingCutoff: futureCutoff(),
+    responseOptions: ['Yes', 'Maybe', 'No'],
+    responseOptionIds: [101, 102, 103],
+    resolutionMode: 'AUTOMATIC',
+    membersCanAddDates: true,
+    ...overrides
+  });
+
+  function futureCutoff(): string {
+    return new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  }
+
+  function pastCutoff(): string {
+    return new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  }
+
+  function dateInDays(days: number): string {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+    const pad = (value: number): string => String(value).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  function emptySummary(): AvailabilitySummary {
+    return {from: '', to: '', members: []};
+  }
+
   async function render(
     result: Observable<EventSummary>,
-    url = '/page/7/events/12'
+    url = '/page/7/events/12',
+    availability: Observable<AvailabilitySummary> = of(emptySummary())
   ): Promise<RouterTestingHarness> {
-    eventsService = jasmine.createSpyObj<EventsService>('EventsService', ['get']);
+    eventsService = jasmine.createSpyObj<EventsService>('EventsService', ['get', 'vote', 'addDate']);
     eventsService.get.and.returnValue(result);
+    availabilityService = jasmine.createSpyObj<AvailabilityService>('AvailabilityService', ['summary']);
+    availabilityService.summary.and.returnValue(availability);
 
     TestBed.configureTestingModule({
-      declarations: [EventDetailsComponent, StubComponent],
+      declarations: [EventDetailsComponent, DateAvailabilityComponent, StubComponent],
       imports: [CommonModule, RouterTestingModule.withRoutes([
         {path: 'page/:groupId/events/:eventId', component: EventDetailsComponent},
         {path: '', component: StubComponent}
       ])],
       providers: [
         {provide: EventsService, useValue: eventsService},
+        {provide: AvailabilityService, useValue: availabilityService},
         {
           provide: AuthService,
           useValue: {claims: () => ({groupName: 'MyGroup', groupId: 7})} as unknown as AuthService
+        },
+        {
+          provide: MemberSessionService,
+          useValue: {currentMember: () => ACTIVE_MEMBER} as unknown as MemberSessionService
         }
       ]
     });
@@ -61,9 +107,18 @@ describe('EventDetailsComponent', () => {
     return harness;
   }
 
-  function byTestId(harness: RouterTestingHarness, testId: string): HTMLElement | null {
+  function query(harness: RouterTestingHarness, selector: string): HTMLElement | null {
     return (harness.routeNativeElement as HTMLElement | null)
-      ?.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
+      ?.querySelector(selector) as HTMLElement | null;
+  }
+
+  function queryAll(harness: RouterTestingHarness, selector: string): HTMLElement[] {
+    return Array.from((harness.routeNativeElement as HTMLElement | null)
+      ?.querySelectorAll(selector) ?? []) as HTMLElement[];
+  }
+
+  function byTestId(harness: RouterTestingHarness, testId: string): HTMLElement | null {
+    return query(harness, `[data-testid="${testId}"]`);
   }
 
   it('renders the title, description, creator, date and status badge', async () => {
@@ -76,34 +131,311 @@ describe('EventDetailsComponent', () => {
     expect(byTestId(harness, 'event-details-status')?.textContent).toContain('Proposed');
   });
 
-  it('shows the location and all-day', async () => {
-    const harness = await render(of(event({location: 'The Blue Door', allDay: true})));
-
-    expect(byTestId(harness, 'event-details-location')?.textContent).toContain('The Blue Door');
-    expect(byTestId(harness, 'event-details-time')?.textContent).toContain('All day');
-    expect(byTestId(harness, 'event-details-no-location')).toBeNull();
-  });
-
-  it('shows the start and end time range', async () => {
+  it('shows the scheduled date and all-day label for an all-day event', async () => {
+    const date = dateInDays(5);
     const harness = await render(of(event({
-      allDay: false,
-      startTime: '19:30:00',
-      endTime: '22:00:00'
+      status: 'CONFIRMED',
+      allDay: true,
+      confirmedDateId: 11,
+      dates: [{id: 11, date, addedByName: 'Alice', votes: []}]
     })));
 
-    expect(byTestId(harness, 'event-details-time')?.textContent).toContain('19:30 – 22:00');
+    const scheduled = byTestId(harness, 'event-details-scheduled-date')?.textContent ?? '';
+    expect(scheduled).toContain('All day');
+    expect(scheduled).toContain(String(new Date(date + 'T00:00:00').getFullYear()));
+  });
+
+  it('shows the scheduled date and start and end time range', async () => {
+    const date = dateInDays(5);
+    const harness = await render(of(event({
+      id: 12,
+      status: 'CONFIRMED',
+      allDay: false,
+      startTime: '19:30:00',
+      endTime: '22:00:00',
+      confirmedDateId: 11,
+      dates: [{id: 11, date, addedByName: 'Alice', votes: []}]
+    })));
+
+    const scheduled = byTestId(harness, 'event-details-scheduled-date')?.textContent ?? '';
+    expect(scheduled).toContain('19:30 – 22:00');
+    expect(scheduled).toContain(String(new Date(date + 'T00:00:00').getDate()));
   });
 
   it('shows the start time only when there is no end time', async () => {
+    const date = dateInDays(5);
     const harness = await render(of(event({
+      id: 12,
+      status: 'CONFIRMED',
       allDay: false,
       startTime: '19:30:00',
-      endTime: null
+      endTime: null,
+      confirmedDateId: 11,
+      dates: [{id: 11, date, addedByName: 'Alice', votes: []}]
     })));
 
-    const time = byTestId(harness, 'event-details-time')?.textContent ?? '';
-    expect(time).toContain('19:30');
-    expect(time).not.toContain('–');
+    const scheduled = byTestId(harness, 'event-details-scheduled-date')?.textContent ?? '';
+    expect(scheduled).toContain('19:30');
+    expect(scheduled).not.toContain('–');
+  });
+
+  it('shows no date, all-day or time text for an undated event', async () => {
+    const harness = await render(of(event({status: 'PROPOSED', dates: [], votingConfig: null})));
+
+    expect(byTestId(harness, 'event-details-dates')).toBeNull();
+    expect(byTestId(harness, 'event-details-scheduled-date')).toBeNull();
+    const detailsText = byTestId(harness, 'event-details')?.textContent ?? '';
+    expect(detailsText).not.toContain('All day');
+    expect(detailsText).not.toContain('19:30');
+  });
+
+  it('shows a single-date confirmed event with no voting UI', async () => {
+    const date = dateInDays(5);
+    const harness = await render(of(event({
+      status: 'CONFIRMED',
+      votingConfig: null,
+      confirmedDateId: 11,
+      dates: [{id: 11, date, addedByName: 'Alice', votes: []}]
+    })));
+
+    expect(byTestId(harness, 'event-details-scheduled-date')).not.toBeNull();
+    expect(byTestId(harness, 'event-details-voting')).toBeNull();
+    expect(byTestId(harness, 'event-details-candidate-dates')).toBeNull();
+    expect(byTestId(harness, 'event-details-vote-buttons')).toBeNull();
+    expect(byTestId(harness, 'event-details-add-date')).toBeNull();
+  });
+
+  it('lists candidate dates with their time label, grouped votes and availability', async () => {
+    const first = dateInDays(5);
+    const second = dateInDays(6);
+    const summary: AvailabilitySummary = {
+      from: first,
+      to: second,
+      members: [
+        {memberId: 1, displayName: 'Alice', days: [
+          {date: first, status: 'FREE', windows: []},
+          {date: second, status: 'BUSY', windows: []}
+        ]},
+        {memberId: 2, displayName: 'Bob', days: [
+          {date: first, status: 'PARTIAL', windows: []},
+          {date: second, status: 'NONE', windows: []}
+        ]}
+      ]
+    };
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      allDay: true,
+      votingConfig: votingConfig(),
+      dates: [
+        {id: 21, date: first, addedByName: 'Alice', votes: [
+          {memberId: 41, memberName: 'Zoe', optionId: 101},
+          {memberId: 42, memberName: 'Bob', optionId: 102}
+        ]},
+        {id: 22, date: second, addedByName: 'Bob', votes: []}
+      ]
+    })), '/page/7/events/12', of(summary));
+
+    expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', first, second);
+
+    const candidateDates = queryAll(harness, '[data-testid="event-details-candidate-date"]');
+    expect(candidateDates.length).toBe(2);
+    expect(candidateDates[0].textContent).toContain('All day');
+    expect(candidateDates[0].textContent).toContain('Added by Alice');
+
+    const availabilities = queryAll(harness, '[data-testid="date-availability"]');
+    expect(availabilities.length).toBe(2);
+    expect(availabilities[0].textContent).toContain('Alice');
+    expect(availabilities[0].textContent).toContain('free');
+    expect(availabilities[1].textContent).toContain('Bob');
+    expect(availabilities[1].textContent).toContain('no info');
+
+    const firstYesGroup = byTestId(harness, 'event-details-vote-group-21-0')?.textContent ?? '';
+    expect(firstYesGroup).toContain('Yes:');
+    expect(firstYesGroup).toContain('Zoe');
+    const firstMaybeGroup = byTestId(harness, 'event-details-vote-group-21-1')?.textContent ?? '';
+    expect(firstMaybeGroup).toContain('Maybe:');
+    expect(firstMaybeGroup).toContain('Bob');
+    const firstNoGroup = byTestId(harness, 'event-details-vote-group-21-2')?.textContent ?? '';
+    expect(firstNoGroup).toContain('No votes yet');
+  });
+
+  it('shows the event response options as vote buttons and calls vote with the right option', async () => {
+    const date = dateInDays(5);
+    const currentEvent = event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig({responseOptions: ['In', 'Out'], responseOptionIds: [201, 202]}),
+      dates: [{id: 21, date, addedByName: 'Alice', votes: []}]
+    });
+    const harness = await render(of(currentEvent));
+    eventsService.vote.and.returnValue(of(currentEvent));
+
+    const buttons = queryAll(harness, '[data-testid^="event-details-vote-option-"]');
+    expect(buttons.map(button => button.textContent?.trim())).toEqual(['In', 'Out']);
+
+    buttons[1].click();
+    harness.detectChanges();
+
+    expect(eventsService.vote).toHaveBeenCalledWith('MyGroup', 12, 21, 202);
+    expect(eventsService.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the acting member vote as selected', async () => {
+    const date = dateInDays(5);
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig(),
+      dates: [{
+        id: 21,
+        date,
+        addedByName: 'Alice',
+        votes: [{memberId: 41, memberName: 'Zoe', optionId: 102}]
+      }]
+    })));
+
+    const yes = byTestId(harness, 'event-details-vote-option-21-0');
+    const maybe = byTestId(harness, 'event-details-vote-option-21-1');
+    const no = byTestId(harness, 'event-details-vote-option-21-2');
+
+    expect(yes?.getAttribute('aria-pressed')).toBe('false');
+    expect(maybe?.getAttribute('aria-pressed')).toBe('true');
+    expect(no?.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('shows the add-date control when members can add dates and voting is open', async () => {
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig({membersCanAddDates: true}),
+      dates: [
+        {id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ]
+    })));
+
+    expect(byTestId(harness, 'event-details-add-date')).not.toBeNull();
+    expect(byTestId(harness, 'event-details-voting-closed')).toBeNull();
+  });
+
+  it('hides the add-date control when members cannot add dates', async () => {
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig({membersCanAddDates: false}),
+      dates: [
+        {id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ]
+    })));
+
+    expect(byTestId(harness, 'event-details-add-date')).toBeNull();
+  });
+
+  it('shows a closed state and hides add-date and vote controls after the cutoff', async () => {
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig({votingCutoff: pastCutoff(), membersCanAddDates: true}),
+      dates: [
+        {id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ]
+    })));
+
+    expect(byTestId(harness, 'event-details-voting-closed')?.textContent).toContain('Voting is closed');
+    expect(byTestId(harness, 'event-details-add-date')).toBeNull();
+    expect(byTestId(harness, 'event-details-vote-buttons')).toBeNull();
+  });
+
+  it('calls the service to add a date and reloads the event', async () => {
+    const currentEvent = event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig({membersCanAddDates: true}),
+      dates: [
+        {id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ]
+    });
+    const harness = await render(of(currentEvent));
+    eventsService.addDate.and.returnValue(of(currentEvent));
+
+    const input = byTestId(harness, 'event-details-add-date-input') as HTMLInputElement;
+    input.value = '2027-01-20';
+    input.dispatchEvent(new Event('input'));
+    harness.detectChanges();
+    (byTestId(harness, 'event-details-add-date-submit') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(eventsService.addDate).toHaveBeenCalledWith('MyGroup', 12, '2027-01-20');
+    expect(eventsService.get).toHaveBeenCalledTimes(2);
+  });
+
+
+  it('keeps the event visible without a loading state while reloading after a vote', async () => {
+    const date = dateInDays(5);
+    const currentEvent = event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig(),
+      dates: [{id: 21, date, addedByName: 'Alice', votes: []}]
+    });
+    const harness = await render(of(currentEvent));
+    const reload = new Subject<EventSummary>();
+    eventsService.get.and.returnValue(reload.asObservable());
+    eventsService.vote.and.returnValue(of(currentEvent));
+
+    (byTestId(harness, 'event-details-vote-option-21-0') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(byTestId(harness, 'event-details')).not.toBeNull();
+    expect(byTestId(harness, 'event-details-loading')).toBeNull();
+
+    reload.next(currentEvent);
+    reload.complete();
+    harness.detectChanges();
+
+    expect(byTestId(harness, 'event-details')).not.toBeNull();
+    expect(eventsService.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a short message when adding a date is forbidden', async () => {
+    const currentEvent = event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig({membersCanAddDates: true}),
+      dates: [
+        {id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ]
+    });
+    const harness = await render(of(currentEvent));
+    eventsService.addDate.and.returnValue(throwError(() => new HttpErrorResponse({
+      status: 403,
+      error: 'Members cannot add dates to this event'
+    })));
+
+    const input = byTestId(harness, 'event-details-add-date-input') as HTMLInputElement;
+    input.value = '2027-01-20';
+    input.dispatchEvent(new Event('input'));
+    harness.detectChanges();
+    (byTestId(harness, 'event-details-add-date-submit') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(byTestId(harness, 'event-details-add-date-error')?.textContent)
+      .toContain('Members cannot add dates to this event');
+  });
+
+  it('shows a short message when a vote is rejected after the cutoff', async () => {
+    const currentEvent = event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig(),
+      dates: [{id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []}]
+    });
+    const harness = await render(of(currentEvent));
+    eventsService.vote.and.returnValue(throwError(() => new HttpErrorResponse({
+      status: 409,
+      error: 'Voting has closed for this event'
+    })));
+
+    (byTestId(harness, 'event-details-vote-option-21-0') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(byTestId(harness, 'event-details-vote-error')?.textContent)
+      .toContain('Voting has closed for this event');
   });
 
   it('shows that no location was given', async () => {
@@ -127,6 +459,7 @@ describe('EventDetailsComponent', () => {
       votingConfig: {
         votingCutoff: cutoff,
         responseOptions: ['Yes', 'Maybe', 'No'],
+        responseOptionIds: [101, 102, 103],
         resolutionMode: 'MANUAL',
         membersCanAddDates: false
       }
@@ -151,6 +484,7 @@ describe('EventDetailsComponent', () => {
       votingConfig: {
         votingCutoff: '2026-12-20T18:00:00Z',
         responseOptions: ['Yes', 'No'],
+        responseOptionIds: [101, 102],
         resolutionMode: 'AUTOMATIC',
         membersCanAddDates: true
       }
@@ -163,8 +497,9 @@ describe('EventDetailsComponent', () => {
   it('renders a malicious voting option label as text', async () => {
     const harness = await render(of(event({
       votingConfig: {
-        votingCutoff: '2026-12-20T18:00:00Z',
+        votingCutoff: futureCutoff(),
         responseOptions: ['Yes', '<script>alert(1)</script>'],
+        responseOptionIds: [101, 102],
         resolutionMode: 'AUTOMATIC',
         membersCanAddDates: true
       }

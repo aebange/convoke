@@ -42,6 +42,12 @@ export class HistoryComponent {
     if (action === 'MEMBER_ADDED') {
       return 'Member added';
     }
+    if (action === 'EVENT_DATE_ADDED') {
+      return 'Date added';
+    }
+    if (action === 'EVENT_VOTE_CAST') {
+      return 'Vote cast';
+    }
 
     const readable = action ? action.replace(/_/g, ' ').trim().toLowerCase() : '';
     return readable ? readable.charAt(0).toUpperCase() + readable.slice(1) : 'Activity';

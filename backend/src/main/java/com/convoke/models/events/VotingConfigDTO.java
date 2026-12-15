@@ -6,6 +6,7 @@ import java.util.List;
 public class VotingConfigDTO {
     private Instant votingCutoff;
     private List<String> responseOptions;
+    private List<Integer> responseOptionIds;
     private String resolutionMode;
     private Boolean membersCanAddDates;
 
@@ -14,6 +15,9 @@ public class VotingConfigDTO {
 
     public List<String> getResponseOptions() { return responseOptions; }
     public void setResponseOptions(List<String> responseOptions) { this.responseOptions = responseOptions; }
+
+    public List<Integer> getResponseOptionIds() { return responseOptionIds; }
+    public void setResponseOptionIds(List<Integer> responseOptionIds) { this.responseOptionIds = responseOptionIds; }
 
     public String getResolutionMode() { return resolutionMode; }
     public void setResolutionMode(String resolutionMode) { this.resolutionMode = resolutionMode; }

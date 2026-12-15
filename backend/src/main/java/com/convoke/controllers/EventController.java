@@ -1,5 +1,7 @@
 package com.convoke.controllers;
 
+import com.convoke.models.events.AddEventDateDTO;
+import com.convoke.models.events.CastVoteDTO;
 import com.convoke.models.events.GetEventDTO;
 import com.convoke.models.events.SaveEventDTO;
 import com.convoke.models.members.ActingMember;
@@ -56,5 +58,34 @@ public class EventController {
         eventService.assertGroupAccess(name, principal.getId());
         GetEventDTO created = eventService.create(principal.getId(), actor, body);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @ResponseBody
+    @RequestMapping(value = "/api/groups/{name}/events/{eventId}/dates", method = RequestMethod.POST)
+    public ResponseEntity<GetEventDTO> addDate(
+            @PathVariable("name") String name,
+            @PathVariable("eventId") int eventId,
+            @RequestBody AddEventDateDTO body,
+            @ActingMemberParam ActingMember actor,
+            @AuthenticationPrincipal GroupPrincipal principal) {
+        eventService.assertGroupAccess(name, principal.getId());
+        GetEventDTO updated = eventService.addDate(principal.getId(), eventId, actor, body);
+        return ResponseEntity.status(HttpStatus.CREATED).body(updated);
+    }
+
+    @ResponseBody
+    @RequestMapping(value = "/api/groups/{name}/events/{eventId}/dates/{dateId}/vote",
+            method = RequestMethod.PUT)
+    public ResponseEntity<GetEventDTO> castVote(
+            @PathVariable("name") String name,
+            @PathVariable("eventId") int eventId,
+            @PathVariable("dateId") int dateId,
+            @RequestBody CastVoteDTO body,
+            @ActingMemberParam ActingMember actor,
+            @AuthenticationPrincipal GroupPrincipal principal) {
+        eventService.assertGroupAccess(name, principal.getId());
+        GetEventDTO updated = eventService.castVote(
+                principal.getId(), eventId, dateId, actor, body);
+        return ResponseEntity.ok(updated);
     }
 }

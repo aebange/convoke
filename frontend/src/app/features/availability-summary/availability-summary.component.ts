@@ -2,6 +2,11 @@ import {Component, HostListener, Input} from '@angular/core';
 import {BehaviorSubject, Observable, of} from 'rxjs';
 import {catchError, map, startWith, switchMap} from 'rxjs/operators';
 import {AuthService} from '../../services/auth.service';
+import {
+  availabilityCellClass,
+  availabilityStatusLabel,
+  availabilityStatusLetter
+} from '../../utilities/availability-status';
 import {AvailabilityService} from '../../services/availability.service';
 import {
   AvailabilityDayStatus,
@@ -129,42 +134,15 @@ export class AvailabilitySummaryComponent {
   }
 
   public statusLabel(status: AvailabilityDayStatus): string {
-    switch (status) {
-      case 'FREE':
-        return 'free';
-      case 'BUSY':
-        return 'busy';
-      case 'PARTIAL':
-        return 'partly';
-      default:
-        return 'no info';
-    }
+    return availabilityStatusLabel(status);
   }
 
   public statusLetter(status: AvailabilityDayStatus): string {
-    switch (status) {
-      case 'FREE':
-        return 'F';
-      case 'BUSY':
-        return 'B';
-      case 'PARTIAL':
-        return 'P';
-      default:
-        return '–';
-    }
+    return availabilityStatusLetter(status);
   }
 
   public cellClass(status: AvailabilityDayStatus): string {
-    switch (status) {
-      case 'FREE':
-        return 'summary-cell-free';
-      case 'BUSY':
-        return 'summary-cell-busy';
-      case 'PARTIAL':
-        return 'summary-cell-partial';
-      default:
-        return 'summary-cell-none';
-    }
+    return availabilityCellClass(status);
   }
 
   public cellLabel(member: SummaryMember, day: SummaryDay): string {

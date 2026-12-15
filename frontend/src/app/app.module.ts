@@ -47,6 +47,7 @@ import { PcSelectUserComponent } from './features/select-user/pc-select-user/pc-
 import { EventsComponent } from './features/events/events.component';
 import { EventCreateComponent } from './features/events/event-create/event-create.component';
 import { EventDetailsComponent } from './features/events/event-details/event-details.component';
+import { DateAvailabilityComponent } from './features/events/date-availability/date-availability.component';
 import { MobileFooterComponent } from './layout/footer/mobile-footer/mobile-footer.component';
 import { NavbarComponent } from './layout/navbar/navbar.component';
 import { PcHeaderComponent } from './layout/pc-header/pc-header.component';
@@ -110,6 +111,7 @@ export const appRoutes: Routes = [
     EventsComponent,
     EventCreateComponent,
     EventDetailsComponent,
+    DateAvailabilityComponent,
     MobileFooterComponent,
     NavbarComponent,
     PcHeaderComponent,

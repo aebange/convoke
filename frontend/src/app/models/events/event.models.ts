@@ -5,8 +5,22 @@ export type ResolutionMode = 'AUTOMATIC' | 'MANUAL';
 export interface VotingConfig {
   votingCutoff: string;
   responseOptions: string[];
+  responseOptionIds?: number[];
   resolutionMode: ResolutionMode;
   membersCanAddDates: boolean;
+}
+
+export interface EventDateVote {
+  memberId: number;
+  memberName: string;
+  optionId: number;
+}
+
+export interface EventDate {
+  id: number;
+  date: string;
+  addedByName: string | null;
+  votes?: EventDateVote[] | null;
 }
 
 export interface EventSummary {
@@ -22,6 +36,9 @@ export interface EventSummary {
   createdByName: string;
   createdAt: string;
   votingConfig: VotingConfig | null;
+  dates: EventDate[];
+  defaultDateId: number | null;
+  confirmedDateId: number | null;
 }
 
 export interface CreateEventRequest {
@@ -31,5 +48,15 @@ export interface CreateEventRequest {
   allDay?: boolean;
   startTime?: string | null;
   endTime?: string | null;
+  dates?: string[];
+  defaultDate?: string | null;
   votingConfig?: VotingConfig;
+}
+
+export interface AddEventDateRequest {
+  date: string;
+}
+
+export interface CastVoteRequest {
+  optionId: number;
 }

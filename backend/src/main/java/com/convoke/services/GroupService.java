@@ -768,7 +768,13 @@ public class GroupService {
     }
 
     private List<GetGroupEventDateVoteDTO> fetchEventDateVotes(int eventDateId) {
-        String sql = "SELECT member_id, vote FROM event_date_votes WHERE event_date_id = :eventDateId";
+        String sql = """
+                SELECT v.member_id, o.label AS vote
+                FROM event_date_votes v
+                JOIN event_vote_options o ON o.id = v.option_id
+                WHERE v.event_date_id = :eventDateId
+                ORDER BY v.member_id ASC
+                """;
 
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("eventDateId", eventDateId);

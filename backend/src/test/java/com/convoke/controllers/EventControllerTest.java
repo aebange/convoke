@@ -2,7 +2,10 @@ package com.convoke.controllers;
 
 import com.convoke.config.AppConfig;
 import com.convoke.config.SecurityConfig;
+import com.convoke.models.events.AddEventDateDTO;
+import com.convoke.models.events.CastVoteDTO;
 import com.convoke.models.events.GetEventDTO;
+import com.convoke.models.events.GetEventDateDTO;
 import com.convoke.models.events.SaveEventDTO;
 import com.convoke.models.events.VotingConfigDTO;
 import com.convoke.models.members.ActingMember;
@@ -27,12 +30,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
 
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -44,6 +49,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -214,6 +220,9 @@ class EventControllerTest {
         config.setResolutionMode("AUTOMATIC");
         config.setMembersCanAddDates(true);
         withVoting.setVotingConfig(config);
+        withVoting.setDefaultDateId(11);
+        withVoting.setDates(List.of(date(10, LocalDate.of(2027, 1, 10)),
+                date(11, LocalDate.of(2027, 1, 11))));
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
                 .thenReturn(withVoting);
@@ -222,18 +231,25 @@ class EventControllerTest {
                         .header("Authorization", "Bearer " + token)
                         .header("X-Convoke-Member", "5")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Games night\",\"votingConfig\":{"
+                        .content("{\"title\":\"Games night\","
+                                + "\"dates\":[\"2027-01-10\",\"2027-01-11\"],"
+                                + "\"votingConfig\":{"
                                 + "\"votingCutoff\":\"2027-01-15T18:00:00Z\"}}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(42))
                 .andExpect(jsonPath("$.votingConfig.votingCutoff").value("2027-01-15T18:00:00Z"))
                 .andExpect(jsonPath("$.votingConfig.responseOptions", contains("Yes", "No")))
                 .andExpect(jsonPath("$.votingConfig.resolutionMode").value("AUTOMATIC"))
-                .andExpect(jsonPath("$.votingConfig.membersCanAddDates").value(true));
+                .andExpect(jsonPath("$.votingConfig.membersCanAddDates").value(true))
+                .andExpect(jsonPath("$.defaultDateId").value(11))
+                .andExpect(jsonPath("$.dates[0].id").value(10))
+                .andExpect(jsonPath("$.dates[0].date").value("2027-01-10"))
+                .andExpect(jsonPath("$.dates[0].addedByName").value("Alice"));
 
         verify(eventService).create(eq(7), eq(actor), argThat(dto ->
                 dto.getVotingConfig() != null
-                        && cutoff.equals(dto.getVotingConfig().getVotingCutoff())));
+                        && cutoff.equals(dto.getVotingConfig().getVotingCutoff())
+                        && dto.getDates() != null && dto.getDates().size() == 2));
     }
 
     @Test
@@ -270,6 +286,166 @@ class EventControllerTest {
                         .content("{\"title\":\"   \"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string("A title is required"));
+    }
+
+    @Test
+    void getByIdSerializesDatesAndConfirmedDateId() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        GetEventDTO scheduled = event(42, "Games night");
+        scheduled.setStatus("CONFIRMED");
+        scheduled.setConfirmedDateId(11);
+        scheduled.setDates(List.of(date(11, LocalDate.of(2027, 1, 11))));
+        when(eventService.get(7, 42)).thenReturn(scheduled);
+
+        mockMvc.perform(get("/api/groups/MyGroup/events/42")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(11))
+                .andExpect(jsonPath("$.defaultDateId").value(nullValue()))
+                .andExpect(jsonPath("$.dates[0].id").value(11))
+                .andExpect(jsonPath("$.dates[0].date").value("2027-01-11"))
+                .andExpect(jsonPath("$.dates[0].addedByName").value("Alice"))
+                .andExpect(jsonPath("$.dates[0].votes").isEmpty());
+    }
+
+
+    @Test
+    void addDateReturnsCreatedAndUsesActingMember() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        GetEventDTO updated = event(42, "Games night");
+        updated.setDates(List.of(date(12, LocalDate.of(2027, 1, 12))));
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.addDate(eq(7), eq(42), eq(actor), any(AddEventDateDTO.class)))
+                .thenReturn(updated);
+
+        mockMvc.perform(post("/api/groups/MyGroup/events/42/dates")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\":\"2027-01-12\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.dates[0].date").value("2027-01-12"))
+                .andExpect(jsonPath("$.dates[0].addedByName").value("Alice"));
+
+        verify(eventService).assertGroupAccess("MyGroup", 7);
+        verify(eventService).addDate(eq(7), eq(42), eq(actor),
+                argThat(dto -> LocalDate.of(2027, 1, 12).equals(dto.getDate())));
+    }
+
+    @Test
+    void addDateWithoutActingMemberHeaderReturnsBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(post("/api/groups/MyGroup/events/42/dates")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\":\"2027-01-12\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Acting member is required")));
+
+        verifyNoInteractions(eventService);
+    }
+
+    @Test
+    void addDateMapsForbiddenTo403() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.addDate(eq(7), eq(42), eq(actor), any(AddEventDateDTO.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Members cannot add dates to this event"));
+
+        mockMvc.perform(post("/api/groups/MyGroup/events/42/dates")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"date\":\"2027-01-12\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(content().string("Members cannot add dates to this event"));
+    }
+
+    @Test
+    void castVoteReturnsOkAndUsesActingMember() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        GetEventDTO updated = event(42, "Games night");
+        updated.setDates(List.of(date(11, LocalDate.of(2027, 1, 11))));
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.castVote(eq(7), eq(42), eq(11), eq(actor), any(CastVoteDTO.class)))
+                .thenReturn(updated);
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/dates/11/vote")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"optionId\":3}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dates[0].id").value(11));
+
+        verify(eventService).assertGroupAccess("MyGroup", 7);
+        verify(eventService).castVote(eq(7), eq(42), eq(11), eq(actor),
+                argThat(dto -> Integer.valueOf(3).equals(dto.getOptionId())));
+    }
+
+    @Test
+    void castVoteWithoutActingMemberHeaderReturnsBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/dates/11/vote")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"optionId\":3}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Acting member is required")));
+
+        verifyNoInteractions(eventService);
+    }
+
+    @Test
+    void castVoteMapsConflictTo409() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.castVote(eq(7), eq(42), eq(11), eq(actor), any(CastVoteDTO.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Voting has closed for this event"));
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/dates/11/vote")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"optionId\":3}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Voting has closed for this event"));
+    }
+
+    @Test
+    void castVoteMapsValidationErrorTo400() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.castVote(eq(7), eq(42), eq(11), eq(actor), any(CastVoteDTO.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Invalid vote option"));
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/dates/11/vote")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"optionId\":99}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Invalid vote option"));
+    }
+
+    private GetEventDateDTO date(int id, LocalDate date) {
+        GetEventDateDTO dto = new GetEventDateDTO();
+        dto.setId(id);
+        dto.setDate(date);
+        dto.setAddedByName("Alice");
+        dto.setVotes(List.of());
+        return dto;
     }
 
     private GetEventDTO event(int id, String title) {
