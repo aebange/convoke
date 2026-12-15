@@ -48,7 +48,10 @@ describe('EventsService', () => {
     createdById: MEMBER_ID,
     createdByName: 'Zoe',
     createdAt: '2026-12-13T18:30:00',
-    votingConfig: null
+    votingConfig: null,
+    dates: [],
+    defaultDateId: null,
+    confirmedDateId: null
   };
 
   beforeEach(() => {
@@ -156,5 +159,41 @@ describe('EventsService', () => {
       }
     });
     request.flush(event);
+  });
+
+  it('adds a candidate date with the acting member through the interceptor', () => {
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    memberSession.setActiveMember(zoe);
+    let result: EventSummary | undefined;
+
+    service.addDate('MyGroup', event.id, '2026-12-20').subscribe(value => {
+      result = value;
+    });
+
+    const request = httpMock.expectOne(`${groupBase('MyGroup')}/events/12/dates`);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('X-Convoke-Member')).toBe(String(MEMBER_ID));
+    expect(request.request.body).toEqual({date: '2026-12-20'});
+    request.flush(event);
+
+    expect(result).toEqual(event);
+  });
+
+  it('casts a vote for a date with the acting member through the interceptor', () => {
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    memberSession.setActiveMember(zoe);
+    let result: EventSummary | undefined;
+
+    service.vote('MyGroup', event.id, 99, 3).subscribe(value => {
+      result = value;
+    });
+
+    const request = httpMock.expectOne(`${groupBase('MyGroup')}/events/12/dates/99/vote`);
+    expect(request.request.method).toBe('PUT');
+    expect(request.request.headers.get('X-Convoke-Member')).toBe(String(MEMBER_ID));
+    expect(request.request.body).toEqual({optionId: 3});
+    request.flush(event);
+
+    expect(result).toEqual(event);
   });
 });

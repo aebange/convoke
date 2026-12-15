@@ -25,6 +25,9 @@ describe('EventsComponent', () => {
     createdByName: 'Alice',
     createdAt: '2026-12-13T18:30:00',
     votingConfig: null,
+    dates: [],
+    defaultDateId: null,
+    confirmedDateId: null,
     ...overrides
   });
 

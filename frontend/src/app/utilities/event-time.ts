@@ -1,5 +1,9 @@
 import {EventSummary} from '../models/events/event.models';
 
+const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 export function formatTimeOfDay(value: string | null): string {
   return value ? value.slice(0, 5) : '';
 }
@@ -16,6 +20,31 @@ export function formatEventTime(event: Pick<EventSummary, 'allDay' | 'startTime'
     return `${start} – ${end}`;
   }
   return start;
+}
+
+export function formatEventDate(value: string | null | undefined): string {
+  if (!value) {
+    return '';
+  }
+  const dateText = value.slice(0, 10);
+  const parts = dateText.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(part => Number.isNaN(part))) {
+    return dateText;
+  }
+  const date = new Date(parts[0], parts[1] - 1, parts[2]);
+  return `${WEEKDAY_LABELS[date.getDay()]} ${date.getDate()} ${MONTH_LABELS[date.getMonth()]} ${date.getFullYear()}`;
+}
+
+export function formatEventDateAndTime(
+  event: Pick<EventSummary, 'allDay' | 'startTime' | 'endTime'>,
+  date: string | null | undefined
+): string {
+  if (!date) {
+    return '';
+  }
+  const dateLabel = formatEventDate(date);
+  const timeLabel = formatEventTime(event);
+  return timeLabel ? `${dateLabel} · ${timeLabel}` : dateLabel;
 }
 
 export function formatVotingCutoff(cutoff: string): string {
