@@ -200,6 +200,13 @@ public class EventService {
 
         groupHistoryService.record(
                 groupId, actor, GroupHistoryAction.EVENT_CREATED, event.title());
+        if (confirmed) {
+            LocalDate confirmedDate = event.dates().get(0);
+            groupHistoryService.record(
+                    groupId, actor, GroupHistoryAction.EVENT_DATE_CONFIRMED,
+                    ResolutionRules.confirmationDetails(
+                            confirmedDate, ResolutionRules.Method.SINGLE_DATE));
+        }
 
         return findById(groupId, eventId);
     }
@@ -333,6 +340,76 @@ public class EventService {
         }
 
         eventResolutionService.resolveEarlyEnd(groupId, eventId, actor);
+
+        return findById(groupId, eventId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public GetEventDTO confirmDate(int groupId, int eventId, Integer dateId, ActingMember actor) {
+        if (dateId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A date is required");
+        }
+
+        SqlRowSet eventRs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT e.status, e.created_by, e.resolution_mode
+                        FROM events e
+                        WHERE e.id = :eventId
+                          AND e.group_id = :groupId
+                        FOR UPDATE
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId));
+        if (!eventRs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found");
+        }
+        if (!"PROPOSED".equals(eventRs.getString("status"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is already confirmed");
+        }
+        if (eventRs.getInt("created_by") != actor.memberId()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Only the proposer can confirm a date");
+        }
+        if (!"MANUAL".equals(eventRs.getString("resolution_mode"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This event resolves automatically");
+        }
+
+        SqlRowSet dateRs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT d.proposed_date
+                        FROM event_dates d
+                        JOIN events e ON e.id = d.event_id
+                        WHERE d.id = :dateId
+                          AND d.event_id = :eventId
+                          AND e.group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("dateId", dateId)
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId));
+        if (!dateRs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event date not found");
+        }
+        LocalDate confirmedDate = dateRs.getDate("proposed_date").toLocalDate();
+
+        namedParameterJdbcTemplate.update("""
+                        UPDATE events
+                        SET status = 'CONFIRMED',
+                            confirmed_date_id = :dateId,
+                            confirmed_at = now(),
+                            resolution_method = 'MANUAL'
+                        WHERE id = :eventId
+                          AND group_id = :groupId
+                          AND status = 'PROPOSED'
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("dateId", dateId)
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId));
+
+        groupHistoryService.record(
+                groupId, actor, GroupHistoryAction.EVENT_DATE_CONFIRMED,
+                ResolutionRules.confirmationDetails(confirmedDate, ResolutionRules.Method.MANUAL));
 
         return findById(groupId, eventId);
     }

@@ -439,6 +439,73 @@ class EventControllerTest {
                 .andExpect(content().string("Invalid vote option"));
     }
 
+    @Test
+    void confirmDateReturnsOkAndUsesActingMember() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        GetEventDTO confirmed = event(42, "Games night");
+        confirmed.setStatus("CONFIRMED");
+        confirmed.setConfirmedDateId(11);
+        confirmed.setResolutionMethod("MANUAL");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.confirmDate(7, 42, 11, actor)).thenReturn(confirmed);
+
+        mockMvc.perform(post("/api/groups/MyGroup/events/42/confirm")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"dateId\":11}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(11))
+                .andExpect(jsonPath("$.resolutionMethod").value("MANUAL"));
+
+        verify(eventService).assertGroupAccess("MyGroup", 7);
+        verify(eventService).confirmDate(7, 42, 11, actor);
+    }
+
+    @Test
+    void confirmDateWithoutActingMemberHeaderReturnsBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(post("/api/groups/MyGroup/events/42/confirm")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"dateId\":11}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Acting member is required")));
+
+        verifyNoInteractions(eventService);
+    }
+
+    @Test
+    void confirmDateMapsForbiddenAndConflict() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.confirmDate(7, 42, 11, actor))
+                .thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Only the proposer can confirm a date"))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT,
+                        "This event resolves automatically"));
+
+        mockMvc.perform(post("/api/groups/MyGroup/events/42/confirm")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"dateId\":11}"))
+                .andExpect(status().isForbidden())
+                .andExpect(content().string("Only the proposer can confirm a date"));
+
+        mockMvc.perform(post("/api/groups/MyGroup/events/42/confirm")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"dateId\":11}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().string("This event resolves automatically"));
+    }
+
     private GetEventDateDTO date(int id, LocalDate date) {
         GetEventDateDTO dto = new GetEventDateDTO();
         dto.setId(id);

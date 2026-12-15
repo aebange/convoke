@@ -29,6 +29,7 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -574,9 +575,13 @@ class EventsApiLocalPostgresTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.action=='EVENT_CREATED')]", hasSize(1)))
-                .andExpect(jsonPath("$[0].action").value("EVENT_CREATED"))
-                .andExpect(jsonPath("$[0].actorName").value(bob.name()))
-                .andExpect(jsonPath("$[0].details").value("Games night"));
+                .andExpect(jsonPath("$[?(@.action=='EVENT_CREATED')].actorName",
+                        contains(bob.name())))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_CREATED')].details",
+                        contains("Games night")))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_DATE_CONFIRMED')]", hasSize(1)))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_DATE_CONFIRMED')].actorName",
+                        contains(bob.name())));
     }
 
 
@@ -595,6 +600,8 @@ class EventsApiLocalPostgresTest {
                 .andExpect(jsonPath("$.votingConfig").value(nullValue()))
                 .andExpect(jsonPath("$.defaultDateId").value(nullValue()))
                 .andExpect(jsonPath("$.confirmedDateId").isNumber())
+                .andExpect(jsonPath("$.confirmedAt").value(notNullValue()))
+                .andExpect(jsonPath("$.resolutionMethod").value("SINGLE_DATE"))
                 .andExpect(jsonPath("$.dates", hasSize(1)))
                 .andExpect(jsonPath("$.dates[0].date").value(date))
                 .andExpect(jsonPath("$.dates[0].addedByName").value(alice.name()))
@@ -613,7 +620,192 @@ class EventsApiLocalPostgresTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.confirmedDateId").value(confirmedDateId))
+                .andExpect(jsonPath("$.resolutionMethod").value("SINGLE_DATE"))
+                .andExpect(jsonPath("$.confirmedAt").value(notNullValue()))
                 .andExpect(jsonPath("$.dates[0].date").value(date));
+
+        mockMvc.perform(get("/api/groups/{name}/history", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action=='EVENT_DATE_CONFIRMED')]", hasSize(1)))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_DATE_CONFIRMED')].actorName",
+                        contains(alice.name())))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_DATE_CONFIRMED')].details",
+                        contains(date + " (SINGLE_DATE)")));
+    }
+
+    @Test
+    void proposerConfirmsManualEventAndEndsVoting() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\","
+                        + "\"resolutionMode\":\"MANUAL\"}}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        int firstDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[0].id");
+        int yes = optionId(eventId, "Yes");
+
+        putVote(group, bob, eventId, firstDateId, "{\"optionId\":" + yes + "}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PROPOSED"));
+
+        postConfirm(group, alice, eventId, firstDateId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(firstDateId))
+                .andExpect(jsonPath("$.confirmedAt").value(notNullValue()))
+                .andExpect(jsonPath("$.resolutionMethod").value("MANUAL"));
+
+        postConfirm(group, alice, eventId, firstDateId)
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Event is already confirmed"));
+
+        putVote(group, bob, eventId, firstDateId, "{\"optionId\":" + yes + "}")
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Voting is not open for this event"));
+        postDate(group, bob, eventId, "{\"date\":\"" + dateInDays(7) + "\"}")
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Voting is not open for this event"));
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(firstDateId))
+                .andExpect(jsonPath("$.resolutionMethod").value("MANUAL"));
+
+        mockMvc.perform(get("/api/groups/{name}/history", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action=='EVENT_DATE_CONFIRMED')]", hasSize(1)))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_DATE_CONFIRMED')].actorName",
+                        contains(alice.name())))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_DATE_CONFIRMED')].details",
+                        contains(first + " (MANUAL)")));
+    }
+
+    @Test
+    void confirmRejectsMissingDateNonProposerAutomaticEventAndForeignDate() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+
+        MvcResult manual = postEvent(group, alice, "{\"title\":\"Manual night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\","
+                        + "\"resolutionMode\":\"MANUAL\"}}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int manualEventId = JsonPath.read(manual.getResponse().getContentAsString(), "$.id");
+        int manualFirstDateId = JsonPath.read(manual.getResponse().getContentAsString(),
+                "$.dates[0].id");
+
+        MvcResult automatic = postEvent(group, alice, "{\"title\":\"Automatic night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\"}}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int automaticEventId = JsonPath.read(automatic.getResponse().getContentAsString(), "$.id");
+        int automaticFirstDateId = JsonPath.read(automatic.getResponse().getContentAsString(),
+                "$.dates[0].id");
+
+        postConfirmJson(group, alice, manualEventId, "{}")
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("A date is required"));
+
+        postConfirm(group, bob, manualEventId, manualFirstDateId)
+                .andExpect(status().isForbidden())
+                .andExpect(content().string("Only the proposer can confirm a date"));
+
+        postConfirm(group, alice, automaticEventId, automaticFirstDateId)
+                .andExpect(status().isConflict())
+                .andExpect(content().string("This event resolves automatically"));
+
+        postConfirm(group, alice, manualEventId, automaticFirstDateId)
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Event date not found"));
+
+        postConfirm(group, alice, manualEventId, manualFirstDateId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+        postConfirm(group, alice, manualEventId, manualFirstDateId)
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Event is already confirmed"));
+
+        assertThat(historyCount(group.groupId(), "EVENT_DATE_CONFIRMED")).isEqualTo(1);
+    }
+
+    @Test
+    void manualEventPastCutoffRejectsVotesButProposerCanStillConfirm() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\","
+                        + "\"resolutionMode\":\"MANUAL\"}}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        int firstDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[0].id");
+        int yes = optionId(eventId, "Yes");
+
+        namedParameterJdbcTemplate.update("""
+                        UPDATE events
+                        SET voting_cutoff = now() - interval '1 hour'
+                        WHERE id = :eventId
+                          AND group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", group.groupId()));
+
+        putVote(group, bob, eventId, firstDateId, "{\"optionId\":" + yes + "}")
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Voting has closed for this event"));
+        postDate(group, bob, eventId, "{\"date\":\"" + dateInDays(7) + "\"}")
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Voting has closed for this event"));
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PROPOSED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(nullValue()));
+
+        postConfirm(group, alice, eventId, firstDateId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(firstDateId))
+                .andExpect(jsonPath("$.confirmedAt").value(notNullValue()))
+                .andExpect(jsonPath("$.resolutionMethod").value("MANUAL"));
+
+        assertThat(voteRowsForDate(firstDateId)).isZero();
+        assertThat(dateCount(eventId)).isEqualTo(2);
+        mockMvc.perform(get("/api/groups/{name}/history", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action=='EVENT_DATE_CONFIRMED')]", hasSize(1)))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_DATE_CONFIRMED')].actorName",
+                        contains(alice.name())))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_DATE_CONFIRMED')].details",
+                        contains(first + " (MANUAL)")));
     }
 
     @Test
@@ -1110,6 +1302,25 @@ class EventsApiLocalPostgresTest {
         assertThat(voteRowsForDate(dateId)).isZero();
     }
 
+
+    private org.springframework.test.web.servlet.ResultActions postConfirm(GroupFixture group,
+                                                                         Member actor,
+                                                                         int eventId,
+                                                                         int dateId) throws Exception {
+        return postConfirmJson(group, actor, eventId, "{\"dateId\":" + dateId + "}");
+    }
+
+    private org.springframework.test.web.servlet.ResultActions postConfirmJson(GroupFixture group,
+                                                                             Member actor,
+                                                                             int eventId,
+                                                                             String json) throws Exception {
+        return mockMvc.perform(post("/api/groups/{name}/events/{eventId}/confirm",
+                        group.groupName(), eventId)
+                .header("Authorization", "Bearer " + tokenFor(group.groupId(), group.groupName()))
+                .header("X-Convoke-Member", String.valueOf(actor.id()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
 
     private org.springframework.test.web.servlet.ResultActions postDate(GroupFixture group,
                                                                         Member actor,
