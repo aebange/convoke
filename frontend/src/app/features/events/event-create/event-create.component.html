@@ -7,7 +7,11 @@
   <form [formGroup]="form" (ngSubmit)="submit()" data-testid="event-create-form"
         class="flex flex-col gap-4 w-full max-w-2xl rounded-lg border border-primary bg-white p-4 text-primary">
     <label class="flex flex-col gap-1">
-      <span class="text-sm font-semibold">Title</span>
+      <span class="inline-flex items-center gap-1 text-sm font-semibold">
+        Title
+        <app-info-tooltip fieldName="Title" testId="event-create-title-info"
+                          text="A short name for the event, shown on the events board."></app-info-tooltip>
+      </span>
       <input formControlName="title" type="text" data-testid="event-create-title"
              placeholder="Games night" autocomplete="off"
              class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
@@ -18,7 +22,11 @@
     </label>
 
     <label class="flex flex-col gap-1">
-      <span class="text-sm font-semibold">Description <span class="font-normal text-gray-500">(optional)</span></span>
+      <span class="inline-flex items-center gap-1 text-sm font-semibold">
+        Description <span class="font-normal text-gray-500">(optional)</span>
+        <app-info-tooltip fieldName="Description" testId="event-create-description-info"
+                          text="Tell the group about what this event is for and what you'll do"></app-info-tooltip>
+      </span>
       <textarea formControlName="description" rows="5" data-testid="event-create-description"
                 placeholder="Bring snacks, pick a game..."
                 class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"></textarea>
@@ -30,7 +38,11 @@
     </label>
 
     <label class="flex flex-col gap-1">
-      <span class="text-sm font-semibold">Location <span class="font-normal text-gray-500">(optional)</span></span>
+      <span class="inline-flex items-center gap-1 text-sm font-semibold">
+        Location <span class="font-normal text-gray-500">(optional)</span>
+        <app-info-tooltip fieldName="Location" testId="event-create-location-info"
+                          text="A name or address for where the event will happen"></app-info-tooltip>
+      </span>
       <input formControlName="location" type="text" data-testid="event-create-location"
              placeholder="The Blue Door" autocomplete="off"
              class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
@@ -43,7 +55,11 @@
     <div data-testid="event-create-dates-section"
          class="flex flex-col gap-4 border-t border-border-primary pt-3">
       <div class="flex flex-col gap-2" formArrayName="dates" data-testid="event-create-dates">
-        <span class="text-sm font-semibold">Dates <span class="font-normal text-gray-500">(optional)</span></span>
+        <span class="inline-flex items-center gap-1 text-sm font-semibold">
+          Dates <span class="font-normal text-gray-500">(optional)</span>
+          <app-info-tooltip fieldName="Dates" testId="event-create-dates-info"
+                            text="Enter options for when you think this event could be"></app-info-tooltip>
+        </span>
         <div *ngFor="let dateControl of datesArray.controls; let i = index" class="flex items-center gap-2">
           <input [formControlName]="i" type="date" [attr.data-testid]="'event-create-date-' + i"
                  (input)="onDateChange(i, $event)"
@@ -67,12 +83,20 @@
         <label class="flex items-center gap-2">
           <input formControlName="allDay" type="checkbox" data-testid="event-create-all-day"
                  (change)="onAllDayChange($event)" class="h-4 w-4"/>
-          <span class="text-sm font-semibold">All day</span>
+          <span class="inline-flex items-center gap-1 text-sm font-semibold">
+            All day
+            <app-info-tooltip fieldName="All day" testId="event-create-all-day-info"
+                              text="Leave checked if the event lasts the whole day. Uncheck it to set a start and end time."></app-info-tooltip>
+          </span>
         </label>
 
         <div *ngIf="!allDayControl.value" class="flex flex-col gap-4 sm:flex-row">
           <label class="flex flex-col gap-1 w-full">
-            <span class="text-sm font-semibold">Starts <span class="font-normal text-gray-500">(required)</span></span>
+            <span class="inline-flex items-center gap-1 text-sm font-semibold">
+              Starts <span class="font-normal text-gray-500">(required)</span>
+              <app-info-tooltip fieldName="Starts" testId="event-create-start-info"
+                                text="The time the event begins. Required when the event is not all day."></app-info-tooltip>
+            </span>
             <input formControlName="startTime" type="time" data-testid="event-create-start"
                    class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
             <span *ngIf="startTimeControl.touched && form.hasError('startTimeRequired')"
@@ -82,7 +106,11 @@
           </label>
 
           <label class="flex flex-col gap-1 w-full">
-            <span class="text-sm font-semibold">Ends <span class="font-normal text-gray-500">(optional)</span></span>
+            <span class="inline-flex items-center gap-1 text-sm font-semibold">
+              Ends <span class="font-normal text-gray-500">(optional)</span>
+              <app-info-tooltip fieldName="Ends" testId="event-create-end-info"
+                                text="The time the event ends. It must be after the start time."></app-info-tooltip>
+            </span>
             <input formControlName="endTime" type="time" data-testid="event-create-end"
                    class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
             <span *ngIf="endTimeControl.touched && form.hasError('endTimeNotAfterStart')"
@@ -120,7 +148,11 @@
       <div *ngIf="hasVotingDates()" data-testid="event-create-voting-area"
            class="flex flex-col gap-4 border-t border-border-primary pt-3">
         <label class="flex flex-col gap-1">
-          <span class="text-sm font-semibold">Favorite date</span>
+          <span class="inline-flex items-center gap-1 text-sm font-semibold">
+            Favorite date
+            <app-info-tooltip fieldName="Favorite date" testId="event-create-default-date-info"
+                              text="The date you would pick. It is used automatically if nobody votes by the cutoff."></app-info-tooltip>
+          </span>
           <select formControlName="defaultDate" data-testid="event-create-default-date"
                   class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary">
             <option *ngFor="let date of defaultDateOptions(); trackBy: trackByDate" [value]="date">
@@ -132,7 +164,11 @@
         <div formGroupName="votingConfig" data-testid="event-create-voting-section"
              class="flex flex-col gap-4">
           <label class="flex flex-col gap-1">
-            <span class="text-sm font-semibold">Voting cutoff <span class="font-normal text-gray-500">(required)</span></span>
+            <span class="inline-flex items-center gap-1 text-sm font-semibold">
+              Voting cutoff <span class="font-normal text-gray-500">(required)</span>
+              <app-info-tooltip fieldName="Voting cutoff" testId="event-create-voting-cutoff-info"
+                                text="The deadline for voting. Votes and new dates are not accepted after this time."></app-info-tooltip>
+            </span>
             <input formControlName="votingCutoff" type="datetime-local" data-testid="event-create-voting-cutoff"
                    class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
             <span *ngIf="cutoffErrorMessage() as cutoffError"
@@ -142,8 +178,10 @@
           </label>
 
           <div class="flex flex-col gap-2" formArrayName="responseOptions" data-testid="event-create-voting-options">
-            <span class="text-sm font-semibold">
+            <span class="inline-flex items-center gap-1 text-sm font-semibold">
               Response options <span class="font-normal text-gray-500">(2 to 6, required)</span>
+              <app-info-tooltip fieldName="Response options" testId="event-create-voting-options-info"
+                                text="The choices members can pick for each date. The first option counts as yes."></app-info-tooltip>
             </span>
             <div *ngFor="let option of responseOptionsArray.controls; let i = index" class="flex flex-col gap-1">
               <div class="flex items-center gap-2">
@@ -175,7 +213,11 @@
           </div>
 
           <fieldset class="flex flex-col gap-1">
-            <legend class="text-sm font-semibold">Resolution</legend>
+            <legend class="inline-flex items-center gap-1 text-sm font-semibold">
+              Resolution
+              <app-info-tooltip fieldName="Resolution" testId="event-create-voting-resolution-info"
+                                text="Automatic picks the winning date at the cutoff or when everyone agrees. Manual waits for you, the proposer, to confirm a date."></app-info-tooltip>
+            </legend>
             <label class="flex items-center gap-2">
               <input type="radio" formControlName="resolutionMode" value="AUTOMATIC"
                      data-testid="event-create-voting-resolution-automatic" class="h-4 w-4"/>
@@ -191,7 +233,11 @@
           <label class="flex items-center gap-2">
             <input formControlName="membersCanAddDates" type="checkbox"
                    data-testid="event-create-voting-members-can-add" class="h-4 w-4"/>
-            <span class="text-sm font-semibold">Members can add dates</span>
+            <span class="inline-flex items-center gap-1 text-sm font-semibold">
+              Members can add dates
+              <app-info-tooltip fieldName="Members can add dates" testId="event-create-voting-members-can-add-info"
+                                text="Allow other members to add candidate dates while voting is open."></app-info-tooltip>
+            </span>
           </label>
         </div>
       </div>

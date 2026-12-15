@@ -7,6 +7,7 @@ import {RouterTestingModule} from '@angular/router/testing';
 import {of, Subject, throwError} from 'rxjs';
 import {EventCreateComponent} from './event-create.component';
 import {DateAvailabilityComponent} from '../date-availability/date-availability.component';
+import {InfoTooltipComponent} from '../info-tooltip/info-tooltip.component';
 import {EventsService} from '../../../services/events.service';
 import {AvailabilityService} from '../../../services/availability.service';
 import {AuthService} from '../../../services/auth.service';
@@ -57,7 +58,7 @@ describe('EventCreateComponent', () => {
     availabilityService.summary.and.returnValue(of(emptySummary()));
 
     TestBed.configureTestingModule({
-      declarations: [EventCreateComponent, DateAvailabilityComponent],
+      declarations: [EventCreateComponent, DateAvailabilityComponent, InfoTooltipComponent],
       imports: [CommonModule, ReactiveFormsModule, RouterTestingModule.withRoutes([])],
       providers: [
         {provide: EventsService, useValue: eventsService},
@@ -149,6 +150,77 @@ describe('EventCreateComponent', () => {
   function pastCutoffInput(): string {
     return localDateTimeInput(new Date(Date.now() - 60 * 60 * 1000));
   }
+
+  it('adds an information button to every event-create field', () => {
+    configure();
+    pickDates(dateInDays(5), dateInDays(6));
+    setAllDay(false);
+
+    const fields: Array<{testId: string; fieldName: string}> = [
+      {testId: 'event-create-title-info', fieldName: 'Title'},
+      {testId: 'event-create-description-info', fieldName: 'Description'},
+      {testId: 'event-create-location-info', fieldName: 'Location'},
+      {testId: 'event-create-dates-info', fieldName: 'Dates'},
+      {testId: 'event-create-all-day-info', fieldName: 'All day'},
+      {testId: 'event-create-start-info', fieldName: 'Starts'},
+      {testId: 'event-create-end-info', fieldName: 'Ends'},
+      {testId: 'event-create-default-date-info', fieldName: 'Favorite date'},
+      {testId: 'event-create-voting-cutoff-info', fieldName: 'Voting cutoff'},
+      {testId: 'event-create-voting-options-info', fieldName: 'Response options'},
+      {testId: 'event-create-voting-resolution-info', fieldName: 'Resolution'},
+      {testId: 'event-create-voting-members-can-add-info', fieldName: 'Members can add dates'}
+    ];
+
+    fields.forEach(({testId, fieldName}) => {
+      const trigger = byTestId(testId);
+      expect(trigger).withContext(fieldName).not.toBeNull();
+      expect(trigger?.getAttribute('aria-label')).toBe(`More information about ${fieldName}`);
+    });
+  });
+
+  it('reveals field explanations on hover and keeps them hidden until invoked', () => {
+    configure();
+    const trigger = byTestId('event-create-description-info') as HTMLButtonElement;
+    const wrapper = trigger.parentElement as HTMLElement;
+
+    expect(byTestId('event-create-description-info-tooltip')).toBeNull();
+
+    wrapper.dispatchEvent(new MouseEvent('mouseenter'));
+    fixture.detectChanges();
+    expect(byTestId('event-create-description-info-tooltip')?.textContent)
+      .toContain('Tell the group about what this event is for and what you\'ll do');
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+    wrapper.dispatchEvent(new MouseEvent('mouseleave'));
+    fixture.detectChanges();
+    expect(byTestId('event-create-description-info-tooltip')).toBeNull();
+  });
+
+  it('shows the location and dates explanations when the information buttons are clicked', () => {
+    configure();
+    pickDates(dateInDays(5), dateInDays(6));
+
+    const examples: Array<{testId: string; expected: string}> = [
+      {
+        testId: 'event-create-location-info',
+        expected: 'A name or address for where the event will happen'
+      },
+      {
+        testId: 'event-create-dates-info',
+        expected: 'Enter options for when you think this event could be'
+      }
+    ];
+
+    examples.forEach(({testId, expected}) => {
+      const trigger = byTestId(testId) as HTMLButtonElement;
+      trigger.click();
+      fixture.detectChanges();
+      expect(byTestId(`${testId}-tooltip`)?.textContent).toContain(expected);
+      trigger.click();
+      fixture.detectChanges();
+      expect(byTestId(`${testId}-tooltip`)).toBeNull();
+    });
+  });
 
   it('blocks submit and shows an error when the title is empty', () => {
     configure();
