@@ -1,10 +1,13 @@
 package com.convoke.services;
 
 import com.convoke.models.events.GetEventDTO;
+import com.convoke.models.events.GetEventDateDTO;
+import com.convoke.models.events.GetEventDateVoteDTO;
 import com.convoke.models.events.SaveEventDTO;
 import com.convoke.models.events.VotingConfigDTO;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.ActingMember;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -14,10 +17,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -34,11 +39,14 @@ public class EventService {
     public static final int MAX_VOTE_OPTIONS = 6;
     public static final int MIN_VOTE_OPTIONS = 2;
     public static final int MAX_VOTE_OPTION_LENGTH = 40;
+    public static final int MAX_CANDIDATE_DATES = 20;
+    public static final int MAX_DATE_DAYS_AHEAD = 365;
 
     private static final String SELECT_COLUMNS = """
             SELECT e.id, e.title, e.description, e.status,
                    e.location, e.all_day, e.start_time, e.end_time,
                    e.voting_cutoff, e.resolution_mode, e.members_can_add_dates,
+                   e.confirmed_date_id, e.default_date_id,
                    e.created_by, m.display_name, e.created_at
             FROM events e
             JOIN members m ON m.id = e.created_by
@@ -47,10 +55,11 @@ public class EventService {
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final GroupHistoryService groupHistoryService;
 
-    private record ValidatedEvent(String title, String description, String location,
-                                  boolean allDay, LocalTime startTime, LocalTime endTime,
-                                  Instant votingCutoff, List<String> responseOptions,
-                                  String resolutionMode, boolean membersCanAddDates) {
+    record ValidatedEvent(String title, String description, String location,
+                          boolean allDay, LocalTime startTime, LocalTime endTime,
+                          Instant votingCutoff, List<String> responseOptions,
+                          String resolutionMode, boolean membersCanAddDates,
+                          List<LocalDate> dates, LocalDate defaultDate) {
     }
 
     public EventService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
@@ -99,6 +108,7 @@ public class EventService {
             events.add(mapRowToDTO(rs));
         }
         loadVoteOptionsForList(events);
+        loadDatesForList(events);
         return events;
     }
 
@@ -115,7 +125,36 @@ public class EventService {
     public GetEventDTO create(int groupId, ActingMember actor, SaveEventDTO dto) {
         ValidatedEvent event = validate(dto);
 
-        int eventId = insert(groupId, actor.memberId(), event);
+        boolean confirmed = event.dates().size() == 1;
+        int eventId = insert(groupId, actor.memberId(), event, confirmed);
+
+        Map<LocalDate, Integer> dateIds = insertDates(eventId, actor.memberId(), event.dates());
+        if (confirmed) {
+            int confirmedDateId = dateIds.get(event.dates().get(0));
+            namedParameterJdbcTemplate.update("""
+                            UPDATE events
+                            SET confirmed_date_id = :confirmedDateId
+                            WHERE id = :eventId
+                              AND group_id = :groupId
+                            """,
+                    new MapSqlParameterSource()
+                            .addValue("confirmedDateId", confirmedDateId)
+                            .addValue("eventId", eventId)
+                            .addValue("groupId", groupId));
+        } else if (event.defaultDate() != null) {
+            int defaultDateId = dateIds.get(event.defaultDate());
+            namedParameterJdbcTemplate.update("""
+                            UPDATE events
+                            SET default_date_id = :defaultDateId
+                            WHERE id = :eventId
+                              AND group_id = :groupId
+                            """,
+                    new MapSqlParameterSource()
+                            .addValue("defaultDateId", defaultDateId)
+                            .addValue("eventId", eventId)
+                            .addValue("groupId", groupId));
+        }
+
         if (event.votingCutoff() != null) {
             insertVoteOptions(eventId, event.responseOptions());
         }
@@ -126,12 +165,12 @@ public class EventService {
         return findById(groupId, eventId);
     }
 
-    private int insert(int groupId, int createdById, ValidatedEvent event) {
+    private int insert(int groupId, int createdById, ValidatedEvent event, boolean confirmed) {
         String sql = """
-                INSERT INTO events (group_id, created_by, title, description,
+                INSERT INTO events (group_id, created_by, title, description, status,
                                     location, all_day, start_time, end_time,
                                     voting_cutoff, resolution_mode, members_can_add_dates)
-                VALUES (:groupId, :createdById, :title, :description,
+                VALUES (:groupId, :createdById, :title, :description, :status,
                         :location, :allDay, :startTime, :endTime,
                         :votingCutoff, :resolutionMode, :membersCanAddDates)
                 RETURNING id
@@ -143,6 +182,7 @@ public class EventService {
                         .addValue("createdById", createdById)
                         .addValue("title", event.title())
                         .addValue("description", event.description())
+                        .addValue("status", confirmed ? "CONFIRMED" : "PROPOSED")
                         .addValue("location", event.location())
                         .addValue("allDay", event.allDay())
                         .addValue("startTime", event.startTime())
@@ -156,6 +196,31 @@ public class EventService {
             throw new RuntimeException("Event insert returned no row");
         }
         return rs.getInt("id");
+    }
+
+    private Map<LocalDate, Integer> insertDates(int eventId, int memberId, List<LocalDate> dates) {
+        Map<LocalDate, Integer> dateIds = new HashMap<>();
+        for (LocalDate date : dates) {
+            try {
+                SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
+                                INSERT INTO event_dates (event_id, proposed_date, added_by_member_id)
+                                VALUES (:eventId, :date, :memberId)
+                                RETURNING id
+                                """,
+                        new MapSqlParameterSource()
+                                .addValue("eventId", eventId)
+                                .addValue("date", date)
+                                .addValue("memberId", memberId));
+                if (!rs.next()) {
+                    throw new RuntimeException("Event date insert returned no row");
+                }
+                dateIds.put(date, rs.getInt("id"));
+            } catch (DuplicateKeyException e) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "That date is already a candidate date");
+            }
+        }
+        return dateIds;
     }
 
     private void insertVoteOptions(int eventId, List<String> options) {
@@ -190,6 +255,7 @@ public class EventService {
         if (event.getVotingConfig() != null) {
             event.getVotingConfig().setResponseOptions(loadVoteOptions(eventId));
         }
+        event.setDates(loadDates(eventId, true));
         return event;
     }
 
@@ -242,6 +308,90 @@ public class EventService {
         }
     }
 
+    private List<GetEventDateDTO> loadDates(int eventId, boolean includeVotes) {
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT d.id, d.proposed_date, m.display_name AS added_by_name
+                        FROM event_dates d
+                        LEFT JOIN members m ON m.id = d.added_by_member_id
+                        WHERE d.event_id = :eventId
+                        ORDER BY d.proposed_date ASC, d.id ASC
+                        """,
+                new MapSqlParameterSource("eventId", eventId));
+
+        List<GetEventDateDTO> dates = new ArrayList<>();
+        Map<Integer, GetEventDateDTO> byId = new HashMap<>();
+        while (rs.next()) {
+            GetEventDateDTO date = new GetEventDateDTO();
+            date.setId(rs.getInt("id"));
+            date.setDate(rs.getDate("proposed_date").toLocalDate());
+            date.setAddedByName(rs.getString("added_by_name"));
+            if (includeVotes) {
+                date.setVotes(new ArrayList<>());
+                byId.put(date.getId(), date);
+            }
+            dates.add(date);
+        }
+        if (!includeVotes || dates.isEmpty()) {
+            return dates;
+        }
+
+        SqlRowSet votes = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT v.event_date_id, v.member_id, m.display_name, v.option_id
+                        FROM event_date_votes v
+                        JOIN event_dates d ON d.id = v.event_date_id
+                        JOIN members m ON m.id = v.member_id
+                        WHERE d.event_id = :eventId
+                        ORDER BY v.member_id ASC, v.id ASC
+                        """,
+                new MapSqlParameterSource("eventId", eventId));
+
+        while (votes.next()) {
+            GetEventDateDTO date = byId.get(votes.getInt("event_date_id"));
+            if (date == null) {
+                continue;
+            }
+            GetEventDateVoteDTO vote = new GetEventDateVoteDTO();
+            vote.setMemberId(votes.getInt("member_id"));
+            vote.setMemberName(votes.getString("display_name"));
+            vote.setOptionId(votes.getInt("option_id"));
+            date.getVotes().add(vote);
+        }
+        return dates;
+    }
+
+    private void loadDatesForList(List<GetEventDTO> events) {
+        if (events.isEmpty()) {
+            return;
+        }
+        List<Integer> eventIds = new ArrayList<>();
+        for (GetEventDTO event : events) {
+            eventIds.add(event.getId());
+        }
+
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT d.event_id, d.id, d.proposed_date, m.display_name AS added_by_name
+                        FROM event_dates d
+                        LEFT JOIN members m ON m.id = d.added_by_member_id
+                        WHERE d.event_id IN (:eventIds)
+                        ORDER BY d.event_id, d.proposed_date ASC, d.id ASC
+                        """,
+                new MapSqlParameterSource("eventIds", eventIds));
+
+        Map<Integer, List<GetEventDateDTO>> datesByEvent = new HashMap<>();
+        while (rs.next()) {
+            GetEventDateDTO date = new GetEventDateDTO();
+            date.setId(rs.getInt("id"));
+            date.setDate(rs.getDate("proposed_date").toLocalDate());
+            date.setAddedByName(rs.getString("added_by_name"));
+            datesByEvent
+                    .computeIfAbsent(rs.getInt("event_id"), id -> new ArrayList<>())
+                    .add(date);
+        }
+        for (GetEventDTO event : events) {
+            event.setDates(datesByEvent.getOrDefault(event.getId(), new ArrayList<>()));
+        }
+    }
+
     private GetEventDTO mapRowToDTO(SqlRowSet rs) {
         GetEventDTO event = new GetEventDTO();
         event.setId(rs.getInt("id"));
@@ -257,6 +407,10 @@ public class EventService {
         event.setCreatedById(rs.getInt("created_by"));
         event.setCreatedByName(rs.getString("display_name"));
         event.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());
+        Integer confirmedDateId = rs.getInt("confirmed_date_id");
+        event.setConfirmedDateId(rs.wasNull() ? null : confirmedDateId);
+        Integer defaultDateId = rs.getInt("default_date_id");
+        event.setDefaultDateId(rs.wasNull() ? null : defaultDateId);
         if (rs.getTimestamp("voting_cutoff") != null) {
             VotingConfigDTO votingConfig = new VotingConfigDTO();
             votingConfig.setVotingCutoff(rs.getTimestamp("voting_cutoff").toInstant());
@@ -267,7 +421,7 @@ public class EventService {
         return event;
     }
 
-    private ValidatedEvent validate(SaveEventDTO dto) {
+    ValidatedEvent validate(SaveEventDTO dto) {
         if (dto == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Event details are required");
         }
@@ -299,6 +453,9 @@ public class EventService {
                     "The location must be " + MAX_LOCATION_LENGTH + " characters or fewer");
         }
 
+        List<LocalDate> dates = validateDates(dto.getDates());
+        LocalDate defaultDate = validateDefaultDate(dto.getDefaultDate(), dates);
+
         boolean allDay = dto.getAllDay() == null || dto.getAllDay();
         LocalTime startTime = dto.getStartTime();
         LocalTime endTime = dto.getEndTime();
@@ -317,6 +474,10 @@ public class EventService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "The end time must be after the start time");
             }
+            if (dates.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "A start time requires at least one candidate date");
+            }
         }
 
         Instant votingCutoff = null;
@@ -325,6 +486,14 @@ public class EventService {
         boolean membersCanAddDates = true;
 
         VotingConfigDTO votingConfig = dto.getVotingConfig();
+        if (votingConfig != null && dates.size() < 2) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Voting requires at least two candidate dates");
+        }
+        if (votingConfig == null && dates.size() > 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "More than one candidate date requires voting settings");
+        }
         if (votingConfig != null) {
             votingCutoff = votingConfig.getVotingCutoff();
             if (votingCutoff == null) {
@@ -352,7 +521,53 @@ public class EventService {
         }
 
         return new ValidatedEvent(title, description, location, allDay, startTime, endTime,
-                votingCutoff, responseOptions, resolutionMode, membersCanAddDates);
+                votingCutoff, responseOptions, resolutionMode, membersCanAddDates,
+                dates, defaultDate);
+    }
+
+    private List<LocalDate> validateDates(List<LocalDate> requestedDates) {
+        if (requestedDates == null || requestedDates.isEmpty()) {
+            return List.of();
+        }
+        if (requestedDates.size() > MAX_CANDIDATE_DATES) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "An event may have at most " + MAX_CANDIDATE_DATES + " candidate dates");
+        }
+
+        LocalDate today = LocalDate.now();
+        LocalDate maxDate = today.plusDays(MAX_DATE_DAYS_AHEAD);
+        List<LocalDate> dates = new ArrayList<>();
+        Set<LocalDate> seen = new HashSet<>();
+        for (LocalDate date : requestedDates) {
+            if (date == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Candidate dates cannot be blank");
+            }
+            if (date.isBefore(today)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Candidate dates must be today or later");
+            }
+            if (date.isAfter(maxDate)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Candidate dates must be within " + MAX_DATE_DAYS_AHEAD + " days");
+            }
+            if (!seen.add(date)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Candidate dates must be unique");
+            }
+            dates.add(date);
+        }
+        return dates;
+    }
+
+    private LocalDate validateDefaultDate(LocalDate requestedDefaultDate, List<LocalDate> dates) {
+        if (requestedDefaultDate != null) {
+            if (!dates.contains(requestedDefaultDate)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "The default date must be one of the candidate dates");
+            }
+            return requestedDefaultDate;
+        }
+        return dates.stream().min(Comparator.naturalOrder()).orElse(null);
     }
 
     private List<String> validateResponseOptions(List<String> requestedOptions) {

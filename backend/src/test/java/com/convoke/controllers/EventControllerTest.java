@@ -3,6 +3,7 @@ package com.convoke.controllers;
 import com.convoke.config.AppConfig;
 import com.convoke.config.SecurityConfig;
 import com.convoke.models.events.GetEventDTO;
+import com.convoke.models.events.GetEventDateDTO;
 import com.convoke.models.events.SaveEventDTO;
 import com.convoke.models.events.VotingConfigDTO;
 import com.convoke.models.members.ActingMember;
@@ -27,12 +28,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
 
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -214,6 +217,9 @@ class EventControllerTest {
         config.setResolutionMode("AUTOMATIC");
         config.setMembersCanAddDates(true);
         withVoting.setVotingConfig(config);
+        withVoting.setDefaultDateId(11);
+        withVoting.setDates(List.of(date(10, LocalDate.of(2027, 1, 10)),
+                date(11, LocalDate.of(2027, 1, 11))));
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
                 .thenReturn(withVoting);
@@ -222,18 +228,25 @@ class EventControllerTest {
                         .header("Authorization", "Bearer " + token)
                         .header("X-Convoke-Member", "5")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Games night\",\"votingConfig\":{"
+                        .content("{\"title\":\"Games night\","
+                                + "\"dates\":[\"2027-01-10\",\"2027-01-11\"],"
+                                + "\"votingConfig\":{"
                                 + "\"votingCutoff\":\"2027-01-15T18:00:00Z\"}}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(42))
                 .andExpect(jsonPath("$.votingConfig.votingCutoff").value("2027-01-15T18:00:00Z"))
                 .andExpect(jsonPath("$.votingConfig.responseOptions", contains("Yes", "No")))
                 .andExpect(jsonPath("$.votingConfig.resolutionMode").value("AUTOMATIC"))
-                .andExpect(jsonPath("$.votingConfig.membersCanAddDates").value(true));
+                .andExpect(jsonPath("$.votingConfig.membersCanAddDates").value(true))
+                .andExpect(jsonPath("$.defaultDateId").value(11))
+                .andExpect(jsonPath("$.dates[0].id").value(10))
+                .andExpect(jsonPath("$.dates[0].date").value("2027-01-10"))
+                .andExpect(jsonPath("$.dates[0].addedByName").value("Alice"));
 
         verify(eventService).create(eq(7), eq(actor), argThat(dto ->
                 dto.getVotingConfig() != null
-                        && cutoff.equals(dto.getVotingConfig().getVotingCutoff())));
+                        && cutoff.equals(dto.getVotingConfig().getVotingCutoff())
+                        && dto.getDates() != null && dto.getDates().size() == 2));
     }
 
     @Test
@@ -270,6 +283,36 @@ class EventControllerTest {
                         .content("{\"title\":\"   \"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string("A title is required"));
+    }
+
+    @Test
+    void getByIdSerializesDatesAndConfirmedDateId() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        GetEventDTO scheduled = event(42, "Games night");
+        scheduled.setStatus("CONFIRMED");
+        scheduled.setConfirmedDateId(11);
+        scheduled.setDates(List.of(date(11, LocalDate.of(2027, 1, 11))));
+        when(eventService.get(7, 42)).thenReturn(scheduled);
+
+        mockMvc.perform(get("/api/groups/MyGroup/events/42")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(11))
+                .andExpect(jsonPath("$.defaultDateId").value(nullValue()))
+                .andExpect(jsonPath("$.dates[0].id").value(11))
+                .andExpect(jsonPath("$.dates[0].date").value("2027-01-11"))
+                .andExpect(jsonPath("$.dates[0].addedByName").value("Alice"))
+                .andExpect(jsonPath("$.dates[0].votes").isEmpty());
+    }
+
+    private GetEventDateDTO date(int id, LocalDate date) {
+        GetEventDateDTO dto = new GetEventDateDTO();
+        dto.setId(id);
+        dto.setDate(date);
+        dto.setAddedByName("Alice");
+        dto.setVotes(List.of());
+        return dto;
     }
 
     private GetEventDTO event(int id, String title) {

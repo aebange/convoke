@@ -19,6 +19,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -123,8 +124,10 @@ class EventsApiLocalPostgresTest {
 
         MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
                         + "\"location\":\"  The Blue Door  \",\"allDay\":false,"
+                        + "\"dates\":[\"" + dateInDays(5) + "\"],"
                         + "\"startTime\":\"19:30\",\"endTime\":\"22:00\"}")
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.location").value("The Blue Door"))
                 .andExpect(jsonPath("$.allDay").value(false))
                 .andExpect(jsonPath("$.startTime").value("19:30:00"))
@@ -182,7 +185,8 @@ class EventsApiLocalPostgresTest {
         String token = tokenFor(group.groupId(), group.groupName());
 
         MvcResult created = postEvent(group, alice, "{\"title\":\"Doors open\","
-                        + "\"allDay\":false,\"startTime\":\"19:00\"}")
+                        + "\"allDay\":false,\"dates\":[\"" + dateInDays(5) + "\"],"
+                        + "\"startTime\":\"19:00\"}")
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.allDay").value(false))
                 .andExpect(jsonPath("$.startTime").value("19:00:00"))
@@ -203,15 +207,19 @@ class EventsApiLocalPostgresTest {
         GroupFixture group = createGroup("Alice");
         Member alice = group.members().get(0);
 
-        postEvent(group, alice, "{\"title\":\"All day with times\","
+        postEvent(group, alice, "{\"title\":\"All day with times\",\"dates\":[\""
+                        + dateInDays(5) + "\"],"
                 + "\"allDay\":true,\"startTime\":\"10:00\"}")
                 .andExpect(status().isBadRequest());
-        postEvent(group, alice, "{\"title\":\"Timed without start\",\"allDay\":false}")
+        postEvent(group, alice, "{\"title\":\"Timed without start\",\"allDay\":false,"
+                + "\"dates\":[\"" + dateInDays(5) + "\"]}")
                 .andExpect(status().isBadRequest());
         postEvent(group, alice, "{\"title\":\"End before start\",\"allDay\":false,"
+                + "\"dates\":[\"" + dateInDays(5) + "\"],"
                 + "\"startTime\":\"20:00\",\"endTime\":\"19:00\"}")
                 .andExpect(status().isBadRequest());
         postEvent(group, alice, "{\"title\":\"End equals start\",\"allDay\":false,"
+                + "\"dates\":[\"" + dateInDays(5) + "\"],"
                 + "\"startTime\":\"20:00\",\"endTime\":\"20:00\"}")
                 .andExpect(status().isBadRequest());
 
@@ -242,7 +250,8 @@ class EventsApiLocalPostgresTest {
         String token = tokenFor(group.groupId(), group.groupName());
 
         createEventFromJson(group, alice, "{\"title\":\"Games night\",\"location\":\"The Blue Door\","
-                + "\"allDay\":false,\"startTime\":\"18:00\",\"endTime\":\"20:00\"}");
+                + "\"allDay\":false,\"dates\":[\"" + dateInDays(5) + "\"],"
+                + "\"startTime\":\"18:00\",\"endTime\":\"20:00\"}");
         createEventFromJson(group, alice, "{\"title\":\"All day picnic\",\"location\":\"The park\"}");
 
         mockMvc.perform(get("/api/groups/{name}/events", group.groupName())
@@ -370,6 +379,7 @@ class EventsApiLocalPostgresTest {
         String cutoff = futureCutoff();
 
         MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
                         + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\"}}")
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.votingConfig.votingCutoff").value(cutoff))
@@ -397,6 +407,7 @@ class EventsApiLocalPostgresTest {
         String cutoff = futureCutoff();
 
         MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
                         + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
                         + "\"responseOptions\":[\" Yes \",\"Maybe\",\" No \"],"
                         + "\"resolutionMode\":\"MANUAL\",\"membersCanAddDates\":false}}")
@@ -432,9 +443,13 @@ class EventsApiLocalPostgresTest {
         GroupFixture group = createGroup("Alice");
         Member alice = group.members().get(0);
 
-        postEvent(group, alice, "{\"title\":\"Games night\",\"votingConfig\":{}}")
+        postEvent(group, alice, "{\"title\":\"Games night\",\"dates\":[\""
+                        + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
+                        + "\"votingConfig\":{}}")
                 .andExpect(status().isBadRequest());
-        postEvent(group, alice, "{\"title\":\"Games night\",\"votingConfig\":{"
+        postEvent(group, alice, "{\"title\":\"Games night\",\"dates\":[\""
+                        + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
+                        + "\"votingConfig\":{"
                         + "\"resolutionMode\":\"MANUAL\",\"membersCanAddDates\":false}}")
                 .andExpect(status().isBadRequest());
 
@@ -450,10 +465,14 @@ class EventsApiLocalPostgresTest {
                 .truncatedTo(ChronoUnit.SECONDS).toString();
         String present = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
 
-        postEvent(group, alice, "{\"title\":\"Past cutoff\",\"votingConfig\":{"
+        postEvent(group, alice, "{\"title\":\"Past cutoff\",\"dates\":[\""
+                        + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
+                        + "\"votingConfig\":{"
                         + "\"votingCutoff\":\"" + past + "\"}}")
                 .andExpect(status().isBadRequest());
-        postEvent(group, alice, "{\"title\":\"Present cutoff\",\"votingConfig\":{"
+        postEvent(group, alice, "{\"title\":\"Present cutoff\",\"dates\":[\""
+                        + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
+                        + "\"votingConfig\":{"
                         + "\"votingCutoff\":\"" + present + "\"}}")
                 .andExpect(status().isBadRequest());
 
@@ -491,7 +510,9 @@ class EventsApiLocalPostgresTest {
         GroupFixture group = createGroup("Alice");
         Member alice = group.members().get(0);
 
-        postEvent(group, alice, "{\"title\":\"Games night\",\"votingConfig\":{"
+        postEvent(group, alice, "{\"title\":\"Games night\",\"dates\":[\""
+                        + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
+                        + "\"votingConfig\":{"
                         + "\"votingCutoff\":\"" + futureCutoff() + "\","
                         + "\"responseOptions\":" + responseOptionsJson + "}}")
                 .andExpect(status().isBadRequest());
@@ -505,7 +526,9 @@ class EventsApiLocalPostgresTest {
         GroupFixture group = createGroup("Alice");
         Member alice = group.members().get(0);
 
-        postEvent(group, alice, "{\"title\":\"Games night\",\"votingConfig\":{"
+        postEvent(group, alice, "{\"title\":\"Games night\",\"dates\":[\""
+                        + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
+                        + "\"votingConfig\":{"
                         + "\"votingCutoff\":\"" + futureCutoff() + "\","
                         + "\"resolutionMode\":\"MAJORITY\"}}")
                 .andExpect(status().isBadRequest());
@@ -522,6 +545,7 @@ class EventsApiLocalPostgresTest {
         String tokenA = tokenFor(groupA.groupId(), groupA.groupName());
 
         int eventInB = createEventFromJson(groupB, bob, "{\"title\":\"Secret party\","
+                + "\"dates\":[\"" + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
                 + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\"}}");
 
         mockMvc.perform(get("/api/groups/{name}/events", groupA.groupName())
@@ -541,7 +565,8 @@ class EventsApiLocalPostgresTest {
         Member bob = group.members().get(1);
         String token = tokenFor(group.groupId(), group.groupName());
 
-        createEvent(group, bob, "Games night");
+        createEventFromJson(group, bob, "{\"title\":\"Games night\",\"dates\":[\""
+                + dateInDays(5) + "\"]}");
 
         mockMvc.perform(get("/api/groups/{name}/history", group.groupName())
                         .header("Authorization", "Bearer " + token))
@@ -550,6 +575,238 @@ class EventsApiLocalPostgresTest {
                 .andExpect(jsonPath("$[0].action").value("EVENT_CREATED"))
                 .andExpect(jsonPath("$[0].actorName").value(bob.name()))
                 .andExpect(jsonPath("$[0].details").value("Games night"));
+    }
+
+
+    @Test
+    void createsSingleDateEventAsConfirmedWithoutVotingConfig() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+        String date = dateInDays(10);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"allDay\":false,\"dates\":[\"" + date + "\"],"
+                        + "\"startTime\":\"19:30\",\"endTime\":\"22:00\"}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.votingConfig").value(nullValue()))
+                .andExpect(jsonPath("$.defaultDateId").value(nullValue()))
+                .andExpect(jsonPath("$.confirmedDateId").isNumber())
+                .andExpect(jsonPath("$.dates", hasSize(1)))
+                .andExpect(jsonPath("$.dates[0].date").value(date))
+                .andExpect(jsonPath("$.dates[0].addedByName").value(alice.name()))
+                .andExpect(jsonPath("$.dates[0].votes", hasSize(0)))
+                .andReturn();
+
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        int confirmedDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.confirmedDateId");
+
+        assertThat(voteOptionCount(group.groupId())).isZero();
+        assertThat(dateConfirmation(group.groupId(), eventId)).isEqualTo(confirmedDateId);
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(confirmedDateId))
+                .andExpect(jsonPath("$.dates[0].date").value(date));
+    }
+
+    @Test
+    void rejectsStartAndEndTimesWithoutCandidateDate() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+
+        postEvent(group, alice, "{\"title\":\"Timed only\",\"allDay\":false,"
+                        + "\"startTime\":\"19:30\",\"endTime\":\"22:00\"}")
+                .andExpect(status().isBadRequest());
+
+        assertThat(eventCount(group.groupId())).isZero();
+    }
+
+    @Test
+    void createsVotingEventWithDatesAndDefaultDateIsEarliestWhenOmitted() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+        String cutoff = futureCutoff();
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+        String third = dateInDays(7);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + third + "\",\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\"}}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PROPOSED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(nullValue()))
+                .andExpect(jsonPath("$.defaultDateId").isNumber())
+                .andExpect(jsonPath("$.dates", hasSize(3)))
+                .andExpect(jsonPath("$.dates[*].date", contains(first, second, third)))
+                .andExpect(jsonPath("$.dates[0].addedByName").value(alice.name()))
+                .andReturn();
+
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        int defaultDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.defaultDateId");
+        int firstDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[0].id");
+
+        assertThat(defaultDateId).isEqualTo(firstDateId);
+        assertThat(activeDateMemberIds(group.groupId(), eventId))
+                .containsExactly(alice.id(), alice.id(), alice.id());
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.defaultDateId").value(defaultDateId))
+                .andExpect(jsonPath("$.dates", hasSize(3)))
+                .andExpect(jsonPath("$.dates[0].date").value(first))
+                .andExpect(jsonPath("$.dates[0].votes", hasSize(0)));
+
+        mockMvc.perform(get("/api/groups/{name}/events", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].dates", hasSize(3)))
+                .andExpect(jsonPath("$[0].dates[0].date").value(first))
+                .andExpect(jsonPath("$[0].defaultDateId").value(defaultDateId));
+
+        assertThat(bob.id()).isNotEqualTo(alice.id());
+    }
+
+    @Test
+    void storesProposerChosenDefaultDate() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String first = dateInDays(5);
+        String second = dateInDays(8);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"defaultDate\":\"" + second + "\","
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\"}}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.defaultDateId").isNumber())
+                .andReturn();
+
+        int defaultDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.defaultDateId");
+        int secondDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[1].id");
+        assertThat(defaultDateId).isEqualTo(secondDateId);
+    }
+
+    @Test
+    void acceptsCustomVoteOptionAndCanStoreAVoteForIt() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\","
+                        + "\"responseOptions\":[\"In\",\"Out\"]}}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.votingConfig.responseOptions", contains("In", "Out")))
+                .andReturn();
+
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        int firstDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[0].id");
+        Integer optionId = namedParameterJdbcTemplate.queryForObject("""
+                        SELECT id
+                        FROM event_vote_options
+                        WHERE event_id = :eventId
+                          AND label = 'In'
+                        """,
+                new MapSqlParameterSource("eventId", eventId),
+                Integer.class);
+        assertThat(optionId).isNotNull();
+
+        namedParameterJdbcTemplate.update("""
+                        INSERT INTO event_date_votes (event_date_id, member_id, option_id)
+                        VALUES (:eventDateId, :memberId, :optionId)
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventDateId", firstDateId)
+                        .addValue("memberId", bob.id())
+                        .addValue("optionId", optionId));
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dates[0].votes", hasSize(1)))
+                .andExpect(jsonPath("$.dates[0].votes[0].memberId").value(bob.id()))
+                .andExpect(jsonPath("$.dates[0].votes[0].memberName").value(bob.name()))
+                .andExpect(jsonPath("$.dates[0].votes[0].optionId").value(optionId));
+    }
+
+    @Test
+    void rejectsMoreThanOneDateWithoutVotingConfig() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+
+        postEvent(group, alice, "{\"title\":\"Games night\",\"dates\":[\""
+                        + dateInDays(5) + "\",\"" + dateInDays(6) + "\"]}")
+                .andExpect(status().isBadRequest());
+
+        assertThat(eventCount(group.groupId())).isZero();
+    }
+
+    @Test
+    void rejectsVotingConfigWithZeroOrOneDate() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+
+        postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\"}}")
+                .andExpect(status().isBadRequest());
+        postEvent(group, alice, "{\"title\":\"Games night\",\"dates\":[\""
+                        + dateInDays(5) + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\"}}")
+                .andExpect(status().isBadRequest());
+
+        assertThat(eventCount(group.groupId())).isZero();
+    }
+
+    private int dateConfirmation(int groupId, int eventId) {
+        Integer confirmedDateId = namedParameterJdbcTemplate.queryForObject("""
+                        SELECT confirmed_date_id
+                        FROM events
+                        WHERE id = :eventId
+                          AND group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId),
+                Integer.class);
+        return confirmedDateId != null ? confirmedDateId : 0;
+    }
+
+    private List<Integer> activeDateMemberIds(int groupId, int eventId) {
+        List<Integer> memberIds = namedParameterJdbcTemplate.queryForList("""
+                        SELECT d.added_by_member_id
+                        FROM event_dates d
+                        JOIN events e ON e.id = d.event_id
+                        WHERE d.event_id = :eventId
+                          AND e.group_id = :groupId
+                        ORDER BY d.proposed_date ASC
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId),
+                Integer.class);
+        return memberIds;
+    }
+
+    private static String dateInDays(int days) {
+        return LocalDate.now().plusDays(days).toString();
     }
 
     private int createEvent(GroupFixture group, Member actor, String title) throws Exception {
