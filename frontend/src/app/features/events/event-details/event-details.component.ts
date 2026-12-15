@@ -5,8 +5,8 @@ import {BehaviorSubject, combineLatest, Observable, of} from 'rxjs';
 import {catchError, map, startWith, switchMap} from 'rxjs/operators';
 import {AuthService} from '../../../services/auth.service';
 import {EventsService} from '../../../services/events.service';
-import {EventStatus, EventSummary} from '../../../models/events/event.models';
-import {formatEventTime} from '../../../utilities/event-time';
+import {EventStatus, EventSummary, ResolutionMode} from '../../../models/events/event.models';
+import {formatEventTime, formatVotingCutoff} from '../../../utilities/event-time';
 
 interface EventDetailsState {
   event: EventSummary | null;
@@ -49,6 +49,14 @@ export class EventDetailsComponent {
 
   public eventTimeLabel(event: EventSummary): string {
     return formatEventTime(event);
+  }
+
+  public votingCutoffLabel(event: EventSummary): string {
+    return event.votingConfig ? formatVotingCutoff(event.votingConfig.votingCutoff) : '';
+  }
+
+  public resolutionModeLabel(mode: ResolutionMode): string {
+    return mode === 'MANUAL' ? 'Manual' : 'Automatic';
   }
 
   public statusClass(status: EventStatus): string {

@@ -8,6 +8,7 @@ import {EventDetailsComponent} from './event-details.component';
 import {EventsService} from '../../../services/events.service';
 import {AuthService} from '../../../services/auth.service';
 import {EventSummary} from '../../../models/events/event.models';
+import {formatVotingCutoff} from '../../../utilities/event-time';
 
 @Component({template: ''})
 class StubComponent {
@@ -118,6 +119,66 @@ describe('EventDetailsComponent', () => {
     const location = byTestId(harness, 'event-details-location');
     expect(location?.textContent).toContain('<img src=x onerror=alert(1)>');
     expect(location?.querySelector('img')).toBeNull();
+  });
+
+  it('shows the voting cutoff, options, resolution and add-dates setting', async () => {
+    const cutoff = '2026-12-20T18:00:00Z';
+    const harness = await render(of(event({
+      votingConfig: {
+        votingCutoff: cutoff,
+        responseOptions: ['Yes', 'Maybe', 'No'],
+        resolutionMode: 'MANUAL',
+        membersCanAddDates: false
+      }
+    })));
+
+    expect(byTestId(harness, 'event-details-voting')).not.toBeNull();
+    const cutoffLabel = byTestId(harness, 'event-details-voting-cutoff')?.textContent ?? '';
+    expect(cutoffLabel).toContain(formatVotingCutoff(cutoff));
+    expect(cutoffLabel).toContain('2026');
+
+    const options = Array.from(
+      (harness.routeNativeElement as HTMLElement)
+        .querySelectorAll('[data-testid^="event-details-voting-option-"]')
+    ).map(element => element.textContent?.trim());
+    expect(options).toEqual(['Yes', 'Maybe', 'No']);
+    expect(byTestId(harness, 'event-details-voting-resolution')?.textContent).toContain('Manual');
+    expect(byTestId(harness, 'event-details-voting-members-can-add')?.textContent).toContain('No');
+  });
+
+  it('shows automatic resolution and members can add dates by default', async () => {
+    const harness = await render(of(event({
+      votingConfig: {
+        votingCutoff: '2026-12-20T18:00:00Z',
+        responseOptions: ['Yes', 'No'],
+        resolutionMode: 'AUTOMATIC',
+        membersCanAddDates: true
+      }
+    })));
+
+    expect(byTestId(harness, 'event-details-voting-resolution')?.textContent).toContain('Automatic');
+    expect(byTestId(harness, 'event-details-voting-members-can-add')?.textContent).toContain('Yes');
+  });
+
+  it('renders a malicious voting option label as text', async () => {
+    const harness = await render(of(event({
+      votingConfig: {
+        votingCutoff: '2026-12-20T18:00:00Z',
+        responseOptions: ['Yes', '<script>alert(1)</script>'],
+        resolutionMode: 'AUTOMATIC',
+        membersCanAddDates: true
+      }
+    })));
+
+    const options = byTestId(harness, 'event-details-voting-options');
+    expect(options?.textContent).toContain('<script>alert(1)</script>');
+    expect(options?.querySelector('script')).toBeNull();
+  });
+
+  it('shows no voting section when the event has no voting config', async () => {
+    const harness = await render(of(event({votingConfig: null})));
+
+    expect(byTestId(harness, 'event-details-voting')).toBeNull();
   });
 
   it('shows the not-found message for a 404', async () => {

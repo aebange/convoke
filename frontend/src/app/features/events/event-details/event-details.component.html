@@ -72,6 +72,41 @@
           </dd>
         </div>
       </dl>
+
+      <section *ngIf="event.votingConfig as votingConfig" data-testid="event-details-voting"
+               class="flex flex-col gap-3 border-t border-border-primary pt-3 text-sm">
+        <h2 class="text-lg font-semibold">Voting</h2>
+        <dl class="flex flex-wrap gap-x-8 gap-y-2">
+          <div class="flex flex-col">
+            <dt class="text-gray-500">Voting cutoff</dt>
+            <dd data-testid="event-details-voting-cutoff" class="font-semibold">
+              {{ votingCutoffLabel(event) }}
+            </dd>
+          </div>
+          <div class="flex flex-col">
+            <dt class="text-gray-500">Resolution</dt>
+            <dd data-testid="event-details-voting-resolution" class="font-semibold">
+              {{ resolutionModeLabel(votingConfig.resolutionMode) }}
+            </dd>
+          </div>
+          <div class="flex flex-col">
+            <dt class="text-gray-500">Members can add dates</dt>
+            <dd data-testid="event-details-voting-members-can-add" class="font-semibold">
+              {{ votingConfig.membersCanAddDates ? 'Yes' : 'No' }}
+            </dd>
+          </div>
+        </dl>
+        <div class="flex flex-col gap-1">
+          <span class="text-gray-500">Response options</span>
+          <ul data-testid="event-details-voting-options" class="flex flex-wrap gap-2">
+            <li *ngFor="let option of votingConfig.responseOptions; let i = index"
+                [attr.data-testid]="'event-details-voting-option-' + i"
+                class="rounded-full bg-primary-50 px-3 py-1 text-xxs font-bold uppercase tracking-wider text-primary">
+              {{ option }}
+            </li>
+          </ul>
+        </div>
+      </section>
     </article>
   </ng-container>
 </div>
