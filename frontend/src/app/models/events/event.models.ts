@@ -1,5 +1,14 @@
 export type EventStatus = 'PROPOSED' | 'CONFIRMED';
 
+export type ResolutionMode = 'AUTOMATIC' | 'MANUAL';
+
+export interface VotingConfig {
+  votingCutoff: string;
+  responseOptions: string[];
+  resolutionMode: ResolutionMode;
+  membersCanAddDates: boolean;
+}
+
 export interface EventSummary {
   id: number;
   title: string;
@@ -12,6 +21,7 @@ export interface EventSummary {
   createdById: number;
   createdByName: string;
   createdAt: string;
+  votingConfig: VotingConfig | null;
 }
 
 export interface CreateEventRequest {
@@ -21,4 +31,5 @@ export interface CreateEventRequest {
   allDay?: boolean;
   startTime?: string | null;
   endTime?: string | null;
+  votingConfig?: VotingConfig;
 }

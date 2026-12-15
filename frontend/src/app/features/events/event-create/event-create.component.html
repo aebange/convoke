@@ -68,6 +68,80 @@
       </label>
     </div>
 
+    <div class="flex flex-col gap-3 border-t border-border-primary pt-3">
+      <label class="flex items-center gap-2">
+        <input formControlName="hasVoting" type="checkbox" data-testid="event-create-voting-enabled"
+               (change)="onVotingChange($event)" class="h-4 w-4"/>
+        <span class="text-sm font-semibold">Let members vote on several dates</span>
+      </label>
+
+      <div *ngIf="hasVotingControl.value" formGroupName="votingConfig" data-testid="event-create-voting-section"
+           class="flex flex-col gap-4">
+        <label class="flex flex-col gap-1">
+          <span class="text-sm font-semibold">Voting cutoff <span class="font-normal text-gray-500">(required)</span></span>
+          <input formControlName="votingCutoff" type="datetime-local" data-testid="event-create-voting-cutoff"
+                 class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+          <span *ngIf="cutoffErrorMessage() as cutoffError"
+                data-testid="event-create-voting-cutoff-error" class="text-sm text-red-600">
+            {{ cutoffError }}
+          </span>
+        </label>
+
+        <div class="flex flex-col gap-2" formArrayName="responseOptions" data-testid="event-create-voting-options">
+          <span class="text-sm font-semibold">
+            Response options <span class="font-normal text-gray-500">(2 to 6, required)</span>
+          </span>
+          <div *ngFor="let option of responseOptionsArray.controls; let i = index" class="flex flex-col gap-1">
+            <div class="flex items-center gap-2">
+              <input [formControlName]="i" type="text" [attr.data-testid]="'event-create-voting-option-' + i"
+                     [placeholder]="'Option ' + (i + 1)" autocomplete="off"
+                     class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+              <button type="button" (click)="removeOption(i)"
+                      [attr.data-testid]="'event-create-voting-remove-option-' + i"
+                      [attr.aria-label]="'Remove option ' + (i + 1)"
+                      class="rounded-lg border border-primary px-3 py-2 text-sm font-semibold text-primary">
+                Remove
+              </button>
+            </div>
+            <span *ngIf="optionErrorMessage(i) as optionError"
+                  [attr.data-testid]="'event-create-voting-option-error-' + i" class="text-sm text-red-600">
+              {{ optionError }}
+            </span>
+          </div>
+          <div>
+            <button type="button" (click)="addOption()" data-testid="event-create-voting-add-option"
+                    class="rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary">
+              Add option
+            </button>
+          </div>
+          <span *ngIf="optionsErrorMessage() as optionsError"
+                data-testid="event-create-voting-options-error" class="text-sm text-red-600">
+            {{ optionsError }}
+          </span>
+        </div>
+
+        <fieldset class="flex flex-col gap-1">
+          <legend class="text-sm font-semibold">Resolution</legend>
+          <label class="flex items-center gap-2">
+            <input type="radio" formControlName="resolutionMode" value="AUTOMATIC"
+                   data-testid="event-create-voting-resolution-automatic" class="h-4 w-4"/>
+            <span class="text-sm">Automatic</span>
+          </label>
+          <label class="flex items-center gap-2">
+            <input type="radio" formControlName="resolutionMode" value="MANUAL"
+                   data-testid="event-create-voting-resolution-manual" class="h-4 w-4"/>
+            <span class="text-sm">Manual</span>
+          </label>
+        </fieldset>
+
+        <label class="flex items-center gap-2">
+          <input formControlName="membersCanAddDates" type="checkbox"
+                 data-testid="event-create-voting-members-can-add" class="h-4 w-4"/>
+          <span class="text-sm font-semibold">Members can add dates</span>
+        </label>
+      </div>
+    </div>
+
     <div *ngIf="failed" data-testid="event-create-error"
          class="rounded-lg border border-red-600 bg-red-50 p-3 text-sm text-red-700">
       Unable to create the event. Check your connection and try again.

@@ -1,14 +1,17 @@
 import {Component} from '@angular/core';
-import {AbstractControl, FormBuilder, FormControl, FormGroup, ValidationErrors, Validators} from '@angular/forms';
+import {AbstractControl, FormArray, FormBuilder, FormControl, FormGroup, ValidationErrors, ValidatorFn, Validators} from '@angular/forms';
 import {Router} from '@angular/router';
 import {AuthService} from '../../../services/auth.service';
 import {EventsService} from '../../../services/events.service';
-import {EventSummary} from '../../../models/events/event.models';
+import {CreateEventRequest, EventSummary, ResolutionMode} from '../../../models/events/event.models';
 import {nonBlank} from '../../../utilities/validators';
 
 const TITLE_MAX_LENGTH = 200;
 const DESCRIPTION_MAX_LENGTH = 2000;
 const LOCATION_MAX_LENGTH = 200;
+const MIN_VOTE_OPTIONS = 2;
+const MAX_VOTE_OPTIONS = 6;
+const MAX_VOTE_OPTION_LENGTH = 40;
 
 function timeShapeValidator(group: AbstractControl): ValidationErrors | null {
   const allDay = group.get('allDay')?.value === true;
@@ -26,6 +29,46 @@ function timeShapeValidator(group: AbstractControl): ValidationErrors | null {
     return {endTimeNotAfterStart: true};
   }
   return null;
+}
+
+function cutoffInFutureValidator(control: AbstractControl): ValidationErrors | null {
+  const value = typeof control.value === 'string' ? control.value : '';
+  if (value.length === 0) {
+    return null;
+  }
+  const cutoff = new Date(value).getTime();
+  if (Number.isNaN(cutoff)) {
+    return {cutoffNotInFuture: true};
+  }
+  return cutoff > Date.now() ? null : {cutoffNotInFuture: true};
+}
+
+function trimmedMaxLength(max: number): ValidatorFn {
+  return (control: AbstractControl): ValidationErrors | null => {
+    const value = typeof control.value === 'string' ? control.value.trim() : '';
+    return value.length > max
+      ? {maxlength: {requiredLength: max, actualLength: value.length}}
+      : null;
+  };
+}
+
+function responseOptionsValidator(array: AbstractControl): ValidationErrors | null {
+  const values = (array as FormArray).controls
+    .map(control => typeof control.value === 'string' ? control.value.trim() : '');
+  const errors: ValidationErrors = {};
+
+  if (values.length < MIN_VOTE_OPTIONS) {
+    errors['minOptions'] = true;
+  } else if (values.length > MAX_VOTE_OPTIONS) {
+    errors['maxOptions'] = true;
+  }
+
+  const normalized = values.filter(value => value.length > 0).map(value => value.toLowerCase());
+  if (new Set(normalized).size !== normalized.length) {
+    errors['duplicateOptions'] = true;
+  }
+
+  return Object.keys(errors).length > 0 ? errors : null;
 }
 
 @Component({
@@ -55,8 +98,20 @@ export class EventCreateComponent {
       location: ['', [Validators.maxLength(LOCATION_MAX_LENGTH)]],
       allDay: [true],
       startTime: [{value: '', disabled: true}],
-      endTime: [{value: '', disabled: true}]
+      endTime: [{value: '', disabled: true}],
+      hasVoting: [false],
+      votingConfig: this.formBuilder.group({
+        votingCutoff: ['', [Validators.required, cutoffInFutureValidator]],
+        responseOptions: this.formBuilder.array(
+          [this.createOptionControl('Yes'), this.createOptionControl('No')],
+          responseOptionsValidator
+        ),
+        resolutionMode: ['AUTOMATIC'],
+        membersCanAddDates: [true]
+      })
     }, {validators: timeShapeValidator});
+
+    this.votingConfigGroup.disable();
   }
 
   public get titleControl(): FormControl {
@@ -83,6 +138,30 @@ export class EventCreateComponent {
     return this.form.get('endTime') as FormControl;
   }
 
+  public get hasVotingControl(): FormControl {
+    return this.form.get('hasVoting') as FormControl;
+  }
+
+  public get votingConfigGroup(): FormGroup {
+    return this.form.get('votingConfig') as FormGroup;
+  }
+
+  public get votingCutoffControl(): FormControl {
+    return this.votingConfigGroup.get('votingCutoff') as FormControl;
+  }
+
+  public get responseOptionsArray(): FormArray {
+    return this.votingConfigGroup.get('responseOptions') as FormArray;
+  }
+
+  public get resolutionModeControl(): FormControl {
+    return this.votingConfigGroup.get('resolutionMode') as FormControl;
+  }
+
+  public get membersCanAddDatesControl(): FormControl {
+    return this.votingConfigGroup.get('membersCanAddDates') as FormControl;
+  }
+
   public get descriptionLength(): number {
     const value = this.descriptionControl.value;
     return typeof value === 'string' ? value.length : 0;
@@ -92,6 +171,50 @@ export class EventCreateComponent {
     return this.titleControl.hasError('maxlength')
       ? `The title must be ${TITLE_MAX_LENGTH} characters or fewer.`
       : 'A title is required.';
+  }
+
+  public cutoffErrorMessage(): string | null {
+    if (!this.votingCutoffControl.touched) {
+      return null;
+    }
+    if (this.votingCutoffControl.hasError('required')) {
+      return 'A voting cutoff is required.';
+    }
+    if (this.votingCutoffControl.hasError('cutoffNotInFuture')) {
+      return 'The voting cutoff must be in the future.';
+    }
+    return null;
+  }
+
+  public optionErrorMessage(index: number): string | null {
+    const control = this.responseOptionsArray.at(index);
+    if (!control || !control.touched) {
+      return null;
+    }
+    if (control.hasError('required')) {
+      return 'A response option is required.';
+    }
+    if (control.hasError('blank')) {
+      return 'Response options cannot be blank.';
+    }
+    if (control.hasError('maxlength')) {
+      return `Each response option must be ${MAX_VOTE_OPTION_LENGTH} characters or fewer.`;
+    }
+    return null;
+  }
+
+  public optionsErrorMessage(): string | null {
+    if (!this.responseOptionsArray.touched) {
+      return null;
+    }
+    if (this.responseOptionsArray.hasError('minOptions')
+      || this.responseOptionsArray.hasError('maxOptions')) {
+      return `Choose between ${MIN_VOTE_OPTIONS} and ${MAX_VOTE_OPTIONS} response options.`;
+    }
+    if (this.responseOptionsArray.hasError('duplicateOptions')) {
+      return 'Response options must be unique ignoring case.';
+    }
+    return null;
   }
 
   public onAllDayChange(event: Event): void {
@@ -110,12 +233,41 @@ export class EventCreateComponent {
     this.form.updateValueAndValidity();
   }
 
+  public onVotingChange(event: Event): void {
+    const enabled = (event.target as HTMLInputElement).checked;
+
+    if (enabled) {
+      this.votingConfigGroup.enable();
+    } else {
+      this.votingConfigGroup.disable();
+    }
+
+    this.form.updateValueAndValidity();
+  }
+
+  public addOption(): void {
+    this.responseOptionsArray.push(this.createOptionControl(''));
+    this.responseOptionsArray.markAsTouched();
+    this.updateVotingValidity();
+  }
+
+  public removeOption(index: number): void {
+    if (index < 0 || index >= this.responseOptionsArray.length) {
+      return;
+    }
+    this.responseOptionsArray.removeAt(index);
+    this.responseOptionsArray.markAsTouched();
+    this.updateVotingValidity();
+  }
+
   public submit(): void {
     this.failed = false;
 
     if (this.submitting) {
       return;
     }
+
+    this.updateVotingValidity();
 
     if (this.form.invalid) {
       this.form.markAllAsTouched();
@@ -145,8 +297,20 @@ export class EventCreateComponent {
     const startTime = allDay ? null : (this.startTimeControl.value as string) || null;
     const endTime = allDay ? null : (this.endTimeControl.value as string) || null;
 
+    const request: CreateEventRequest = {title, description, location, allDay, startTime, endTime};
+    if (this.hasVotingControl.value === true) {
+      const cutoffInput = this.votingCutoffControl.value as string;
+      request.votingConfig = {
+        votingCutoff: new Date(cutoffInput).toISOString(),
+        responseOptions: this.responseOptionsArray.controls.map(control =>
+          typeof control.value === 'string' ? control.value.trim() : ''),
+        resolutionMode: this.resolutionModeControl.value as ResolutionMode,
+        membersCanAddDates: this.membersCanAddDatesControl.value === true
+      };
+    }
+
     this.submitting = true;
-    this.eventsService.create(groupName, {title, description, location, allDay, startTime, endTime}).subscribe({
+    this.eventsService.create(groupName, request).subscribe({
       next: (created: EventSummary) => {
         this.submitting = false;
         this.router.navigate(['/page', this.groupId, 'events', created.id]);
@@ -156,5 +320,22 @@ export class EventCreateComponent {
         this.failed = true;
       }
     });
+  }
+
+  private createOptionControl(value: string): FormControl {
+    return this.formBuilder.control(value, [
+      Validators.required,
+      nonBlank(),
+      trimmedMaxLength(MAX_VOTE_OPTION_LENGTH)
+    ]);
+  }
+
+  private updateVotingValidity(): void {
+    if (this.hasVotingControl.value !== true) {
+      return;
+    }
+    this.votingCutoffControl.updateValueAndValidity({emitEvent: false});
+    this.responseOptionsArray.updateValueAndValidity({emitEvent: false});
+    this.form.updateValueAndValidity({emitEvent: false});
   }
 }

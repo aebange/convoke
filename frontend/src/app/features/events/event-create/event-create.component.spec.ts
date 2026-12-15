@@ -8,7 +8,7 @@ import {of, Subject, throwError} from 'rxjs';
 import {EventCreateComponent} from './event-create.component';
 import {EventsService} from '../../../services/events.service';
 import {AuthService} from '../../../services/auth.service';
-import {EventSummary} from '../../../models/events/event.models';
+import {CreateEventRequest, EventSummary} from '../../../models/events/event.models';
 
 describe('EventCreateComponent', () => {
   let fixture: ComponentFixture<EventCreateComponent>;
@@ -27,6 +27,7 @@ describe('EventCreateComponent', () => {
     createdById: 5,
     createdByName: 'Alice',
     createdAt: '2026-12-13T18:30:00',
+    votingConfig: null,
     ...overrides
   });
 
@@ -69,10 +70,39 @@ describe('EventCreateComponent', () => {
   }
 
   function setAllDay(checked: boolean): void {
-    const checkbox = byTestId('event-create-all-day') as HTMLInputElement;
+    setChecked('event-create-all-day', checked);
+  }
+
+  function setChecked(testId: string, checked: boolean): void {
+    const checkbox = byTestId(testId) as HTMLInputElement;
     checkbox.checked = checked;
     checkbox.dispatchEvent(new Event('change'));
     fixture.detectChanges();
+  }
+
+  function click(testId: string): void {
+    (byTestId(testId) as HTMLElement).click();
+    fixture.detectChanges();
+  }
+
+  function optionInputs(): HTMLInputElement[] {
+    return Array.from(
+      fixture.nativeElement.querySelectorAll('input[data-testid^="event-create-voting-option-"]')
+    ) as HTMLInputElement[];
+  }
+
+  function localDateTimeInput(date: Date): string {
+    const pad = (value: number): string => String(value).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+      + `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  function futureCutoffInput(): string {
+    return localDateTimeInput(new Date(Date.now() + 24 * 60 * 60 * 1000));
+  }
+
+  function pastCutoffInput(): string {
+    return localDateTimeInput(new Date(Date.now() - 60 * 60 * 1000));
   }
 
   it('blocks submit and shows an error when the title is empty', () => {
@@ -228,6 +258,233 @@ describe('EventCreateComponent', () => {
     expect((byTestId('event-create-title') as HTMLInputElement).value).toBe('Games night');
     expect((byTestId('event-create-description') as HTMLTextAreaElement).value).toBe('Bring snacks');
     expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('hides voting settings by default and sends no votingConfig', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+
+    expect(byTestId('event-create-voting-enabled')).not.toBeNull();
+    expect(byTestId('event-create-voting-cutoff')).toBeNull();
+    expect(byTestId('event-create-voting-options')).toBeNull();
+
+    typeInto('event-create-title', 'Games night');
+    submit();
+
+    expect(eventsService.create).toHaveBeenCalledWith('MyGroup', {
+      title: 'Games night',
+      description: null,
+      location: null,
+      allDay: true,
+      startTime: null,
+      endTime: null
+    });
+  });
+
+  it('shows voting settings with defaults when the toggle is on', () => {
+    configure();
+
+    expect(byTestId('event-create-voting-enabled')?.parentElement?.textContent)
+      .toContain('Let members vote on several dates');
+
+    setChecked('event-create-voting-enabled', true);
+
+    expect(byTestId('event-create-voting-cutoff')).not.toBeNull();
+    const options = optionInputs();
+    expect(options.length).toBe(2);
+    expect(options[0].value).toBe('Yes');
+    expect(options[1].value).toBe('No');
+    expect((byTestId('event-create-voting-resolution-automatic') as HTMLInputElement).checked).toBeTrue();
+    expect((byTestId('event-create-voting-resolution-manual') as HTMLInputElement).checked).toBeFalse();
+    expect((byTestId('event-create-voting-members-can-add') as HTMLInputElement).checked).toBeTrue();
+  });
+
+  it('blocks submit and shows an error when voting is on without a cutoff', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+
+    typeInto('event-create-title', 'Games night');
+    setChecked('event-create-voting-enabled', true);
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-voting-cutoff-error')?.textContent)
+      .toContain('A voting cutoff is required');
+  });
+
+  it('rejects a voting cutoff in the past', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+
+    typeInto('event-create-title', 'Games night');
+    setChecked('event-create-voting-enabled', true);
+    typeInto('event-create-voting-cutoff', pastCutoffInput());
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-voting-cutoff-error')?.textContent)
+      .toContain('The voting cutoff must be in the future');
+  });
+
+  it('sends voting defaults and the cutoff as an ISO instant', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+    const cutoffInput = futureCutoffInput();
+
+    typeInto('event-create-title', 'Games night');
+    setChecked('event-create-voting-enabled', true);
+    typeInto('event-create-voting-cutoff', cutoffInput);
+    submit();
+
+    expect(eventsService.create).toHaveBeenCalledWith('MyGroup', {
+      title: 'Games night',
+      description: null,
+      location: null,
+      allDay: true,
+      startTime: null,
+      endTime: null,
+      votingConfig: {
+        votingCutoff: new Date(cutoffInput).toISOString(),
+        responseOptions: ['Yes', 'No'],
+        resolutionMode: 'AUTOMATIC',
+        membersCanAddDates: true
+      }
+    });
+  });
+
+  it('sends Manual resolution when selected', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+    const cutoffInput = futureCutoffInput();
+
+    typeInto('event-create-title', 'Games night');
+    setChecked('event-create-voting-enabled', true);
+    typeInto('event-create-voting-cutoff', cutoffInput);
+    click('event-create-voting-resolution-manual');
+    submit();
+
+    const request = eventsService.create.calls.mostRecent().args[1] as CreateEventRequest;
+    expect(request.votingConfig?.resolutionMode).toBe('MANUAL');
+  });
+
+  it('sends membersCanAddDates false when unchecked', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+    const cutoffInput = futureCutoffInput();
+
+    typeInto('event-create-title', 'Games night');
+    setChecked('event-create-voting-enabled', true);
+    typeInto('event-create-voting-cutoff', cutoffInput);
+    setChecked('event-create-voting-members-can-add', false);
+    submit();
+
+    const request = eventsService.create.calls.mostRecent().args[1] as CreateEventRequest;
+    expect(request.votingConfig?.membersCanAddDates).toBeFalse();
+  });
+
+  it('trims response options before sending', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+
+    typeInto('event-create-title', 'Games night');
+    setChecked('event-create-voting-enabled', true);
+    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    typeInto('event-create-voting-option-0', '  Yes  ');
+    typeInto('event-create-voting-option-1', '  No  ');
+    submit();
+
+    const request = eventsService.create.calls.mostRecent().args[1] as CreateEventRequest;
+    expect(request.votingConfig?.responseOptions).toEqual(['Yes', 'No']);
+  });
+
+  it('rejects case-insensitive duplicate response options', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+
+    typeInto('event-create-title', 'Games night');
+    setChecked('event-create-voting-enabled', true);
+    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    typeInto('event-create-voting-option-1', ' yes ');
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-voting-options-error')?.textContent)
+      .toContain('unique ignoring case');
+  });
+
+  it('rejects blank response options', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+
+    typeInto('event-create-title', 'Games night');
+    setChecked('event-create-voting-enabled', true);
+    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    typeInto('event-create-voting-option-1', '   ');
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-voting-option-error-1')?.textContent)
+      .toContain('cannot be blank');
+  });
+
+  it('rejects fewer than 2 response options', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+
+    typeInto('event-create-title', 'Games night');
+    setChecked('event-create-voting-enabled', true);
+    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    click('event-create-voting-remove-option-1');
+    submit();
+
+    expect(optionInputs().length).toBe(1);
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-voting-options-error')?.textContent)
+      .toContain('between 2 and 6');
+  });
+
+  it('rejects more than 6 response options', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+
+    typeInto('event-create-title', 'Games night');
+    setChecked('event-create-voting-enabled', true);
+    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    for (let i = 0; i < 5; i++) {
+      click('event-create-voting-add-option');
+    }
+    expect(optionInputs().length).toBe(7);
+    for (let i = 0; i < 7; i++) {
+      typeInto(`event-create-voting-option-${i}`, `Option ${i + 1}`);
+    }
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-voting-options-error')?.textContent)
+      .toContain('between 2 and 6');
+  });
+
+  it('drops votingConfig when voting is toggled off again', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+
+    typeInto('event-create-title', 'Games night');
+    setChecked('event-create-voting-enabled', true);
+    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    setChecked('event-create-voting-enabled', false);
+
+    expect(byTestId('event-create-voting-cutoff')).toBeNull();
+
+    submit();
+
+    expect(eventsService.create).toHaveBeenCalledWith('MyGroup', {
+      title: 'Games night',
+      description: null,
+      location: null,
+      allDay: true,
+      startTime: null,
+      endTime: null
+    });
   });
 
   it('disables the submit button while the request is in flight', () => {
