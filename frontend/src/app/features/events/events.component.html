@@ -56,9 +56,10 @@
               <i class="fa-solid fa-location-dot" aria-hidden="true"></i>
               <span>{{ event.location }}</span>
             </span>
-            <span data-testid="event-time" class="flex items-center gap-1">
-              <i class="fa-regular fa-clock" aria-hidden="true"></i>
-              <span>{{ eventTimeLabel(event) }}</span>
+            <span *ngIf="scheduleLabel(event) as schedule" data-testid="event-schedule"
+                  class="flex items-center gap-1">
+              <i class="fa-regular fa-calendar" aria-hidden="true"></i>
+              <span>{{ schedule }}</span>
             </span>
             <span *ngIf="event.votingConfig" data-testid="event-voting-cutoff" class="flex items-center gap-1">
               <i class="fa-solid fa-hourglass-half" aria-hidden="true"></i>

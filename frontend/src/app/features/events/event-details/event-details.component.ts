@@ -2,14 +2,22 @@ import {Component} from '@angular/core';
 import {HttpErrorResponse} from '@angular/common/http';
 import {ActivatedRoute} from '@angular/router';
 import {BehaviorSubject, combineLatest, Observable, of} from 'rxjs';
-import {catchError, map, startWith, switchMap} from 'rxjs/operators';
+import {catchError, map, startWith, switchMap, take} from 'rxjs/operators';
 import {AuthService} from '../../../services/auth.service';
+import {AvailabilityService} from '../../../services/availability.service';
 import {EventsService} from '../../../services/events.service';
-import {EventStatus, EventSummary, ResolutionMode} from '../../../models/events/event.models';
-import {formatEventTime, formatVotingCutoff} from '../../../utilities/event-time';
+import {MemberSessionService} from '../../../services/member-session.service';
+import {AvailabilitySummary} from '../../../models/availability/availability.models';
+import {EventDate, EventStatus, EventSummary, ResolutionMode} from '../../../models/events/event.models';
+import {
+  findConfirmedDate,
+  formatEventDateAndTime,
+  formatVotingCutoff
+} from '../../../utilities/event-time';
 
 interface EventDetailsState {
   event: EventSummary | null;
+  availability: AvailabilitySummary | null;
   loading: boolean;
   failed: boolean;
   notFound: boolean;
@@ -24,15 +32,26 @@ export class EventDetailsComponent {
 
   public readonly state$: Observable<EventDetailsState>;
   public readonly groupId: number | null;
+
+  public newDate = '';
+  public voteError: string | null = null;
+  public addDateError: string | null = null;
+  public votingInFlight = false;
+  public addDateInFlight = false;
+
+  private readonly activeMemberId: number | null;
   private readonly reloadRequests$ = new BehaviorSubject<void>(undefined);
 
   public constructor(
     private route: ActivatedRoute,
     private eventsService: EventsService,
-    private authService: AuthService
+    private availabilityService: AvailabilityService,
+    private authService: AuthService,
+    private memberSessionService: MemberSessionService
   ) {
     const claims = this.authService.claims();
     this.groupId = claims && typeof claims.groupId === 'number' ? claims.groupId : null;
+    this.activeMemberId = this.memberSessionService.currentMember()?.id ?? null;
 
     this.state$ = combineLatest([this.route.paramMap, this.reloadRequests$]).pipe(
       switchMap(([params]) => this.requestEvent(params.get('eventId')))
@@ -45,10 +64,6 @@ export class EventDetailsComponent {
 
   public statusLabel(status: EventStatus): string {
     return status === 'CONFIRMED' ? 'Confirmed' : 'Proposed';
-  }
-
-  public eventTimeLabel(event: EventSummary): string {
-    return formatEventTime(event);
   }
 
   public votingCutoffLabel(event: EventSummary): string {
@@ -65,27 +80,184 @@ export class EventDetailsComponent {
       : 'rounded-full bg-primary-50 px-3 py-1 text-xxs font-bold uppercase tracking-wider text-primary';
   }
 
+  public showDatesSection(event: EventSummary): boolean {
+    if (event.status === 'CONFIRMED') {
+      return this.scheduledDateLabel(event).length > 0;
+    }
+    return event.dates.length > 0;
+  }
+
+  public scheduledDateLabel(event: EventSummary): string {
+    const date = findConfirmedDate(event);
+    return date ? formatEventDateAndTime(event, date.date) : '';
+  }
+
+  public candidateDateLabel(event: EventSummary, date: EventDate): string {
+    return formatEventDateAndTime(event, date.date);
+  }
+
+  public trackByDateId(_index: number, date: EventDate): number {
+    return date.id;
+  }
+
+  public optionIdAt(event: EventSummary, index: number): number | null {
+    const ids = event.votingConfig?.responseOptionIds;
+    if (!ids || index < 0 || index >= ids.length) {
+      return null;
+    }
+    return ids[index];
+  }
+
+  public votersForOption(date: EventDate, optionId: number | null): string[] {
+    if (optionId === null) {
+      return [];
+    }
+    return (date.votes ?? [])
+      .filter(vote => vote.optionId === optionId)
+      .map(vote => vote.memberName);
+  }
+
+  public isSelectedVote(date: EventDate, optionId: number | null): boolean {
+    if (optionId === null || this.activeMemberId === null) {
+      return false;
+    }
+    const vote = (date.votes ?? []).find(candidate => candidate.memberId === this.activeMemberId);
+    return vote !== undefined && vote.optionId === optionId;
+  }
+
+  public isVotingOpen(event: EventSummary): boolean {
+    if (!event.votingConfig) {
+      return false;
+    }
+    const cutoff = new Date(event.votingConfig.votingCutoff).getTime();
+    return !Number.isNaN(cutoff) && cutoff > Date.now();
+  }
+
+  public canVote(event: EventSummary): boolean {
+    return event.status === 'PROPOSED'
+      && event.votingConfig !== null
+      && this.isVotingOpen(event);
+  }
+
+  public showVotingClosed(event: EventSummary): boolean {
+    return event.status === 'PROPOSED'
+      && event.votingConfig !== null
+      && !this.isVotingOpen(event);
+  }
+
+  public canAddDate(event: EventSummary): boolean {
+    return event.status === 'PROPOSED'
+      && event.votingConfig !== null
+      && event.votingConfig.membersCanAddDates
+      && this.isVotingOpen(event);
+  }
+
+  public onNewDateChange(event: Event): void {
+    this.newDate = (event.target as HTMLInputElement).value;
+  }
+
+  public castVote(event: EventSummary, date: EventDate, optionId: number | null): void {
+    if (optionId === null || this.votingInFlight) {
+      return;
+    }
+    const groupName = this.authService.claims()?.groupName;
+    if (!groupName) {
+      return;
+    }
+
+    this.voteError = null;
+    this.votingInFlight = true;
+    this.eventsService.vote(groupName, event.id, date.id, optionId).pipe(take(1)).subscribe({
+      next: () => {
+        this.votingInFlight = false;
+        this.reloadRequests$.next();
+      },
+      error: (error: HttpErrorResponse) => {
+        this.votingInFlight = false;
+        this.voteError = this.errorMessage(error, 'Could not save your vote. Please try again.');
+      }
+    });
+  }
+
+  public addDate(event: EventSummary): void {
+    const date = this.newDate.trim();
+    if (date.length === 0 || this.addDateInFlight) {
+      return;
+    }
+    const groupName = this.authService.claims()?.groupName;
+    if (!groupName) {
+      return;
+    }
+
+    this.addDateError = null;
+    this.addDateInFlight = true;
+    this.eventsService.addDate(groupName, event.id, date).pipe(take(1)).subscribe({
+      next: () => {
+        this.addDateInFlight = false;
+        this.newDate = '';
+        this.reloadRequests$.next();
+      },
+      error: (error: HttpErrorResponse) => {
+        this.addDateInFlight = false;
+        this.addDateError = this.errorMessage(error, 'Could not add that date. Please try again.');
+      }
+    });
+  }
+
+  private errorMessage(error: HttpErrorResponse, fallback: string): string {
+    if (error.status < 500 && typeof error.error === 'string' && error.error.trim().length > 0) {
+      return error.error.trim();
+    }
+    if (error.status === 403) {
+      return 'You cannot add dates to this event.';
+    }
+    if (error.status === 409) {
+      return 'That action is not available right now.';
+    }
+    return fallback;
+  }
+
   private requestEvent(rawEventId: string | null): Observable<EventDetailsState> {
     const groupName = this.authService.claims()?.groupName;
     const eventId = rawEventId !== null ? Number(rawEventId) : NaN;
 
     if (!Number.isInteger(eventId) || eventId <= 0) {
-      return of({event: null, loading: false, failed: false, notFound: true});
+      return of({event: null, availability: null, loading: false, failed: false, notFound: true});
     }
 
     if (!groupName || this.groupId === null) {
-      return of({event: null, loading: false, failed: true, notFound: false});
+      return of({event: null, availability: null, loading: false, failed: true, notFound: false});
     }
 
     return this.eventsService.get(groupName, eventId).pipe(
-      map((event: EventSummary) => ({event, loading: false, failed: false, notFound: false})),
-      startWith({event: null, loading: true, failed: false, notFound: false}),
+      switchMap((event: EventSummary) => this.loadAvailability(event).pipe(
+        map((availability: AvailabilitySummary | null) => ({
+          event,
+          availability,
+          loading: false,
+          failed: false,
+          notFound: false
+        }))
+      )),
+      startWith({event: null, availability: null, loading: true, failed: false, notFound: false}),
       catchError((error: HttpErrorResponse) => of({
         event: null,
+        availability: null,
         loading: false,
         failed: error.status !== 404,
         notFound: error.status === 404
       }))
     );
+  }
+
+  private loadAvailability(event: EventSummary): Observable<AvailabilitySummary | null> {
+    const groupName = this.authService.claims()?.groupName;
+    const dates = event.dates.map(date => date.date);
+    if (!groupName || dates.length === 0) {
+      return of(null);
+    }
+    const sorted = dates.slice().sort();
+    return this.availabilityService.summary(groupName, sorted[0], sorted[sorted.length - 1])
+      .pipe(catchError(() => of(null)));
   }
 }

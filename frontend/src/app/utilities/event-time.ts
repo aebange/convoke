@@ -1,4 +1,4 @@
-import {EventSummary} from '../models/events/event.models';
+import {EventDate, EventSummary} from '../models/events/event.models';
 
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -45,6 +45,16 @@ export function formatEventDateAndTime(
   const dateLabel = formatEventDate(date);
   const timeLabel = formatEventTime(event);
   return timeLabel ? `${dateLabel} · ${timeLabel}` : dateLabel;
+}
+
+export function findConfirmedDate(event: Pick<EventSummary, 'dates' | 'confirmedDateId'>): EventDate | null {
+  if (event.confirmedDateId !== null) {
+    const match = event.dates.find(date => date.id === event.confirmedDateId);
+    if (match) {
+      return match;
+    }
+  }
+  return event.dates.length === 1 ? event.dates[0] : null;
 }
 
 export function formatVotingCutoff(cutoff: string): string {

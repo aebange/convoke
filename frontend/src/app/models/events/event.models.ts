@@ -5,6 +5,7 @@ export type ResolutionMode = 'AUTOMATIC' | 'MANUAL';
 export interface VotingConfig {
   votingCutoff: string;
   responseOptions: string[];
+  responseOptionIds?: number[];
   resolutionMode: ResolutionMode;
   membersCanAddDates: boolean;
 }

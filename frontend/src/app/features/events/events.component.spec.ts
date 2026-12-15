@@ -101,27 +101,77 @@ describe('EventsComponent', () => {
     expect(badges[2].textContent).toContain('Proposed');
   });
 
-  it('shows the location and time on each card', () => {
-    const timed = event({
-      id: 2,
-      title: 'Timed',
-      location: 'The Blue Door',
-      allDay: false,
-      startTime: '19:30:00',
-      endTime: '22:00:00'
-    });
-    const allDay = event({id: 1, title: 'All day', location: null, allDay: true});
-
-    configure(of([timed, allDay]));
+  it('shows the location and no time text for an undated event', () => {
+    configure(of([
+      event({id: 1, title: 'Undated', location: 'The Blue Door', allDay: true, dates: []})
+    ]));
 
     const locations = allByTestId('event-location');
     expect(locations.length).toBe(1);
     expect(locations[0].textContent).toContain('The Blue Door');
+    expect(byTestId('event-schedule')).toBeNull();
+    expect(renderedCards()[0].textContent).not.toContain('All day');
+  });
 
-    const times = allByTestId('event-time');
-    expect(times.length).toBe(2);
-    expect(times[0].textContent).toContain('19:30 – 22:00');
-    expect(times[1].textContent).toContain('All day');
+  it('shows the date and time label for a scheduled event', () => {
+    const timed = event({
+      id: 2,
+      title: 'Timed',
+      status: 'CONFIRMED',
+      location: 'The Blue Door',
+      allDay: false,
+      startTime: '19:30:00',
+      endTime: '22:00:00',
+      confirmedDateId: 11,
+      dates: [{id: 11, date: '2026-12-20', addedByName: 'Alice', votes: []}]
+    });
+    const allDay = event({
+      id: 1,
+      title: 'All day',
+      status: 'CONFIRMED',
+      location: null,
+      allDay: true,
+      confirmedDateId: 12,
+      dates: [{id: 12, date: '2026-12-21', addedByName: 'Alice', votes: []}]
+    });
+
+    configure(of([timed, allDay]));
+
+    const schedules = allByTestId('event-schedule');
+    expect(schedules.length).toBe(2);
+    expect(schedules[0].textContent).toContain('20');
+    expect(schedules[0].textContent).toContain('2026');
+    expect(schedules[0].textContent).toContain('19:30 – 22:00');
+    expect(schedules[1].textContent).toContain('21');
+    expect(schedules[1].textContent).toContain('All day');
+  });
+
+  it('shows the number of proposed dates and the time label for a voting event', () => {
+    configure(of([
+      event({
+        id: 2,
+        title: 'Voting event',
+        status: 'PROPOSED',
+        allDay: false,
+        startTime: '19:30:00',
+        endTime: '22:00:00',
+        votingConfig: {
+          votingCutoff: '2026-12-20T18:00:00Z',
+          responseOptions: ['Yes', 'No'],
+          resolutionMode: 'AUTOMATIC',
+          membersCanAddDates: true
+        },
+        dates: [
+          {id: 11, date: '2026-12-20', addedByName: 'Alice', votes: []},
+          {id: 12, date: '2026-12-21', addedByName: 'Alice', votes: []},
+          {id: 13, date: '2026-12-22', addedByName: 'Alice', votes: []}
+        ]
+      })
+    ]));
+
+    const schedule = byTestId('event-schedule');
+    expect(schedule?.textContent).toContain('3 dates proposed');
+    expect(schedule?.textContent).toContain('19:30 – 22:00');
   });
 
   it('shows the voting cutoff only on events with voting', () => {

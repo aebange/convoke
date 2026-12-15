@@ -112,4 +112,19 @@ describe('HistoryComponent', () => {
     expect(historyService.getHistory).toHaveBeenCalledTimes(2);
     expect(renderedEntries().length).toBe(1);
   });
+
+  it('shows friendly labels for date-added and vote-cast actions', () => {
+    configure(of([
+      entry({id: 2, action: 'EVENT_VOTE_CAST', details: 'Yes'}),
+      entry({id: 1, action: 'EVENT_DATE_ADDED', details: '2026-12-20'})
+    ]));
+
+    const actionElements: HTMLElement[] = Array.from(
+      fixture.nativeElement.querySelectorAll('[data-testid="history-action"]') as NodeListOf<HTMLElement>
+    );
+    const actions = actionElements.map(element => element.textContent?.trim());
+    expect(actions).toEqual(['Vote cast', 'Date added']);
+    expect(renderedEntries()[0].textContent).toContain('Yes');
+    expect(renderedEntries()[1].textContent).toContain('2026-12-20');
+  });
 });

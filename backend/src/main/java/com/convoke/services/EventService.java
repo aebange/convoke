@@ -68,6 +68,9 @@ public class EventService {
                                     boolean membersCanAddDates) {
     }
 
+    private record VoteOption(int id, String label) {
+    }
+
     public EventService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
                         GroupHistoryService groupHistoryService) {
         this.namedParameterJdbcTemplate = namedParameterJdbcTemplate;
@@ -413,26 +416,37 @@ public class EventService {
         }
         GetEventDTO event = mapRowToDTO(rs);
         if (event.getVotingConfig() != null) {
-            event.getVotingConfig().setResponseOptions(loadVoteOptions(eventId));
+            applyVoteOptions(event.getVotingConfig(), loadVoteOptions(eventId));
         }
         event.setDates(loadDates(eventId, true));
         return event;
     }
 
-    private List<String> loadVoteOptions(int eventId) {
+    private List<VoteOption> loadVoteOptions(int eventId) {
         SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
-                        SELECT label
+                        SELECT id, label
                         FROM event_vote_options
                         WHERE event_id = :eventId
                         ORDER BY position
                         """,
                 new MapSqlParameterSource("eventId", eventId));
 
-        List<String> options = new ArrayList<>();
+        List<VoteOption> options = new ArrayList<>();
         while (rs.next()) {
-            options.add(rs.getString("label"));
+            options.add(new VoteOption(rs.getInt("id"), rs.getString("label")));
         }
         return options;
+    }
+
+    private void applyVoteOptions(VotingConfigDTO config, List<VoteOption> options) {
+        List<String> labels = new ArrayList<>();
+        List<Integer> ids = new ArrayList<>();
+        for (VoteOption option : options) {
+            ids.add(option.id());
+            labels.add(option.label());
+        }
+        config.setResponseOptions(labels);
+        config.setResponseOptionIds(ids);
     }
 
     private void loadVoteOptionsForList(List<GetEventDTO> events) {
@@ -447,22 +461,22 @@ public class EventService {
         }
 
         SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
-                        SELECT event_id, label
+                        SELECT event_id, id, label
                         FROM event_vote_options
                         WHERE event_id IN (:eventIds)
                         ORDER BY event_id, position
                         """,
                 new MapSqlParameterSource("eventIds", eventIds));
 
-        Map<Integer, List<String>> optionsByEvent = new HashMap<>();
+        Map<Integer, List<VoteOption>> optionsByEvent = new HashMap<>();
         while (rs.next()) {
             optionsByEvent
                     .computeIfAbsent(rs.getInt("event_id"), id -> new ArrayList<>())
-                    .add(rs.getString("label"));
+                    .add(new VoteOption(rs.getInt("id"), rs.getString("label")));
         }
         for (GetEventDTO event : events) {
             if (event.getVotingConfig() != null) {
-                event.getVotingConfig().setResponseOptions(
+                applyVoteOptions(event.getVotingConfig(),
                         optionsByEvent.getOrDefault(event.getId(), new ArrayList<>()));
             }
         }
