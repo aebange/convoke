@@ -1,7 +1,7 @@
 import {Component} from '@angular/core';
 import {HttpErrorResponse} from '@angular/common/http';
-import {ActivatedRoute} from '@angular/router';
-import {BehaviorSubject, combineLatest, Observable, of} from 'rxjs';
+import {ActivatedRoute, ParamMap} from '@angular/router';
+import {Observable, of, Subject, merge} from 'rxjs';
 import {catchError, map, startWith, switchMap, take} from 'rxjs/operators';
 import {AuthService} from '../../../services/auth.service';
 import {AvailabilityService} from '../../../services/availability.service';
@@ -40,7 +40,7 @@ export class EventDetailsComponent {
   public addDateInFlight = false;
 
   private readonly activeMemberId: number | null;
-  private readonly reloadRequests$ = new BehaviorSubject<void>(undefined);
+  private readonly reloadRequests$ = new Subject<{showLoading: boolean}>();
 
   public constructor(
     private route: ActivatedRoute,
@@ -53,13 +53,19 @@ export class EventDetailsComponent {
     this.groupId = claims && typeof claims.groupId === 'number' ? claims.groupId : null;
     this.activeMemberId = this.memberSessionService.currentMember()?.id ?? null;
 
-    this.state$ = combineLatest([this.route.paramMap, this.reloadRequests$]).pipe(
-      switchMap(([params]) => this.requestEvent(params.get('eventId')))
+    this.state$ = this.route.paramMap.pipe(
+      switchMap((params: ParamMap) => {
+        const eventId = params.get('eventId');
+        return merge(of({showLoading: true}), this.reloadRequests$).pipe(
+          switchMap((request: {showLoading: boolean}) =>
+            this.requestEvent(eventId, request.showLoading))
+        );
+      })
     );
   }
 
   public retry(): void {
-    this.reloadRequests$.next();
+    this.reloadRequests$.next({showLoading: true});
   }
 
   public statusLabel(status: EventStatus): string {
@@ -170,7 +176,7 @@ export class EventDetailsComponent {
     this.eventsService.vote(groupName, event.id, date.id, optionId).pipe(take(1)).subscribe({
       next: () => {
         this.votingInFlight = false;
-        this.reloadRequests$.next();
+        this.reloadRequests$.next({showLoading: false});
       },
       error: (error: HttpErrorResponse) => {
         this.votingInFlight = false;
@@ -195,7 +201,7 @@ export class EventDetailsComponent {
       next: () => {
         this.addDateInFlight = false;
         this.newDate = '';
-        this.reloadRequests$.next();
+        this.reloadRequests$.next({showLoading: false});
       },
       error: (error: HttpErrorResponse) => {
         this.addDateInFlight = false;
@@ -217,7 +223,7 @@ export class EventDetailsComponent {
     return fallback;
   }
 
-  private requestEvent(rawEventId: string | null): Observable<EventDetailsState> {
+  private requestEvent(rawEventId: string | null, showLoading: boolean): Observable<EventDetailsState> {
     const groupName = this.authService.claims()?.groupName;
     const eventId = rawEventId !== null ? Number(rawEventId) : NaN;
 
@@ -229,7 +235,7 @@ export class EventDetailsComponent {
       return of({event: null, availability: null, loading: false, failed: true, notFound: false});
     }
 
-    return this.eventsService.get(groupName, eventId).pipe(
+    const loaded$ = this.eventsService.get(groupName, eventId).pipe(
       switchMap((event: EventSummary) => this.loadAvailability(event).pipe(
         map((availability: AvailabilitySummary | null) => ({
           event,
@@ -239,7 +245,6 @@ export class EventDetailsComponent {
           notFound: false
         }))
       )),
-      startWith({event: null, availability: null, loading: true, failed: false, notFound: false}),
       catchError((error: HttpErrorResponse) => of({
         event: null,
         availability: null,
@@ -248,6 +253,10 @@ export class EventDetailsComponent {
         notFound: error.status === 404
       }))
     );
+
+    return showLoading
+      ? loaded$.pipe(startWith({event: null, availability: null, loading: true, failed: false, notFound: false}))
+      : loaded$;
   }
 
   private loadAvailability(event: EventSummary): Observable<AvailabilitySummary | null> {

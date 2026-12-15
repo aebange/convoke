@@ -3,7 +3,7 @@ import {TestBed} from '@angular/core/testing';
 import {CommonModule} from '@angular/common';
 import {HttpErrorResponse} from '@angular/common/http';
 import {RouterTestingHarness, RouterTestingModule} from '@angular/router/testing';
-import {Observable, of, throwError} from 'rxjs';
+import {Observable, of, Subject, throwError} from 'rxjs';
 import {EventDetailsComponent} from './event-details.component';
 import {DateAvailabilityComponent} from '../date-availability/date-availability.component';
 import {EventsService} from '../../../services/events.service';
@@ -363,6 +363,33 @@ describe('EventDetailsComponent', () => {
     harness.detectChanges();
 
     expect(eventsService.addDate).toHaveBeenCalledWith('MyGroup', 12, '2027-01-20');
+    expect(eventsService.get).toHaveBeenCalledTimes(2);
+  });
+
+
+  it('keeps the event visible without a loading state while reloading after a vote', async () => {
+    const date = dateInDays(5);
+    const currentEvent = event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig(),
+      dates: [{id: 21, date, addedByName: 'Alice', votes: []}]
+    });
+    const harness = await render(of(currentEvent));
+    const reload = new Subject<EventSummary>();
+    eventsService.get.and.returnValue(reload.asObservable());
+    eventsService.vote.and.returnValue(of(currentEvent));
+
+    (byTestId(harness, 'event-details-vote-option-21-0') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(byTestId(harness, 'event-details')).not.toBeNull();
+    expect(byTestId(harness, 'event-details-loading')).toBeNull();
+
+    reload.next(currentEvent);
+    reload.complete();
+    harness.detectChanges();
+
+    expect(byTestId(harness, 'event-details')).not.toBeNull();
     expect(eventsService.get).toHaveBeenCalledTimes(2);
   });
 
