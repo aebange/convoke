@@ -4,13 +4,20 @@
 }
 
 .date-availability-cell {
+  box-sizing: border-box;
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   width: 2rem;
   height: 2rem;
   border-radius: 0.5rem;
   font-weight: 600;
+}
+
+.date-availability-status {
+  width: 4.5rem;
+  white-space: nowrap;
 }
 
 .summary-cell-free {

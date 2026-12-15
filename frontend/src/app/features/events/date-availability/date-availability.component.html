@@ -6,12 +6,14 @@
         data-testid="date-availability-member"
         [attr.data-member-id]="member.memberId"
         class="flex items-center justify-between gap-2 text-sm">
-      <span data-testid="date-availability-member-name">{{ member.displayName }}</span>
-      <span class="flex items-center gap-2">
+      <span data-testid="date-availability-member-name"
+            class="min-w-0 flex-1 truncate">{{ member.displayName }}</span>
+      <span class="flex shrink-0 items-center justify-end gap-2">
         <span data-testid="date-availability-letter"
               class="date-availability-cell"
               [ngClass]="cellClass(member.status)">{{ statusLetter(member.status) }}</span>
-        <span data-testid="date-availability-status">{{ statusLabel(member.status) }}</span>
+        <span data-testid="date-availability-status"
+              class="date-availability-status">{{ statusLabel(member.status) }}</span>
       </span>
     </li>
   </ul>
