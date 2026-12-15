@@ -35,6 +35,8 @@ describe('EventCreateComponent', () => {
     dates: [],
     defaultDateId: null,
     confirmedDateId: null,
+    confirmedAt: null,
+    resolutionMethod: null,
     ...overrides
   });
 

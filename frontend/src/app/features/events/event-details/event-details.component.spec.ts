@@ -40,6 +40,8 @@ describe('EventDetailsComponent', () => {
     dates: [],
     defaultDateId: null,
     confirmedDateId: null,
+    confirmedAt: null,
+    resolutionMethod: null,
     ...overrides
   });
 
@@ -76,7 +78,7 @@ describe('EventDetailsComponent', () => {
     url = '/page/7/events/12',
     availability: Observable<AvailabilitySummary> = of(emptySummary())
   ): Promise<RouterTestingHarness> {
-    eventsService = jasmine.createSpyObj<EventsService>('EventsService', ['get', 'vote', 'addDate']);
+    eventsService = jasmine.createSpyObj<EventsService>('EventsService', ['get', 'vote', 'addDate', 'confirm']);
     eventsService.get.and.returnValue(result);
     availabilityService = jasmine.createSpyObj<AvailabilityService>('AvailabilityService', ['summary']);
     availabilityService.summary.and.returnValue(availability);
@@ -96,7 +98,10 @@ describe('EventDetailsComponent', () => {
         },
         {
           provide: MemberSessionService,
-          useValue: {currentMember: () => ACTIVE_MEMBER} as unknown as MemberSessionService
+          useValue: {
+            activeMember$: of(ACTIVE_MEMBER),
+            currentMember: () => ACTIVE_MEMBER
+          } as unknown as MemberSessionService
         }
       ]
     });
@@ -536,6 +541,149 @@ describe('EventDetailsComponent', () => {
     expect(eventsService.get).toHaveBeenCalledTimes(2);
     expect(byTestId(harness, 'event-details-error')).toBeNull();
     expect(byTestId(harness, 'event-details-title')?.textContent).toContain('Games night');
+  });
+
+  it('shows confirm buttons to the proposer on a proposed manual event', async () => {
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      createdById: ACTIVE_MEMBER.id,
+      createdByName: 'Zoe',
+      votingConfig: votingConfig({resolutionMode: 'MANUAL'}),
+      dates: [
+        {id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ]
+    })));
+
+    expect(byTestId(harness, 'event-details-confirm-21')?.textContent).toContain('Confirm this date');
+    expect(byTestId(harness, 'event-details-confirm-22')?.textContent).toContain('Confirm this date');
+  });
+
+  it('hides confirm buttons on an automatic event even for the proposer', async () => {
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      createdById: ACTIVE_MEMBER.id,
+      createdByName: 'Zoe',
+      votingConfig: votingConfig({resolutionMode: 'AUTOMATIC'}),
+      dates: [
+        {id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ]
+    })));
+
+    expect(queryAll(harness, '[data-testid^="event-details-confirm-"]')).toEqual([]);
+  });
+
+  it('hides confirm buttons from a non-proposer', async () => {
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      createdById: 5,
+      createdByName: 'Alice',
+      votingConfig: votingConfig({resolutionMode: 'MANUAL'}),
+      dates: [
+        {id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ]
+    })));
+
+    expect(queryAll(harness, '[data-testid^="event-details-confirm-"]')).toEqual([]);
+  });
+
+  it('shows the locked date and method label without voting controls once confirmed', async () => {
+    const date = dateInDays(5);
+    const harness = await render(of(event({
+      status: 'CONFIRMED',
+      createdById: ACTIVE_MEMBER.id,
+      createdByName: 'Zoe',
+      confirmedDateId: 11,
+      confirmedAt: '2026-12-14T10:15:00Z',
+      resolutionMethod: 'CUTOFF',
+      votingConfig: votingConfig({resolutionMode: 'MANUAL'}),
+      dates: [
+        {id: 11, date, addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ]
+    })));
+
+    expect(byTestId(harness, 'event-details-scheduled-date')).not.toBeNull();
+    expect(byTestId(harness, 'event-details-resolution-method')?.textContent).toContain('Most votes');
+    expect(byTestId(harness, 'event-details-vote-buttons')).toBeNull();
+    expect(byTestId(harness, 'event-details-add-date')).toBeNull();
+    expect(byTestId(harness, 'event-details-candidate-dates')).toBeNull();
+    expect(queryAll(harness, '[data-testid^="event-details-confirm-"]')).toEqual([]);
+  });
+
+  it('shows the confirmed-by-proposer label for a manually confirmed event', async () => {
+    const date = dateInDays(5);
+    const harness = await render(of(event({
+      status: 'CONFIRMED',
+      confirmedDateId: 11,
+      resolutionMethod: 'MANUAL',
+      votingConfig: votingConfig({resolutionMode: 'MANUAL'}),
+      dates: [{id: 11, date, addedByName: 'Alice', votes: []}]
+    })));
+
+    expect(byTestId(harness, 'event-details-resolution-method')?.textContent)
+      .toContain('Confirmed by the proposer');
+  });
+
+  it('shows the waiting message for a manual event past its cutoff and keeps confirm available', async () => {
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      createdById: ACTIVE_MEMBER.id,
+      createdByName: 'Zoe',
+      votingConfig: votingConfig({resolutionMode: 'MANUAL', votingCutoff: pastCutoff()}),
+      dates: [
+        {id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ]
+    })));
+
+    expect(byTestId(harness, 'event-details-voting-waiting')?.textContent)
+      .toContain('Voting closed, waiting for the proposer to confirm a date');
+    expect(byTestId(harness, 'event-details-voting-closed')).toBeNull();
+    expect(byTestId(harness, 'event-details-confirm-21')).not.toBeNull();
+  });
+
+  it('confirms a candidate date through the service and reloads the event', async () => {
+    const date = dateInDays(5);
+    const currentEvent = event({
+      status: 'PROPOSED',
+      createdById: ACTIVE_MEMBER.id,
+      createdByName: 'Zoe',
+      votingConfig: votingConfig({resolutionMode: 'MANUAL'}),
+      dates: [{id: 21, date, addedByName: 'Alice', votes: []}]
+    });
+    const harness = await render(of(currentEvent));
+    eventsService.confirm.and.returnValue(of(currentEvent));
+
+    (byTestId(harness, 'event-details-confirm-21') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(eventsService.confirm).toHaveBeenCalledWith('MyGroup', 12, 21);
+    expect(eventsService.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a short message when confirming a date is rejected', async () => {
+    const date = dateInDays(5);
+    const currentEvent = event({
+      status: 'PROPOSED',
+      createdById: ACTIVE_MEMBER.id,
+      createdByName: 'Zoe',
+      votingConfig: votingConfig({resolutionMode: 'MANUAL'}),
+      dates: [{id: 21, date, addedByName: 'Alice', votes: []}]
+    });
+    const harness = await render(of(currentEvent));
+    eventsService.confirm.and.returnValue(throwError(() => new HttpErrorResponse({
+      status: 403,
+      error: 'Only the proposer can confirm a date'
+    })));
+
+    (byTestId(harness, 'event-details-confirm-21') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(byTestId(harness, 'event-details-confirm-error')?.textContent)
+      .toContain('Only the proposer can confirm a date');
   });
 
   it('links back to the events board', async () => {
