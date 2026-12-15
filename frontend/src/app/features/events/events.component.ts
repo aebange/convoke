@@ -4,7 +4,7 @@ import {catchError, map, startWith, switchMap} from 'rxjs/operators';
 import {AuthService} from '../../services/auth.service';
 import {EventsService} from '../../services/events.service';
 import {EventStatus, EventSummary} from '../../models/events/event.models';
-import {formatEventTime} from '../../utilities/event-time';
+import {formatEventTime, formatVotingCutoff} from '../../utilities/event-time';
 
 interface EventsState {
   groupId: number | null;
@@ -42,6 +42,10 @@ export class EventsComponent {
 
   public eventTimeLabel(event: EventSummary): string {
     return formatEventTime(event);
+  }
+
+  public votingCutoffLabel(event: EventSummary): string {
+    return event.votingConfig ? formatVotingCutoff(event.votingConfig.votingCutoff) : '';
   }
 
   public statusLabel(status: EventStatus): string {

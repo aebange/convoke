@@ -5,6 +5,8 @@ import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -16,9 +18,12 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
@@ -358,6 +363,179 @@ class EventsApiLocalPostgresTest {
     }
 
     @Test
+    void createsEventWithVotingConfigAndDefaults() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+        String cutoff = futureCutoff();
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\"}}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.votingConfig.votingCutoff").value(cutoff))
+                .andExpect(jsonPath("$.votingConfig.responseOptions", contains("Yes", "No")))
+                .andExpect(jsonPath("$.votingConfig.resolutionMode").value("AUTOMATIC"))
+                .andExpect(jsonPath("$.votingConfig.membersCanAddDates").value(true))
+                .andReturn();
+
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.votingConfig.votingCutoff").value(cutoff))
+                .andExpect(jsonPath("$.votingConfig.responseOptions", contains("Yes", "No")))
+                .andExpect(jsonPath("$.votingConfig.resolutionMode").value("AUTOMATIC"))
+                .andExpect(jsonPath("$.votingConfig.membersCanAddDates").value(true));
+    }
+
+    @Test
+    void createsEventWithCustomVotingConfig() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+        String cutoff = futureCutoff();
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"responseOptions\":[\" Yes \",\"Maybe\",\" No \"],"
+                        + "\"resolutionMode\":\"MANUAL\",\"membersCanAddDates\":false}}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.votingConfig.votingCutoff").value(cutoff))
+                .andExpect(jsonPath("$.votingConfig.responseOptions", contains("Yes", "Maybe", "No")))
+                .andExpect(jsonPath("$.votingConfig.resolutionMode").value("MANUAL"))
+                .andExpect(jsonPath("$.votingConfig.membersCanAddDates").value(false))
+                .andReturn();
+
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.votingConfig.votingCutoff").value(cutoff))
+                .andExpect(jsonPath("$.votingConfig.responseOptions", contains("Yes", "Maybe", "No")))
+                .andExpect(jsonPath("$.votingConfig.resolutionMode").value("MANUAL"))
+                .andExpect(jsonPath("$.votingConfig.membersCanAddDates").value(false));
+
+        mockMvc.perform(get("/api/groups/{name}/events", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].votingConfig.votingCutoff").value(cutoff))
+                .andExpect(jsonPath("$[0].votingConfig.responseOptions", contains("Yes", "Maybe", "No")))
+                .andExpect(jsonPath("$[0].votingConfig.resolutionMode").value("MANUAL"))
+                .andExpect(jsonPath("$[0].votingConfig.membersCanAddDates").value(false));
+    }
+
+    @Test
+    void votingConfigWithoutCutoffIsRejected() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+
+        postEvent(group, alice, "{\"title\":\"Games night\",\"votingConfig\":{}}")
+                .andExpect(status().isBadRequest());
+        postEvent(group, alice, "{\"title\":\"Games night\",\"votingConfig\":{"
+                        + "\"resolutionMode\":\"MANUAL\",\"membersCanAddDates\":false}}")
+                .andExpect(status().isBadRequest());
+
+        assertThat(eventCount(group.groupId())).isZero();
+        assertThat(voteOptionCount(group.groupId())).isZero();
+    }
+
+    @Test
+    void pastOrPresentCutoffIsRejected() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String past = Instant.now().minus(1, ChronoUnit.HOURS)
+                .truncatedTo(ChronoUnit.SECONDS).toString();
+        String present = Instant.now().truncatedTo(ChronoUnit.SECONDS).toString();
+
+        postEvent(group, alice, "{\"title\":\"Past cutoff\",\"votingConfig\":{"
+                        + "\"votingCutoff\":\"" + past + "\"}}")
+                .andExpect(status().isBadRequest());
+        postEvent(group, alice, "{\"title\":\"Present cutoff\",\"votingConfig\":{"
+                        + "\"votingCutoff\":\"" + present + "\"}}")
+                .andExpect(status().isBadRequest());
+
+        assertThat(eventCount(group.groupId())).isZero();
+        assertThat(voteOptionCount(group.groupId())).isZero();
+    }
+
+    @Test
+    void eventWithoutVotingConfigHasNullVotingConfig() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\"}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.votingConfig").value(nullValue()))
+                .andReturn();
+
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.votingConfig").value(nullValue()));
+
+        mockMvc.perform(get("/api/groups/{name}/events", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].votingConfig").value(nullValue()));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidResponseOptions")
+    void rejectsInvalidResponseOptions(String responseOptionsJson) throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+
+        postEvent(group, alice, "{\"title\":\"Games night\",\"votingConfig\":{"
+                        + "\"votingCutoff\":\"" + futureCutoff() + "\","
+                        + "\"responseOptions\":" + responseOptionsJson + "}}")
+                .andExpect(status().isBadRequest());
+
+        assertThat(eventCount(group.groupId())).isZero();
+        assertThat(voteOptionCount(group.groupId())).isZero();
+    }
+
+    @Test
+    void rejectsUnknownResolutionMode() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+
+        postEvent(group, alice, "{\"title\":\"Games night\",\"votingConfig\":{"
+                        + "\"votingCutoff\":\"" + futureCutoff() + "\","
+                        + "\"resolutionMode\":\"MAJORITY\"}}")
+                .andExpect(status().isBadRequest());
+
+        assertThat(eventCount(group.groupId())).isZero();
+        assertThat(voteOptionCount(group.groupId())).isZero();
+    }
+
+    @Test
+    void votingConfigIsIsolatedBetweenGroups() throws Exception {
+        GroupFixture groupA = createGroup("Alice");
+        GroupFixture groupB = createGroup("Bob");
+        Member bob = groupB.members().get(0);
+        String tokenA = tokenFor(groupA.groupId(), groupA.groupName());
+
+        int eventInB = createEventFromJson(groupB, bob, "{\"title\":\"Secret party\","
+                + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\"}}");
+
+        mockMvc.perform(get("/api/groups/{name}/events", groupA.groupName())
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", groupA.groupName(), eventInB)
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Event not found"));
+    }
+
+    @Test
     void creatingAnEventRecordsHistoryForTheActingMember() throws Exception {
         GroupFixture group = createGroup("Alice", "Bob");
         Member bob = group.members().get(1);
@@ -401,6 +579,32 @@ class EventsApiLocalPostgresTest {
                 new MapSqlParameterSource("groupId", groupId),
                 Integer.class);
         return count != null ? count : 0;
+    }
+
+    private int voteOptionCount(int groupId) {
+        Integer count = namedParameterJdbcTemplate.queryForObject("""
+                        SELECT count(*)
+                        FROM event_vote_options o
+                        JOIN events e ON e.id = o.event_id
+                        WHERE e.group_id = :groupId
+                        """,
+                new MapSqlParameterSource("groupId", groupId),
+                Integer.class);
+        return count != null ? count : 0;
+    }
+
+    private static String futureCutoff() {
+        return Instant.now().plus(2, ChronoUnit.DAYS)
+                .truncatedTo(ChronoUnit.SECONDS).toString();
+    }
+
+    private static Stream<String> invalidResponseOptions() {
+        return Stream.of(
+                "[\"Yes\",\"   \"]",
+                "[\"Yes\",\"yes\"]",
+                "[\"Yes\"]",
+                "[\"A\",\"B\",\"C\",\"D\",\"E\",\"F\",\"G\"]",
+                "[\"Yes\",\"" + "A".repeat(41) + "\"]");
     }
 
     private GroupFixture createGroup(String... memberNames) {

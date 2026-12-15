@@ -47,7 +47,8 @@ describe('EventsService', () => {
     endTime: '22:00:00',
     createdById: MEMBER_ID,
     createdByName: 'Zoe',
-    createdAt: '2026-12-13T18:30:00'
+    createdAt: '2026-12-13T18:30:00',
+    votingConfig: null
   };
 
   beforeEach(() => {
@@ -126,5 +127,34 @@ describe('EventsService', () => {
     request.flush(event);
 
     expect(result).toEqual(event);
+  });
+
+  it('posts the votingConfig block as given', () => {
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    memberSession.setActiveMember(zoe);
+
+    service.create('MyGroup', {
+      title: 'Games night',
+      votingConfig: {
+        votingCutoff: '2026-12-20T18:00:00Z',
+        responseOptions: ['Yes', 'Maybe', 'No'],
+        resolutionMode: 'MANUAL',
+        membersCanAddDates: false
+      }
+    }).subscribe();
+
+    const request = httpMock.expectOne(`${groupBase('MyGroup')}/events`);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('X-Convoke-Member')).toBe(String(MEMBER_ID));
+    expect(request.request.body).toEqual({
+      title: 'Games night',
+      votingConfig: {
+        votingCutoff: '2026-12-20T18:00:00Z',
+        responseOptions: ['Yes', 'Maybe', 'No'],
+        resolutionMode: 'MANUAL',
+        membersCanAddDates: false
+      }
+    });
+    request.flush(event);
   });
 });

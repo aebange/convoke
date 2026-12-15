@@ -1,0 +1,23 @@
+package com.convoke.models.events;
+
+import java.time.Instant;
+import java.util.List;
+
+public class VotingConfigDTO {
+    private Instant votingCutoff;
+    private List<String> responseOptions;
+    private String resolutionMode;
+    private Boolean membersCanAddDates;
+
+    public Instant getVotingCutoff() { return votingCutoff; }
+    public void setVotingCutoff(Instant votingCutoff) { this.votingCutoff = votingCutoff; }
+
+    public List<String> getResponseOptions() { return responseOptions; }
+    public void setResponseOptions(List<String> responseOptions) { this.responseOptions = responseOptions; }
+
+    public String getResolutionMode() { return resolutionMode; }
+    public void setResolutionMode(String resolutionMode) { this.resolutionMode = resolutionMode; }
+
+    public Boolean getMembersCanAddDates() { return membersCanAddDates; }
+    public void setMembersCanAddDates(Boolean membersCanAddDates) { this.membersCanAddDates = membersCanAddDates; }
+}

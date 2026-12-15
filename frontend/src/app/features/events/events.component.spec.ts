@@ -6,6 +6,7 @@ import {EventsComponent} from './events.component';
 import {EventsService} from '../../services/events.service';
 import {AuthService} from '../../services/auth.service';
 import {EventSummary} from '../../models/events/event.models';
+import {formatVotingCutoff} from '../../utilities/event-time';
 
 describe('EventsComponent', () => {
   let fixture: ComponentFixture<EventsComponent>;
@@ -23,6 +24,7 @@ describe('EventsComponent', () => {
     createdById: 5,
     createdByName: 'Alice',
     createdAt: '2026-12-13T18:30:00',
+    votingConfig: null,
     ...overrides
   });
 
@@ -117,6 +119,29 @@ describe('EventsComponent', () => {
     expect(times.length).toBe(2);
     expect(times[0].textContent).toContain('19:30 – 22:00');
     expect(times[1].textContent).toContain('All day');
+  });
+
+  it('shows the voting cutoff only on events with voting', () => {
+    const cutoff = '2026-12-20T18:00:00Z';
+    configure(of([
+      event({
+        id: 2,
+        title: 'Voting event',
+        votingConfig: {
+          votingCutoff: cutoff,
+          responseOptions: ['Yes', 'No'],
+          resolutionMode: 'AUTOMATIC',
+          membersCanAddDates: true
+        }
+      }),
+      event({id: 1, title: 'Plain event', votingConfig: null})
+    ]));
+
+    const cutoffs = allByTestId('event-voting-cutoff');
+    expect(cutoffs.length).toBe(1);
+    expect(cutoffs[0].textContent).toContain('Voting closes');
+    expect(cutoffs[0].textContent).toContain(formatVotingCutoff(cutoff));
+    expect(cutoffs[0].textContent).toContain('2026');
   });
 
   it('shows the empty state when the group has no events', () => {

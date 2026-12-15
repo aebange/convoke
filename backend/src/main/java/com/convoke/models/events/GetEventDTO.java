@@ -15,6 +15,7 @@ public class GetEventDTO {
     private int createdById;
     private String createdByName;
     private LocalDateTime createdAt;
+    private VotingConfigDTO votingConfig;
 
     public int getId() { return id; }
     public void setId(int id) { this.id = id; }
@@ -48,4 +49,7 @@ public class GetEventDTO {
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    public VotingConfigDTO getVotingConfig() { return votingConfig; }
+    public void setVotingConfig(VotingConfigDTO votingConfig) { this.votingConfig = votingConfig; }
 }

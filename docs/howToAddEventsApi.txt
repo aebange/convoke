@@ -27,7 +27,13 @@ How to Add / Read Events Through the API
           "endTime": "22:00:00",           // may be null when there is a startTime
           "createdById": 3,
           "createdByName": "Alice",
-          "createdAt": "2026-12-13T18:30:00"
+          "createdAt": "2026-12-13T18:30:00",
+          "votingConfig": {                 // null when the event has no voting
+            "votingCutoff": "2026-12-20T18:00:00Z",
+            "responseOptions": ["Yes", "No"],
+            "resolutionMode": "AUTOMATIC",  // AUTOMATIC or MANUAL
+            "membersCanAddDates": true
+          }
         }
 
    The time fields are local wall-clock times of day with no date and no time zone.
@@ -48,7 +54,13 @@ How to Add / Read Events Through the API
           "location": "The Blue Door",
           "allDay": false,
           "startTime": "19:30",
-          "endTime": "22:00"
+          "endTime": "22:00",
+          "votingConfig": {
+            "votingCutoff": "2026-12-20T18:00:00Z",
+            "responseOptions": ["Yes", "No"],
+            "resolutionMode": "AUTOMATIC",
+            "membersCanAddDates": true
+          }
         }
 
    - title is required, is trimmed, and must be at most 200 characters.
@@ -62,6 +74,17 @@ How to Add / Read Events Through the API
    - When allDay is true, startTime and endTime must be omitted; sending either is a
      400 error and is never silently dropped.
    - New events start with status PROPOSED.
+   - votingConfig is optional. It is present when the event will have more than one
+     candidate date; if it is absent, the event has no voting and is returned with
+     votingConfig null.
+   - When votingConfig is present, votingCutoff is required, is an ISO-8601 instant,
+     and must be strictly in the future at creation time.
+   - responseOptions is optional and defaults to ["Yes", "No"]. Entries are trimmed,
+     must not be blank, must be unique ignoring case, and there must be 2 to 6 of
+     them, each at most 40 characters.
+   - resolutionMode is optional and defaults to AUTOMATIC. It must be AUTOMATIC or
+     MANUAL; any other value is a 400 error.
+   - membersCanAddDates is optional and defaults to true.
    - Creation writes one EVENT_CREATED entry to the group history with the title as
      the detail, attributed to the acting member.
 
