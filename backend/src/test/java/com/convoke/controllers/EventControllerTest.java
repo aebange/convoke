@@ -4,6 +4,7 @@ import com.convoke.config.AppConfig;
 import com.convoke.config.SecurityConfig;
 import com.convoke.models.events.GetEventDTO;
 import com.convoke.models.events.SaveEventDTO;
+import com.convoke.models.events.VotingConfigDTO;
 import com.convoke.models.members.ActingMember;
 import com.convoke.security.JwtService;
 import com.convoke.security.LoginThrottle;
@@ -25,14 +26,17 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
 
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
@@ -194,6 +198,59 @@ class EventControllerTest {
                 .andExpect(jsonPath("$.allDay").value(false))
                 .andExpect(jsonPath("$.startTime").value("19:30:00"))
                 .andExpect(jsonPath("$.endTime").value("22:00:00"));
+
+        verify(eventService).create(eq(7), eq(actor), any(SaveEventDTO.class));
+    }
+
+    @Test
+    void createWithVotingConfigReturnsCreated() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        Instant cutoff = Instant.parse("2027-01-15T18:00:00Z");
+        GetEventDTO withVoting = event(42, "Games night");
+        VotingConfigDTO config = new VotingConfigDTO();
+        config.setVotingCutoff(cutoff);
+        config.setResponseOptions(List.of("Yes", "No"));
+        config.setResolutionMode("AUTOMATIC");
+        config.setMembersCanAddDates(true);
+        withVoting.setVotingConfig(config);
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
+                .thenReturn(withVoting);
+
+        mockMvc.perform(post("/api/groups/MyGroup/events")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\",\"votingConfig\":{"
+                                + "\"votingCutoff\":\"2027-01-15T18:00:00Z\"}}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(42))
+                .andExpect(jsonPath("$.votingConfig.votingCutoff").value("2027-01-15T18:00:00Z"))
+                .andExpect(jsonPath("$.votingConfig.responseOptions", contains("Yes", "No")))
+                .andExpect(jsonPath("$.votingConfig.resolutionMode").value("AUTOMATIC"))
+                .andExpect(jsonPath("$.votingConfig.membersCanAddDates").value(true));
+
+        verify(eventService).create(eq(7), eq(actor), argThat(dto ->
+                dto.getVotingConfig() != null
+                        && cutoff.equals(dto.getVotingConfig().getVotingCutoff())));
+    }
+
+    @Test
+    void createWithInvalidVotingConfigReturnsBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST, "A voting cutoff is required"));
+
+        mockMvc.perform(post("/api/groups/MyGroup/events")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\",\"votingConfig\":{}}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("A voting cutoff is required"));
 
         verify(eventService).create(eq(7), eq(actor), any(SaveEventDTO.class));
     }

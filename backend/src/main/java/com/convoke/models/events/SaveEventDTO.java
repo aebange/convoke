@@ -9,6 +9,7 @@ public class SaveEventDTO {
     private Boolean allDay;
     private LocalTime startTime;
     private LocalTime endTime;
+    private VotingConfigDTO votingConfig;
 
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
@@ -27,4 +28,7 @@ public class SaveEventDTO {
 
     public LocalTime getEndTime() { return endTime; }
     public void setEndTime(LocalTime endTime) { this.endTime = endTime; }
+
+    public VotingConfigDTO getVotingConfig() { return votingConfig; }
+    public void setVotingConfig(VotingConfigDTO votingConfig) { this.votingConfig = votingConfig; }
 }
