@@ -56,6 +56,7 @@ public class EventService {
 
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final GroupHistoryService groupHistoryService;
+    private final EventResolutionService eventResolutionService;
 
     record ValidatedEvent(String title, String description, String location,
                           boolean allDay, LocalTime startTime, LocalTime endTime,
@@ -72,9 +73,11 @@ public class EventService {
     }
 
     public EventService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
-                        GroupHistoryService groupHistoryService) {
+                        GroupHistoryService groupHistoryService,
+                        EventResolutionService eventResolutionService) {
         this.namedParameterJdbcTemplate = namedParameterJdbcTemplate;
         this.groupHistoryService = groupHistoryService;
+        this.eventResolutionService = eventResolutionService;
     }
 
     /**
@@ -102,8 +105,20 @@ public class EventService {
      * Returns the group's events, newest first. The group comes from the authenticated
      * principal, never from the request.
      */
-    @Transactional(readOnly = true)
+    @Transactional(rollbackFor = Exception.class)
     public List<GetEventDTO> list(int groupId) {
+        List<GetEventDTO> events = loadEventsForList(groupId);
+        boolean resolvedAny = false;
+        for (GetEventDTO event : events) {
+            if (isAutomaticResolutionDue(event)) {
+                eventResolutionService.resolveIfDue(groupId, event.getId());
+                resolvedAny = true;
+            }
+        }
+        return resolvedAny ? loadEventsForList(groupId) : events;
+    }
+
+    private List<GetEventDTO> loadEventsForList(int groupId) {
         String sql = SELECT_COLUMNS + """
                 WHERE e.group_id = :groupId
                 ORDER BY e.created_at DESC, e.id DESC
@@ -125,9 +140,22 @@ public class EventService {
      * Returns one event scoped to the group. Another group's event id is reported as
      * 404 so it does not reveal that the event exists elsewhere.
      */
-    @Transactional(readOnly = true)
+    @Transactional(rollbackFor = Exception.class)
     public GetEventDTO get(int groupId, int eventId) {
-        return findById(groupId, eventId);
+        GetEventDTO event = findById(groupId, eventId);
+        if (isAutomaticResolutionDue(event)) {
+            eventResolutionService.resolveIfDue(groupId, eventId);
+            event = findById(groupId, eventId);
+        }
+        return event;
+    }
+
+    private boolean isAutomaticResolutionDue(GetEventDTO event) {
+        return "PROPOSED".equals(event.getStatus())
+                && event.getVotingConfig() != null
+                && "AUTOMATIC".equals(event.getVotingConfig().getResolutionMode())
+                && event.getVotingConfig().getVotingCutoff() != null
+                && !event.getVotingConfig().getVotingCutoff().isAfter(Instant.now());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -231,7 +259,7 @@ public class EventService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An option is required");
         }
 
-        EventVotingState event = fetchEventVotingState(groupId, eventId, false);
+        EventVotingState event = fetchEventVotingState(groupId, eventId, true);
         if (!"PROPOSED".equals(event.status()) || event.votingCutoff() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Voting is not open for this event");
@@ -303,6 +331,8 @@ public class EventService {
             groupHistoryService.record(
                     groupId, actor, GroupHistoryAction.EVENT_VOTE_CAST, optionLabel);
         }
+
+        eventResolutionService.resolveEarlyEnd(groupId, eventId, actor);
 
         return findById(groupId, eventId);
     }

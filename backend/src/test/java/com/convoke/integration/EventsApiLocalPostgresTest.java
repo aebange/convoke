@@ -72,6 +72,7 @@ class EventsApiLocalPostgresTest {
         registry.add("app.datasource.maxPoolSize", () -> "3");
         registry.add("app.datasource.flyway-migrate-on-startup", () -> "true");
         registry.add("app.datasource.flyway-clean-on-startup", () -> "false");
+        registry.add("app.resolution.scheduler.enabled", () -> "false");
         registry.add("convoke.jwt.secret", () -> JWT_SECRET);
         registry.add("convoke.jwt.expiration-days", () -> "30");
     }
@@ -841,7 +842,7 @@ class EventsApiLocalPostgresTest {
 
     @Test
     void reVotingReplacesEarlierVoteAndLogsOnlyWhenChanged() throws Exception {
-        GroupFixture group = createGroup("Alice");
+        GroupFixture group = createGroup("Alice", "Bob");
         Member alice = group.members().get(0);
         String token = tokenFor(group.groupId(), group.groupName());
         String first = dateInDays(5);
