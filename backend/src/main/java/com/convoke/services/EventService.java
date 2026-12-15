@@ -1,5 +1,7 @@
 package com.convoke.services;
 
+import com.convoke.models.events.AddEventDateDTO;
+import com.convoke.models.events.CastVoteDTO;
 import com.convoke.models.events.GetEventDTO;
 import com.convoke.models.events.GetEventDateDTO;
 import com.convoke.models.events.GetEventDateVoteDTO;
@@ -60,6 +62,10 @@ public class EventService {
                           Instant votingCutoff, List<String> responseOptions,
                           String resolutionMode, boolean membersCanAddDates,
                           List<LocalDate> dates, LocalDate defaultDate) {
+    }
+
+    private record EventVotingState(int id, String status, Instant votingCutoff,
+                                    boolean membersCanAddDates) {
     }
 
     public EventService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
@@ -163,6 +169,160 @@ public class EventService {
                 groupId, actor, GroupHistoryAction.EVENT_CREATED, event.title());
 
         return findById(groupId, eventId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public GetEventDTO addDate(int groupId, int eventId, ActingMember actor, AddEventDateDTO dto) {
+        LocalDate date = validateCandidateDate(dto != null ? dto.getDate() : null);
+        EventVotingState event = fetchEventVotingState(groupId, eventId, true);
+
+        if (!"PROPOSED".equals(event.status()) || event.votingCutoff() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Voting is not open for this event");
+        }
+        if (!event.votingCutoff().isAfter(Instant.now())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Voting has closed for this event");
+        }
+        if (!event.membersCanAddDates()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Members cannot add dates to this event");
+        }
+
+        Integer dateCount = namedParameterJdbcTemplate.queryForObject(
+                "SELECT count(*) FROM event_dates WHERE event_id = :eventId",
+                new MapSqlParameterSource("eventId", eventId),
+                Integer.class);
+        if (dateCount != null && dateCount >= MAX_CANDIDATE_DATES) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "An event may have at most " + MAX_CANDIDATE_DATES + " candidate dates");
+        }
+
+        try {
+            namedParameterJdbcTemplate.update("""
+                            INSERT INTO event_dates (event_id, proposed_date, added_by_member_id)
+                            VALUES (:eventId, :date, :memberId)
+                            """,
+                    new MapSqlParameterSource()
+                            .addValue("eventId", eventId)
+                            .addValue("date", date)
+                            .addValue("memberId", actor.memberId()));
+        } catch (DuplicateKeyException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "That date is already a candidate date");
+        }
+
+        groupHistoryService.record(
+                groupId, actor, GroupHistoryAction.EVENT_DATE_ADDED, date.toString());
+
+        return findById(groupId, eventId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public GetEventDTO castVote(int groupId, int eventId, int dateId,
+                                ActingMember actor, CastVoteDTO dto) {
+        Integer optionId = dto != null ? dto.getOptionId() : null;
+        if (optionId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An option is required");
+        }
+
+        EventVotingState event = fetchEventVotingState(groupId, eventId, false);
+        if (!"PROPOSED".equals(event.status()) || event.votingCutoff() == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Voting is not open for this event");
+        }
+        if (!event.votingCutoff().isAfter(Instant.now())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Voting has closed for this event");
+        }
+
+        SqlRowSet dateRs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT d.id
+                        FROM event_dates d
+                        JOIN events e ON e.id = d.event_id
+                        WHERE d.id = :dateId
+                          AND d.event_id = :eventId
+                          AND e.group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("dateId", dateId)
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId));
+        if (!dateRs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event date not found");
+        }
+
+        SqlRowSet optionRs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT o.id, o.label
+                        FROM event_vote_options o
+                        JOIN events e ON e.id = o.event_id
+                        WHERE o.id = :optionId
+                          AND o.event_id = :eventId
+                          AND e.group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("optionId", optionId)
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId));
+        if (!optionRs.next()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid vote option");
+        }
+        String optionLabel = optionRs.getString("label");
+
+        SqlRowSet existing = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT option_id
+                        FROM event_date_votes
+                        WHERE event_date_id = :dateId
+                          AND member_id = :memberId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("dateId", dateId)
+                        .addValue("memberId", actor.memberId()));
+        boolean voteChanged = true;
+        if (existing.next()) {
+            voteChanged = existing.getInt("option_id") != optionId;
+        }
+
+        namedParameterJdbcTemplate.update("""
+                        INSERT INTO event_date_votes (event_date_id, member_id, option_id)
+                        VALUES (:dateId, :memberId, :optionId)
+                        ON CONFLICT (event_date_id, member_id)
+                        DO UPDATE SET option_id = EXCLUDED.option_id
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("dateId", dateId)
+                        .addValue("memberId", actor.memberId())
+                        .addValue("optionId", optionId));
+
+        if (voteChanged) {
+            groupHistoryService.record(
+                    groupId, actor, GroupHistoryAction.EVENT_VOTE_CAST, optionLabel);
+        }
+
+        return findById(groupId, eventId);
+    }
+
+    private EventVotingState fetchEventVotingState(int groupId, int eventId, boolean forUpdate) {
+        String sql = """
+                SELECT e.id, e.status, e.voting_cutoff, e.members_can_add_dates
+                FROM events e
+                WHERE e.id = :eventId
+                  AND e.group_id = :groupId
+                """ + (forUpdate ? " FOR UPDATE" : "");
+
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet(sql,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId));
+        if (!rs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found");
+        }
+        return new EventVotingState(
+                rs.getInt("id"),
+                rs.getString("status"),
+                rs.getTimestamp("voting_cutoff") != null
+                        ? rs.getTimestamp("voting_cutoff").toInstant() : null,
+                rs.getBoolean("members_can_add_dates"));
     }
 
     private int insert(int groupId, int createdById, ValidatedEvent event, boolean confirmed) {
@@ -534,22 +694,10 @@ public class EventService {
                     "An event may have at most " + MAX_CANDIDATE_DATES + " candidate dates");
         }
 
-        LocalDate today = LocalDate.now();
-        LocalDate maxDate = today.plusDays(MAX_DATE_DAYS_AHEAD);
         List<LocalDate> dates = new ArrayList<>();
         Set<LocalDate> seen = new HashSet<>();
         for (LocalDate date : requestedDates) {
-            if (date == null) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Candidate dates cannot be blank");
-            }
-            if (date.isBefore(today)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Candidate dates must be today or later");
-            }
-            if (date.isAfter(maxDate)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Candidate dates must be within " + MAX_DATE_DAYS_AHEAD + " days");
-            }
+            validateCandidateDate(date);
             if (!seen.add(date)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "Candidate dates must be unique");
@@ -557,6 +705,23 @@ public class EventService {
             dates.add(date);
         }
         return dates;
+    }
+
+    private LocalDate validateCandidateDate(LocalDate date) {
+        if (date == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "A candidate date is required");
+        }
+        LocalDate today = LocalDate.now();
+        if (date.isBefore(today)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Candidate dates must be today or later");
+        }
+        if (date.isAfter(today.plusDays(MAX_DATE_DAYS_AHEAD))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Candidate dates must be within " + MAX_DATE_DAYS_AHEAD + " days");
+        }
+        return date;
     }
 
     private LocalDate validateDefaultDate(LocalDate requestedDefaultDate, List<LocalDate> dates) {
