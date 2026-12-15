@@ -48,8 +48,8 @@ public class EventService {
             SELECT e.id, e.title, e.description, e.status,
                    e.location, e.all_day, e.start_time, e.end_time,
                    e.voting_cutoff, e.resolution_mode, e.members_can_add_dates,
-                   e.confirmed_date_id, e.default_date_id,
-                   e.created_by, m.display_name, e.created_at
+                   e.confirmed_date_id, e.confirmed_at, e.resolution_method,
+                   e.default_date_id, e.created_by, m.display_name, e.created_at
             FROM events e
             JOIN members m ON m.id = e.created_by
             """;
@@ -142,7 +142,9 @@ public class EventService {
             int confirmedDateId = dateIds.get(event.dates().get(0));
             namedParameterJdbcTemplate.update("""
                             UPDATE events
-                            SET confirmed_date_id = :confirmedDateId
+                            SET confirmed_date_id = :confirmedDateId,
+                                confirmed_at = now(),
+                                resolution_method = 'SINGLE_DATE'
                             WHERE id = :eventId
                               AND group_id = :groupId
                             """,
@@ -583,6 +585,10 @@ public class EventService {
         event.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());
         Integer confirmedDateId = rs.getInt("confirmed_date_id");
         event.setConfirmedDateId(rs.wasNull() ? null : confirmedDateId);
+        if (rs.getTimestamp("confirmed_at") != null) {
+            event.setConfirmedAt(rs.getTimestamp("confirmed_at").toInstant());
+        }
+        event.setResolutionMethod(rs.getString("resolution_method"));
         Integer defaultDateId = rs.getInt("default_date_id");
         event.setDefaultDateId(rs.wasNull() ? null : defaultDateId);
         if (rs.getTimestamp("voting_cutoff") != null) {
