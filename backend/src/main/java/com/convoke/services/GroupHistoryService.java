@@ -18,6 +18,8 @@ import java.util.List;
 @Service
 public class GroupHistoryService {
 
+    public static final String SYSTEM_ACTOR_NAME = "System";
+
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final ActingMemberService actingMemberService;
 
@@ -48,7 +50,16 @@ public class GroupHistoryService {
         insertHistory(groupId, resolved.memberId(), resolved.displayName(), action, details);
     }
 
-    private void insertHistory(int groupId, int actorMemberId, String actorName,
+    /**
+     * Records one member-facing group activity entry with no acting member, for
+     * automatic system actions such as cutoff resolution.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordSystem(int groupId, GroupHistoryAction action, String details) {
+        insertHistory(groupId, null, SYSTEM_ACTOR_NAME, action, details);
+    }
+
+    private void insertHistory(int groupId, Integer actorMemberId, String actorName,
                                GroupHistoryAction action, String details) {
         String sql = """
                 INSERT INTO group_history (group_id, actor_member_id, actor_name, action, details)

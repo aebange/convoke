@@ -1,14 +1,14 @@
 import {Component} from '@angular/core';
 import {HttpErrorResponse} from '@angular/common/http';
 import {ActivatedRoute, ParamMap} from '@angular/router';
-import {Observable, of, Subject, merge} from 'rxjs';
-import {catchError, map, startWith, switchMap, take} from 'rxjs/operators';
+import {Observable, combineLatest, of, Subject, merge} from 'rxjs';
+import {catchError, map, shareReplay, startWith, switchMap, take} from 'rxjs/operators';
 import {AuthService} from '../../../services/auth.service';
 import {AvailabilityService} from '../../../services/availability.service';
 import {EventsService} from '../../../services/events.service';
 import {MemberSessionService} from '../../../services/member-session.service';
 import {AvailabilitySummary} from '../../../models/availability/availability.models';
-import {EventDate, EventStatus, EventSummary, ResolutionMode} from '../../../models/events/event.models';
+import {EventDate, EventStatus, EventSummary, ResolutionMethod, ResolutionMode} from '../../../models/events/event.models';
 import {
   findConfirmedDate,
   formatEventDateAndTime,
@@ -31,13 +31,16 @@ interface EventDetailsState {
 export class EventDetailsComponent {
 
   public readonly state$: Observable<EventDetailsState>;
+  public readonly canConfirm$: Observable<boolean>;
   public readonly groupId: number | null;
 
   public newDate = '';
   public voteError: string | null = null;
   public addDateError: string | null = null;
+  public confirmError: string | null = null;
   public votingInFlight = false;
   public addDateInFlight = false;
+  public confirmInFlight = false;
 
   private readonly activeMemberId: number | null;
   private readonly reloadRequests$ = new Subject<{showLoading: boolean}>();
@@ -60,8 +63,25 @@ export class EventDetailsComponent {
           switchMap((request: {showLoading: boolean}) =>
             this.requestEvent(eventId, request.showLoading))
         );
-      })
+      }),
+      shareReplay({bufferSize: 1, refCount: true})
     );
+
+    const activeMemberId$ = this.memberSessionService.activeMember$.pipe(
+      map(member => member ? member.id : null)
+    );
+    this.canConfirm$ = combineLatest([this.state$, activeMemberId$]).pipe(
+      map(([state, activeMemberId]) => this.isProposerCanConfirm(state.event, activeMemberId))
+    );
+  }
+
+  private isProposerCanConfirm(event: EventSummary | null, activeMemberId: number | null): boolean {
+    return event !== null
+      && event.status === 'PROPOSED'
+      && event.votingConfig !== null
+      && event.votingConfig.resolutionMode === 'MANUAL'
+      && activeMemberId !== null
+      && activeMemberId === event.createdById;
   }
 
   public retry(): void {
@@ -78,6 +98,23 @@ export class EventDetailsComponent {
 
   public resolutionModeLabel(mode: ResolutionMode): string {
     return mode === 'MANUAL' ? 'Manual' : 'Automatic';
+  }
+
+  public resolutionMethodLabel(method: ResolutionMethod | null): string {
+    switch (method) {
+      case 'CONSENSUS':
+        return 'Chosen at consensus';
+      case 'CUTOFF':
+        return 'Most votes';
+      case 'NO_VOTES':
+        return 'Default date';
+      case 'MANUAL':
+        return 'Confirmed by the proposer';
+      case 'SINGLE_DATE':
+        return 'Only date';
+      default:
+        return '';
+    }
   }
 
   public statusClass(status: EventStatus): string {
@@ -151,6 +188,11 @@ export class EventDetailsComponent {
       && !this.isVotingOpen(event);
   }
 
+  public showWaitingForProposer(event: EventSummary): boolean {
+    return this.showVotingClosed(event)
+      && event.votingConfig?.resolutionMode === 'MANUAL';
+  }
+
   public canAddDate(event: EventSummary): boolean {
     return event.status === 'PROPOSED'
       && event.votingConfig !== null
@@ -206,6 +248,29 @@ export class EventDetailsComponent {
       error: (error: HttpErrorResponse) => {
         this.addDateInFlight = false;
         this.addDateError = this.errorMessage(error, 'Could not add that date. Please try again.');
+      }
+    });
+  }
+
+  public confirmDate(event: EventSummary, date: EventDate): void {
+    if (this.confirmInFlight) {
+      return;
+    }
+    const groupName = this.authService.claims()?.groupName;
+    if (!groupName) {
+      return;
+    }
+
+    this.confirmError = null;
+    this.confirmInFlight = true;
+    this.eventsService.confirm(groupName, event.id, date.id).pipe(take(1)).subscribe({
+      next: () => {
+        this.confirmInFlight = false;
+        this.reloadRequests$.next({showLoading: false});
+      },
+      error: (error: HttpErrorResponse) => {
+        this.confirmInFlight = false;
+        this.confirmError = this.errorMessage(error, 'Could not confirm that date. Please try again.');
       }
     });
   }

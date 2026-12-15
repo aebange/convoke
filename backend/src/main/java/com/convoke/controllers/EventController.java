@@ -2,6 +2,7 @@ package com.convoke.controllers;
 
 import com.convoke.models.events.AddEventDateDTO;
 import com.convoke.models.events.CastVoteDTO;
+import com.convoke.models.events.ConfirmEventDateDTO;
 import com.convoke.models.events.GetEventDTO;
 import com.convoke.models.events.SaveEventDTO;
 import com.convoke.models.members.ActingMember;
@@ -86,6 +87,21 @@ public class EventController {
         eventService.assertGroupAccess(name, principal.getId());
         GetEventDTO updated = eventService.castVote(
                 principal.getId(), eventId, dateId, actor, body);
+        return ResponseEntity.ok(updated);
+    }
+
+    @ResponseBody
+    @RequestMapping(value = "/api/groups/{name}/events/{eventId}/confirm",
+            method = RequestMethod.POST)
+    public ResponseEntity<GetEventDTO> confirm(
+            @PathVariable("name") String name,
+            @PathVariable("eventId") int eventId,
+            @RequestBody ConfirmEventDateDTO body,
+            @ActingMemberParam ActingMember actor,
+            @AuthenticationPrincipal GroupPrincipal principal) {
+        eventService.assertGroupAccess(name, principal.getId());
+        GetEventDTO updated = eventService.confirmDate(
+                principal.getId(), eventId, body != null ? body.getDateId() : null, actor);
         return ResponseEntity.ok(updated);
     }
 }

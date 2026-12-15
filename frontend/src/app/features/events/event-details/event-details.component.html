@@ -77,6 +77,11 @@
           <div data-testid="event-details-scheduled-date" class="font-semibold">
             {{ scheduledDateLabel(event) }}
           </div>
+          <div *ngIf="resolutionMethodLabel(event.resolutionMethod) as methodLabel"
+               data-testid="event-details-resolution-method"
+               class="text-sm text-gray-500">
+            {{ methodLabel }}
+          </div>
         </ng-container>
 
         <ng-container *ngIf="event.status !== 'CONFIRMED'">
@@ -129,16 +134,36 @@
                   </button>
                 </div>
               </ng-container>
+
+              <div *ngIf="canConfirm$ | async" class="flex flex-wrap gap-2">
+                <button type="button"
+                        [attr.data-testid]="'event-details-confirm-' + date.id"
+                        [disabled]="confirmInFlight"
+                        (click)="confirmDate(event, date)"
+                        class="rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary disabled:opacity-60">
+                  {{ confirmInFlight ? 'Confirming...' : 'Confirm this date' }}
+                </button>
+              </div>
             </li>
           </ul>
 
-          <p *ngIf="showVotingClosed(event)" data-testid="event-details-voting-closed"
+          <p *ngIf="showWaitingForProposer(event)" data-testid="event-details-voting-waiting"
+             class="rounded-lg border border-border-primary bg-primary-50 p-3">
+            Voting closed, waiting for the proposer to confirm a date
+          </p>
+
+          <p *ngIf="showVotingClosed(event) && !showWaitingForProposer(event)"
+             data-testid="event-details-voting-closed"
              class="rounded-lg border border-border-primary bg-primary-50 p-3">
             Voting is closed.
           </p>
 
           <p *ngIf="voteError" data-testid="event-details-vote-error" class="text-red-600">
             {{ voteError }}
+          </p>
+
+          <p *ngIf="confirmError" data-testid="event-details-confirm-error" class="text-red-600">
+            {{ confirmError }}
           </p>
 
           <div *ngIf="canAddDate(event)" data-testid="event-details-add-date"

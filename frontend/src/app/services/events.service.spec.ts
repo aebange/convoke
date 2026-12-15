@@ -51,7 +51,9 @@ describe('EventsService', () => {
     votingConfig: null,
     dates: [],
     defaultDateId: null,
-    confirmedDateId: null
+    confirmedDateId: null,
+    confirmedAt: null,
+    resolutionMethod: null
   };
 
   beforeEach(() => {
@@ -195,5 +197,30 @@ describe('EventsService', () => {
     request.flush(event);
 
     expect(result).toEqual(event);
+  });
+
+  it('posts a manual date confirmation with the acting member through the interceptor', () => {
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    memberSession.setActiveMember(zoe);
+    const confirmed: EventSummary = {
+      ...event,
+      status: 'CONFIRMED',
+      confirmedDateId: 99,
+      confirmedAt: '2026-12-14T10:15:00Z',
+      resolutionMethod: 'MANUAL'
+    };
+    let result: EventSummary | undefined;
+
+    service.confirm('MyGroup', event.id, 99).subscribe(value => {
+      result = value;
+    });
+
+    const request = httpMock.expectOne(`${groupBase('MyGroup')}/events/12/confirm`);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('X-Convoke-Member')).toBe(String(MEMBER_ID));
+    expect(request.request.body).toEqual({dateId: 99});
+    request.flush(confirmed);
+
+    expect(result).toEqual(confirmed);
   });
 });

@@ -2,6 +2,8 @@ export type EventStatus = 'PROPOSED' | 'CONFIRMED';
 
 export type ResolutionMode = 'AUTOMATIC' | 'MANUAL';
 
+export type ResolutionMethod = 'SINGLE_DATE' | 'CONSENSUS' | 'CUTOFF' | 'NO_VOTES' | 'MANUAL';
+
 export interface VotingConfig {
   votingCutoff: string;
   responseOptions: string[];
@@ -39,6 +41,8 @@ export interface EventSummary {
   dates: EventDate[];
   defaultDateId: number | null;
   confirmedDateId: number | null;
+  confirmedAt: string | null;
+  resolutionMethod: ResolutionMethod | null;
 }
 
 export interface CreateEventRequest {
@@ -59,4 +63,8 @@ export interface AddEventDateRequest {
 
 export interface CastVoteRequest {
   optionId: number;
+}
+
+export interface ConfirmEventDateRequest {
+  dateId: number;
 }

@@ -5,6 +5,7 @@ import {environment} from '../../environments/environment';
 import {
   AddEventDateRequest,
   CastVoteRequest,
+  ConfirmEventDateRequest,
   CreateEventRequest,
   EventSummary
 } from '../models/events/event.models';
@@ -48,6 +49,14 @@ export class EventsService {
     const body: CastVoteRequest = {optionId};
     return this.http.put<EventSummary>(
       `${environment.baseUrl}/api/groups/${encodeURIComponent(groupName)}/events/${eventId}/dates/${dateId}/vote`,
+      body
+    );
+  }
+
+  public confirm(groupName: string, eventId: number, dateId: number): Observable<EventSummary> {
+    const body: ConfirmEventDateRequest = {dateId};
+    return this.http.post<EventSummary>(
+      `${environment.baseUrl}/api/groups/${encodeURIComponent(groupName)}/events/${eventId}/confirm`,
       body
     );
   }

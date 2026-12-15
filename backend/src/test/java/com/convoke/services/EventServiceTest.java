@@ -29,8 +29,11 @@ class EventServiceTest {
     @Mock
     private GroupHistoryService groupHistoryService;
 
+    @Mock
+    private EventResolutionService eventResolutionService;
+
     private EventService eventService() {
-        return new EventService(namedParameterJdbcTemplate, groupHistoryService);
+        return new EventService(namedParameterJdbcTemplate, groupHistoryService, eventResolutionService);
     }
 
     private SaveEventDTO validDto(List<LocalDate> dates) {
