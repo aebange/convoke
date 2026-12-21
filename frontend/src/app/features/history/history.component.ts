@@ -48,6 +48,9 @@ export class HistoryComponent {
     if (action === 'EVENT_VOTE_CAST') {
       return 'Vote cast';
     }
+    if (action === 'EVENT_RSVP_SET') {
+      return 'RSVP set';
+    }
 
     const readable = action ? action.replace(/_/g, ' ').trim().toLowerCase() : '';
     return readable ? readable.charAt(0).toUpperCase() + readable.slice(1) : 'Activity';

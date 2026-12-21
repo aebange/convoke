@@ -127,4 +127,21 @@ describe('HistoryComponent', () => {
     expect(renderedEntries()[0].textContent).toContain('Yes');
     expect(renderedEntries()[1].textContent).toContain('2026-12-20');
   });
+
+  it('shows a friendly label and details for an RSVP history entry', () => {
+    configure(of([
+      entry({
+        id: 3,
+        actorName: 'Bob',
+        action: 'EVENT_RSVP_SET',
+        details: 'Games night: GOING, 2 guests'
+      })
+    ]));
+
+    const rendered = renderedEntries();
+    expect(rendered.length).toBe(1);
+    expect(byTestId('history-actor')?.textContent).toContain('Bob');
+    expect(byTestId('history-action')?.textContent?.trim()).toBe('RSVP set');
+    expect(byTestId('history-details')?.textContent).toContain('Games night: GOING, 2 guests');
+  });
 });

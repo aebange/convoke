@@ -8,7 +8,15 @@ import {AvailabilityService} from '../../../services/availability.service';
 import {EventsService} from '../../../services/events.service';
 import {MemberSessionService} from '../../../services/member-session.service';
 import {AvailabilitySummary} from '../../../models/availability/availability.models';
-import {EventDate, EventStatus, EventSummary, ResolutionMethod, ResolutionMode} from '../../../models/events/event.models';
+import {
+  EventDate,
+  EventRsvp,
+  EventStatus,
+  EventSummary,
+  ResolutionMethod,
+  ResolutionMode,
+  RsvpStatus
+} from '../../../models/events/event.models';
 import {
   findConfirmedDate,
   formatEventDateAndTime,
@@ -24,6 +32,12 @@ interface EventDetailsState {
   notFound: boolean;
 }
 
+interface RsvpOption {
+  status: RsvpStatus;
+  label: string;
+  testId: string;
+}
+
 @Component({
   selector: 'app-event-details',
   templateUrl: './event-details.component.html',
@@ -34,17 +48,27 @@ export class EventDetailsComponent {
   public readonly state$: Observable<EventDetailsState>;
   public readonly canConfirm$: Observable<boolean>;
   public readonly groupId: number | null;
+  public readonly rsvpOptions: RsvpOption[] = [
+    {status: 'GOING', label: 'Going', testId: 'going'},
+    {status: 'MAYBE', label: 'Maybe', testId: 'maybe'},
+    {status: 'NOT_GOING', label: 'Not going', testId: 'not-going'}
+  ];
 
   public newDate = '';
   public voteError: string | null = null;
   public addDateError: string | null = null;
   public confirmError: string | null = null;
+  public rsvpGuestInput: string | null = null;
+  public rsvpGuestError: string | null = null;
+  public rsvpError: string | null = null;
   public votingInFlight = false;
   public addDateInFlight = false;
   public confirmInFlight = false;
+  public rsvpInFlight = false;
 
   private readonly activeMemberId: number | null;
   private readonly reloadRequests$ = new Subject<{showLoading: boolean}>();
+  private rsvpGuestBadInput = false;
 
   public constructor(
     private route: ActivatedRoute,
@@ -212,6 +236,95 @@ export class EventDetailsComponent {
   public onNewDateChange(event: Event): void {
     this.newDate = (event.target as HTMLInputElement).value;
     this.addDateError = null;
+  }
+
+  public currentRsvp(event: EventSummary): EventRsvp | null {
+    if (this.activeMemberId === null) {
+      return null;
+    }
+    return (event.rsvps ?? []).find(rsvp => rsvp.memberId === this.activeMemberId) ?? null;
+  }
+
+  public isRsvpSelected(event: EventSummary, status: RsvpStatus): boolean {
+    return this.currentRsvp(event)?.status === status;
+  }
+
+  public rsvpsFor(event: EventSummary, status: RsvpStatus): EventRsvp[] {
+    return (event.rsvps ?? []).filter(rsvp => rsvp.status === status);
+  }
+
+  public showGuestInput(event: EventSummary): boolean {
+    return this.currentRsvp(event)?.status !== 'NOT_GOING';
+  }
+
+  public guestCountValue(event: EventSummary): string {
+    if (this.rsvpGuestInput !== null) {
+      return this.rsvpGuestInput;
+    }
+    return String(this.currentRsvp(event)?.guestCount ?? 0);
+  }
+
+  public onGuestCountChange(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.rsvpGuestInput = input.value;
+    this.rsvpGuestBadInput = input.validity?.badInput ?? false;
+    this.rsvpGuestError = null;
+  }
+
+  public goingHeadcount(event: EventSummary): number {
+    return (event.rsvps ?? [])
+      .filter(rsvp => rsvp.status === 'GOING')
+      .reduce((total, rsvp) => total + 1 + rsvp.guestCount, 0);
+  }
+
+  public setRsvp(event: EventSummary, status: RsvpStatus): void {
+    if (this.rsvpInFlight) {
+      return;
+    }
+    const groupName = this.authService.claims()?.groupName;
+    if (!groupName) {
+      return;
+    }
+
+    let guestCount = 0;
+    if (status !== 'NOT_GOING') {
+      const parsed = this.parseGuestCount(event);
+      if (parsed === null) {
+        this.rsvpGuestError = 'Guests must be a whole number between 0 and 10.';
+        return;
+      }
+      guestCount = parsed;
+    }
+    this.rsvpGuestError = null;
+    this.rsvpError = null;
+    this.rsvpInFlight = true;
+    this.eventsService.rsvp(groupName, event.id, {status, guestCount}).pipe(take(1)).subscribe({
+      next: () => {
+        this.rsvpInFlight = false;
+        this.rsvpGuestInput = null;
+        this.rsvpGuestBadInput = false;
+        this.reloadRequests$.next({showLoading: false});
+      },
+      error: (error: HttpErrorResponse) => {
+        this.rsvpInFlight = false;
+        this.rsvpError = this.errorMessage(error, 'Could not save your RSVP. Please try again.');
+      }
+    });
+  }
+
+  private parseGuestCount(event: EventSummary): number | null {
+    if (this.rsvpGuestBadInput) {
+      return null;
+    }
+    const raw = this.guestCountValue(event).trim();
+    if (raw.length === 0) {
+      return 0;
+    }
+    if (!/^\d+$/.test(raw)) {
+      return null;
+    }
+    const value = Number(raw);
+    return Number.isInteger(value) && value >= 0 && value <= 10 ? value : null;
   }
 
   public castVote(event: EventSummary, date: EventDate, optionId: number | null): void {

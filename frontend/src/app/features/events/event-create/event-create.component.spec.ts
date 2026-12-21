@@ -38,6 +38,7 @@ describe('EventCreateComponent', () => {
     confirmedDateId: null,
     confirmedAt: null,
     resolutionMethod: null,
+    rsvps: [],
     ...overrides
   });
 

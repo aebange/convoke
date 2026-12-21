@@ -4,6 +4,8 @@ export type ResolutionMode = 'AUTOMATIC' | 'MANUAL';
 
 export type ResolutionMethod = 'SINGLE_DATE' | 'CONSENSUS' | 'CUTOFF' | 'NO_VOTES' | 'MANUAL';
 
+export type RsvpStatus = 'GOING' | 'MAYBE' | 'NOT_GOING';
+
 export interface VotingConfig {
   votingCutoff: string;
   responseOptions: string[];
@@ -16,6 +18,13 @@ export interface EventDateVote {
   memberId: number;
   memberName: string;
   optionId: number;
+}
+
+export interface EventRsvp {
+  memberId: number;
+  memberName: string;
+  status: RsvpStatus;
+  guestCount: number;
 }
 
 export interface EventDate {
@@ -43,6 +52,7 @@ export interface EventSummary {
   confirmedDateId: number | null;
   confirmedAt: string | null;
   resolutionMethod: ResolutionMethod | null;
+  rsvps: EventRsvp[];
 }
 
 export interface CreateEventRequest {
@@ -67,4 +77,9 @@ export interface CastVoteRequest {
 
 export interface ConfirmEventDateRequest {
   dateId: number;
+}
+
+export interface SaveRsvpRequest {
+  status: RsvpStatus;
+  guestCount: number;
 }
