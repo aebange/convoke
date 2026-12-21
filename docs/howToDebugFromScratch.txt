@@ -180,6 +180,18 @@ Part 2:  Setup Debugging in IntelliJ
     d. Pull Run / Stop MultiRun
 
 
+Exception Handler Debug Info
+----------------------------
+By default, the backend returns only a generic error message plus an exception code
+to clients.  Local development gets the raw exception message because the
+"1. Back-End" run configuration sets the environment variable:
+
+    EXCEPTION_HANDLER_RETURN_DEV_INFO=true
+
+This maps to exception_handler.return_dev_info (default false in application.yaml).
+In production, leave EXCEPTION_HANDLER_RETURN_DEV_INFO unset or set it to false so
+raw exception details are never returned to clients.
+
 WARNING!!!!
   In Windows, Chrome v111 update causes havoc with the Intellij Frontend Debugger
   Follow these steps to get it working with Chrome v111
