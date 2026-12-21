@@ -119,7 +119,12 @@ export class EventDetailsComponent {
   }
 
   public votingCutoffLabel(event: EventSummary): string {
-    return event.votingConfig ? formatVotingCutoff(event.votingConfig.votingCutoff) : '';
+    return event.votingConfig
+      ? formatVotingCutoff(
+        event.votingConfig.votingCutoff,
+        new Date(),
+        event.status === 'CONFIRMED' ? event.confirmedAt : null)
+      : '';
   }
 
   public resolutionModeLabel(mode: ResolutionMode): string {

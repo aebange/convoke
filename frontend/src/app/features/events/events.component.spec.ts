@@ -178,7 +178,7 @@ describe('EventsComponent', () => {
   });
 
   it('shows the voting cutoff only on events with voting', () => {
-    const cutoff = '2026-12-20T18:00:00Z';
+    const cutoff = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toISOString();
     configure(of([
       event({
         id: 2,
@@ -195,9 +195,52 @@ describe('EventsComponent', () => {
 
     const cutoffs = allByTestId('event-voting-cutoff');
     expect(cutoffs.length).toBe(1);
-    expect(cutoffs[0].textContent).toContain('Voting closes');
+    expect(cutoffs[0].textContent).toContain('Voting closes in');
     expect(cutoffs[0].textContent).toContain(formatVotingCutoff(cutoff));
-    expect(cutoffs[0].textContent).toContain('2026');
+    expect(cutoffs[0].textContent).toContain('4 days');
+  });
+
+  it('shows voting closed on an event preview once the cutoff is in the past', () => {
+    const cutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    configure(of([
+      event({
+        id: 2,
+        title: 'Voting event',
+        votingConfig: {
+          votingCutoff: cutoff,
+          responseOptions: ['Yes', 'No'],
+          resolutionMode: 'AUTOMATIC',
+          membersCanAddDates: true
+        }
+      })
+    ]));
+
+    const cutoffLabel = byTestId('event-voting-cutoff')?.textContent ?? '';
+    expect(cutoffLabel).toContain('Voting closed');
+    expect(cutoffLabel).toContain('10 minutes ago');
+  });
+
+  it('shows voting closed on a confirmed event even if the cutoff is in the future', () => {
+    const cutoff = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toISOString();
+    const confirmedAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    configure(of([
+      event({
+        id: 2,
+        title: 'Confirmed voting event',
+        status: 'CONFIRMED',
+        confirmedAt,
+        votingConfig: {
+          votingCutoff: cutoff,
+          responseOptions: ['Yes', 'No'],
+          resolutionMode: 'MANUAL',
+          membersCanAddDates: true
+        }
+      })
+    ]));
+
+    const cutoffLabel = byTestId('event-voting-cutoff')?.textContent ?? '';
+    expect(cutoffLabel).toContain('Voting closed');
+    expect(cutoffLabel).toContain('10 minutes ago');
   });
 
   it('shows the empty state when the group has no events', () => {

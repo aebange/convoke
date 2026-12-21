@@ -345,6 +345,7 @@ describe('EventDetailsComponent', () => {
     })));
 
     expect(byTestId(harness, 'event-details-voting-closed')?.textContent).toContain('Voting is closed');
+    expect(byTestId(harness, 'event-details-voting-cutoff')?.textContent).toContain('Voting closed');
     expect(byTestId(harness, 'event-details-add-date')).toBeNull();
     expect(byTestId(harness, 'event-details-vote-buttons')).toBeNull();
   });
@@ -492,7 +493,7 @@ describe('EventDetailsComponent', () => {
   });
 
   it('shows the voting cutoff, options, resolution and add-dates setting', async () => {
-    const cutoff = '2026-12-20T18:00:00Z';
+    const cutoff = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
     const harness = await render(of(event({
       votingConfig: {
         votingCutoff: cutoff,
@@ -506,7 +507,7 @@ describe('EventDetailsComponent', () => {
     expect(byTestId(harness, 'event-details-voting')).not.toBeNull();
     const cutoffLabel = byTestId(harness, 'event-details-voting-cutoff')?.textContent ?? '';
     expect(cutoffLabel).toContain(formatVotingCutoff(cutoff));
-    expect(cutoffLabel).toContain('2026');
+    expect(cutoffLabel).toContain('Voting closes in 2 hours');
 
     const options = Array.from(
       (harness.routeNativeElement as HTMLElement)
