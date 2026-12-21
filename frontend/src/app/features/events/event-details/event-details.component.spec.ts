@@ -398,6 +398,38 @@ describe('EventDetailsComponent', () => {
     expect(eventsService.get).toHaveBeenCalledTimes(2);
   });
 
+  it('rejects a past or too-far date before calling the service', async () => {
+    const currentEvent = event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig({membersCanAddDates: true}),
+      dates: [{id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []}]
+    });
+    const harness = await render(of(currentEvent));
+    const input = byTestId(harness, 'event-details-add-date-input') as HTMLInputElement;
+    expect(input.getAttribute('min')).not.toBeNull();
+    expect(input.getAttribute('max')).not.toBeNull();
+
+    input.value = dateInDays(-1);
+    input.dispatchEvent(new Event('input'));
+    harness.detectChanges();
+    (byTestId(harness, 'event-details-add-date-submit') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(eventsService.addDate).not.toHaveBeenCalled();
+    expect(byTestId(harness, 'event-details-add-date-error')?.textContent)
+      .toContain('Candidate dates must be today or later');
+
+    input.value = dateInDays(366);
+    input.dispatchEvent(new Event('input'));
+    harness.detectChanges();
+    (byTestId(harness, 'event-details-add-date-submit') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(eventsService.addDate).not.toHaveBeenCalled();
+    expect(byTestId(harness, 'event-details-add-date-error')?.textContent)
+      .toContain('Candidate dates must be within 365 days');
+  });
+
   it('shows a short message when adding a date is forbidden', async () => {
     const currentEvent = event({
       status: 'PROPOSED',

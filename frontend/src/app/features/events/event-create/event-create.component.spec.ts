@@ -1,4 +1,4 @@
-import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {ComponentFixture, TestBed, fakeAsync, tick} from '@angular/core/testing';
 import {CommonModule} from '@angular/common';
 import {HttpErrorResponse} from '@angular/common/http';
 import {ReactiveFormsModule} from '@angular/forms';
@@ -137,18 +137,19 @@ describe('EventCreateComponent', () => {
     ) as HTMLInputElement[];
   }
 
-  function localDateTimeInput(date: Date): string {
-    const pad = (value: number): string => String(value).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-      + `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  function futureCutoffDate(): string {
+    return dateInDays(1);
   }
 
-  function futureCutoffInput(): string {
-    return localDateTimeInput(new Date(Date.now() + 24 * 60 * 60 * 1000));
+  function endOfDayIso(date: string): string {
+    const [year, month, day] = date.split('-').map(Number);
+    return new Date(year, month - 1, day, 23, 59, 59, 999).toISOString();
   }
 
-  function pastCutoffInput(): string {
-    return localDateTimeInput(new Date(Date.now() - 60 * 60 * 1000));
+  function dateTimeIso(date: string, time: string): string {
+    const [year, month, day] = date.split('-').map(Number);
+    const [hours, minutes] = time.split(':').map(Number);
+    return new Date(year, month - 1, day, hours, minutes, 0, 0).toISOString();
   }
 
   it('adds an information button to every event-create field', () => {
@@ -160,12 +161,12 @@ describe('EventCreateComponent', () => {
       {testId: 'event-create-title-info', fieldName: 'Title'},
       {testId: 'event-create-description-info', fieldName: 'Description'},
       {testId: 'event-create-location-info', fieldName: 'Location'},
-      {testId: 'event-create-dates-info', fieldName: 'Dates'},
+      {testId: 'event-create-dates-info', fieldName: 'Date options'},
       {testId: 'event-create-all-day-info', fieldName: 'All day'},
       {testId: 'event-create-start-info', fieldName: 'Starts'},
       {testId: 'event-create-end-info', fieldName: 'Ends'},
-      {testId: 'event-create-default-date-info', fieldName: 'Favorite date'},
-      {testId: 'event-create-voting-cutoff-info', fieldName: 'Voting cutoff'},
+      {testId: 'event-create-default-date-info', fieldName: 'Preferred date'},
+      {testId: 'event-create-voting-cutoff-info', fieldName: 'Voting cutoff date'},
       {testId: 'event-create-voting-options-info', fieldName: 'Response options'},
       {testId: 'event-create-voting-resolution-info', fieldName: 'Resolution'},
       {testId: 'event-create-voting-members-can-add-info', fieldName: 'Members can add dates'}
@@ -267,6 +268,59 @@ describe('EventCreateComponent', () => {
       endTime: null
     });
     expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events', 42]);
+  });
+
+  it('blocks submit and shows an error for a candidate date in the past', () => {
+    configure();
+
+    typeInto('event-create-title', 'Games night');
+    enterDate(0, dateInDays(-1));
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-date-error-0')?.textContent)
+      .toContain('Candidate dates must be today or later');
+  });
+
+  it('blocks submit and shows an error for a candidate date too far ahead', () => {
+    configure();
+
+    typeInto('event-create-title', 'Games night');
+    enterDate(0, dateInDays(366));
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-date-error-0')?.textContent)
+      .toContain('Candidate dates must be within 365 days');
+  });
+
+  it('blocks submit and shows an error for duplicate candidate dates', () => {
+    configure();
+    const date = dateInDays(5);
+
+    typeInto('event-create-title', 'Games night');
+    pickDates(date, date);
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-dates-error')?.textContent)
+      .toContain('Candidate dates must be unique');
+  });
+
+  it('blocks submit and shows an error for more than 20 candidate dates', () => {
+    configure();
+    typeInto('event-create-title', 'Games night');
+    for (let i = 0; i < 20; i++) {
+      click('event-create-add-date');
+    }
+    for (let i = 0; i < 21; i++) {
+      typeInto(`event-create-date-${i}`, dateInDays(i + 1));
+    }
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-dates-error')?.textContent)
+      .toContain('An event may have at most 20 candidate dates');
   });
 
   it('shows no all-day or time controls with no dates and places them with dates once chosen', () => {
@@ -408,7 +462,7 @@ describe('EventCreateComponent', () => {
     expect(router.navigate).not.toHaveBeenCalled();
   });
 
-  it('shows availability for the chosen dates and requests the range once for several dates', () => {
+  it('shows availability for the chosen dates and requests the range once for several dates', fakeAsync(() => {
     configure();
     const first = dateInDays(5);
     const second = dateInDays(6);
@@ -437,11 +491,15 @@ describe('EventCreateComponent', () => {
     availabilityService.summary.and.returnValue(of(summary));
 
     enterDate(0, first);
+    tick(300);
+    fixture.detectChanges();
 
     expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', first, first);
     expect(allByTestId('date-availability').length).toBe(1);
 
     enterDate(1, second);
+    tick(300);
+    fixture.detectChanges();
 
     expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', first, second);
     const blocks = allByTestId('date-availability');
@@ -450,7 +508,29 @@ describe('EventCreateComponent', () => {
     expect(blocks[0].textContent).toContain('free');
     expect(blocks[1].textContent).toContain('Bob');
     expect(blocks[1].textContent).toContain('partly');
-  });
+  }));
+
+  it('does not request availability for invalid partial dates while typing', fakeAsync(() => {
+    configure();
+    availabilityService.summary.and.returnValue(of(emptySummary()));
+    const later = dateInDays(20);
+
+    typeInto('event-create-date-0', '0002-01-23');
+    tick(300);
+    fixture.detectChanges();
+    expect(availabilityService.summary).not.toHaveBeenCalled();
+
+    typeInto('event-create-date-0', dateInDays(10));
+    typeInto('event-create-date-0', later);
+    tick(299);
+    fixture.detectChanges();
+    expect(availabilityService.summary).not.toHaveBeenCalled();
+
+    tick(1);
+    fixture.detectChanges();
+    expect(availabilityService.summary).toHaveBeenCalledTimes(1);
+    expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', later, later);
+  }));
 
   it('shows the voting section only with two or more dates and a note for a single date', () => {
     configure();
@@ -496,6 +576,7 @@ describe('EventCreateComponent', () => {
     pickDates(first, second);
 
     expect(byTestId('event-create-voting-cutoff')).not.toBeNull();
+    expect(byTestId('event-create-voting-cutoff-time')).not.toBeNull();
     const options = optionInputs();
     expect(options.length).toBe(2);
     expect(options[0].value).toBe('Yes');
@@ -505,7 +586,7 @@ describe('EventCreateComponent', () => {
     expect((byTestId('event-create-voting-members-can-add') as HTMLInputElement).checked).toBeTrue();
   });
 
-  it('shows the favorite date only when voting is configured and defaults to the earliest date', () => {
+  it('shows the preferred date only when voting is configured and defaults to the earliest date', () => {
     configure();
     const later = dateInDays(6);
     const earlier = dateInDays(5);
@@ -551,6 +632,24 @@ describe('EventCreateComponent', () => {
     });
   });
 
+  it('labels dates as date options and explains that one date skips voting', () => {
+    configure();
+
+    const datesSection = byTestId('event-create-dates-section')?.textContent ?? '';
+    expect(datesSection).toContain('Date options');
+    expect(datesSection)
+      .toContain('Add one date option to schedule immediately without voting, or two or more to let members vote.');
+
+    enterDate(0, dateInDays(5));
+
+    expect(byTestId('event-create-single-date-note')?.textContent).toContain('voting is skipped');
+    expect(byTestId('event-create-single-date-note')?.textContent).toContain('scheduled immediately');
+
+    enterDate(1, dateInDays(6));
+
+    expect(byTestId('event-create-dates-section')?.textContent).toContain('Preferred date');
+  });
+
   it('blocks submit and shows an error when several dates have no cutoff', () => {
     configure();
     eventsService.create.and.returnValue(of(event({id: 42})));
@@ -570,7 +669,7 @@ describe('EventCreateComponent', () => {
 
     typeInto('event-create-title', 'Games night');
     pickDates(dateInDays(5), dateInDays(6));
-    typeInto('event-create-voting-cutoff', pastCutoffInput());
+    typeInto('event-create-voting-cutoff', dateInDays(-1));
     submit();
 
     expect(eventsService.create).not.toHaveBeenCalled();
@@ -583,7 +682,7 @@ describe('EventCreateComponent', () => {
     eventsService.create.and.returnValue(of(event({id: 42})));
     const first = dateInDays(5);
     const second = dateInDays(6);
-    const cutoffInput = futureCutoffInput();
+    const cutoffInput = futureCutoffDate();
 
     typeInto('event-create-title', 'Games night');
     pickDates(first, second);
@@ -600,7 +699,7 @@ describe('EventCreateComponent', () => {
       dates: [first, second],
       defaultDate: first,
       votingConfig: {
-        votingCutoff: new Date(cutoffInput).toISOString(),
+        votingCutoff: endOfDayIso(cutoffInput),
         responseOptions: ['Yes', 'No'],
         resolutionMode: 'AUTOMATIC',
         membersCanAddDates: true
@@ -608,7 +707,23 @@ describe('EventCreateComponent', () => {
     });
   });
 
-  it('sends the chosen favorite date when several dates are submitted', () => {
+  it('uses the optional cutoff time when provided', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+    const cutoffDate = dateInDays(2);
+    const cutoffTime = '18:35';
+
+    typeInto('event-create-title', 'Games night');
+    pickDates(dateInDays(5), dateInDays(6));
+    typeInto('event-create-voting-cutoff', cutoffDate);
+    typeInto('event-create-voting-cutoff-time', cutoffTime);
+    submit();
+
+    const request = eventsService.create.calls.mostRecent().args[1] as CreateEventRequest;
+    expect(request.votingConfig?.votingCutoff).toBe(dateTimeIso(cutoffDate, cutoffTime));
+  });
+
+  it('sends the chosen preferred date when several dates are submitted', () => {
     configure();
     eventsService.create.and.returnValue(of(event({id: 42})));
     const first = dateInDays(5);
@@ -616,7 +731,7 @@ describe('EventCreateComponent', () => {
 
     typeInto('event-create-title', 'Games night');
     pickDates(first, second);
-    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    typeInto('event-create-voting-cutoff', futureCutoffDate());
     setSelectValue('event-create-default-date', second);
     submit();
 
@@ -629,7 +744,7 @@ describe('EventCreateComponent', () => {
   it('sends Manual resolution when selected', () => {
     configure();
     eventsService.create.and.returnValue(of(event({id: 42})));
-    const cutoffInput = futureCutoffInput();
+    const cutoffInput = futureCutoffDate();
 
     typeInto('event-create-title', 'Games night');
     pickDates(dateInDays(5), dateInDays(6));
@@ -644,7 +759,7 @@ describe('EventCreateComponent', () => {
   it('sends membersCanAddDates false when unchecked', () => {
     configure();
     eventsService.create.and.returnValue(of(event({id: 42})));
-    const cutoffInput = futureCutoffInput();
+    const cutoffInput = futureCutoffDate();
 
     typeInto('event-create-title', 'Games night');
     pickDates(dateInDays(5), dateInDays(6));
@@ -662,7 +777,7 @@ describe('EventCreateComponent', () => {
 
     typeInto('event-create-title', 'Games night');
     pickDates(dateInDays(5), dateInDays(6));
-    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    typeInto('event-create-voting-cutoff', futureCutoffDate());
     typeInto('event-create-voting-option-0', '  Yes  ');
     typeInto('event-create-voting-option-1', '  No  ');
     submit();
@@ -677,7 +792,7 @@ describe('EventCreateComponent', () => {
 
     typeInto('event-create-title', 'Games night');
     pickDates(dateInDays(5), dateInDays(6));
-    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    typeInto('event-create-voting-cutoff', futureCutoffDate());
     typeInto('event-create-voting-option-1', ' yes ');
     submit();
 
@@ -692,7 +807,7 @@ describe('EventCreateComponent', () => {
 
     typeInto('event-create-title', 'Games night');
     pickDates(dateInDays(5), dateInDays(6));
-    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    typeInto('event-create-voting-cutoff', futureCutoffDate());
     typeInto('event-create-voting-option-1', '   ');
     submit();
 
@@ -707,7 +822,7 @@ describe('EventCreateComponent', () => {
 
     typeInto('event-create-title', 'Games night');
     pickDates(dateInDays(5), dateInDays(6));
-    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    typeInto('event-create-voting-cutoff', futureCutoffDate());
     click('event-create-voting-remove-option-1');
     submit();
 
@@ -723,7 +838,7 @@ describe('EventCreateComponent', () => {
 
     typeInto('event-create-title', 'Games night');
     pickDates(dateInDays(5), dateInDays(6));
-    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    typeInto('event-create-voting-cutoff', futureCutoffDate());
     for (let i = 0; i < 5; i++) {
       click('event-create-voting-add-option');
     }
@@ -745,7 +860,7 @@ describe('EventCreateComponent', () => {
 
     typeInto('event-create-title', 'Games night');
     pickDates(first, dateInDays(6));
-    typeInto('event-create-voting-cutoff', futureCutoffInput());
+    typeInto('event-create-voting-cutoff', futureCutoffDate());
     click('event-create-remove-date-1');
 
     expect(byTestId('event-create-voting-cutoff')).toBeNull();

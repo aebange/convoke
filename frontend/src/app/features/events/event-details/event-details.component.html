@@ -171,6 +171,7 @@
             <label class="flex flex-col gap-1">
               <span class="text-sm font-semibold">Add a date</span>
               <input type="date" data-testid="event-details-add-date-input"
+                     [attr.min]="minDate" [attr.max]="maxDate"
                      [value]="newDate" (input)="onNewDateChange($event)"
                      class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
             </label>

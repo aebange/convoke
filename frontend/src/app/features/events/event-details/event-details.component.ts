@@ -14,6 +14,7 @@ import {
   formatEventDateAndTime,
   formatVotingCutoff
 } from '../../../utilities/event-time';
+import {candidateDateErrorMessage, maxDateValue, todayDateValue} from '../../../utilities/event-dates';
 
 interface EventDetailsState {
   event: EventSummary | null;
@@ -200,8 +201,17 @@ export class EventDetailsComponent {
       && this.isVotingOpen(event);
   }
 
+  public get minDate(): string {
+    return todayDateValue();
+  }
+
+  public get maxDate(): string {
+    return maxDateValue();
+  }
+
   public onNewDateChange(event: Event): void {
     this.newDate = (event.target as HTMLInputElement).value;
+    this.addDateError = null;
   }
 
   public castVote(event: EventSummary, date: EventDate, optionId: number | null): void {
@@ -230,6 +240,11 @@ export class EventDetailsComponent {
   public addDate(event: EventSummary): void {
     const date = this.newDate.trim();
     if (date.length === 0 || this.addDateInFlight) {
+      return;
+    }
+    const validationError = candidateDateErrorMessage(date);
+    if (validationError) {
+      this.addDateError = validationError;
       return;
     }
     const groupName = this.authService.claims()?.groupName;

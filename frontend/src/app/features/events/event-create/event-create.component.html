@@ -56,21 +56,35 @@
          class="flex flex-col gap-4 border-t border-border-primary pt-3">
       <div class="flex flex-col gap-2" formArrayName="dates" data-testid="event-create-dates">
         <span class="inline-flex items-center gap-1 text-sm font-semibold">
-          Dates <span class="font-normal text-gray-500">(optional)</span>
-          <app-info-tooltip fieldName="Dates" testId="event-create-dates-info"
-                            text="Enter options for when you think this event could be"></app-info-tooltip>
+          Date options <span class="font-normal text-gray-500">(optional)</span>
+          <app-info-tooltip fieldName="Date options" testId="event-create-dates-info"
+                            text="Enter options for when you think this event could be. Add two or more so members can vote, or just one to skip voting and schedule the event immediately."></app-info-tooltip>
         </span>
-        <div *ngFor="let dateControl of datesArray.controls; let i = index" class="flex items-center gap-2">
-          <input [formControlName]="i" type="date" [attr.data-testid]="'event-create-date-' + i"
-                 (input)="onDateChange(i, $event)"
-                 class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
-          <button type="button" (click)="removeDate(i)"
-                  [attr.data-testid]="'event-create-remove-date-' + i"
-                  [attr.aria-label]="'Remove date ' + (i + 1)"
-                  class="rounded-lg border border-primary px-3 py-2 text-sm font-semibold text-primary">
-            Remove
-          </button>
+        <span class="text-xs text-gray-500">
+          Add one date option to schedule immediately without voting, or two or more to let members vote.
+        </span>
+        <div *ngFor="let dateControl of datesArray.controls; let i = index" class="flex flex-col gap-1">
+          <div class="flex items-center gap-2">
+            <input [formControlName]="i" type="date" [attr.data-testid]="'event-create-date-' + i"
+                   [attr.min]="minDate" [attr.max]="maxDate"
+                   (input)="onDateChange(i, $event)"
+                   class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+            <button type="button" (click)="removeDate(i)"
+                    [attr.data-testid]="'event-create-remove-date-' + i"
+                    [attr.aria-label]="'Remove date ' + (i + 1)"
+                    class="rounded-lg border border-primary px-3 py-2 text-sm font-semibold text-primary">
+              Remove
+            </button>
+          </div>
+          <span *ngIf="dateErrorMessage(i) as dateError"
+                [attr.data-testid]="'event-create-date-error-' + i" class="text-sm text-red-600">
+            {{ dateError }}
+          </span>
         </div>
+        <span *ngIf="datesErrorMessage() as datesError"
+              data-testid="event-create-dates-error" class="text-sm text-red-600">
+          {{ datesError }}
+        </span>
         <div>
           <button type="button" (click)="addDate()" data-testid="event-create-add-date"
                   class="rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary">
@@ -142,16 +156,16 @@
 
       <p *ngIf="hasExactlyOneDate()" data-testid="event-create-single-date-note"
          class="rounded-lg border border-border-primary bg-primary-50 p-3 text-sm text-primary">
-        This event will be scheduled immediately and opens for RSVPs.
+        Only one date option was selected, so voting is skipped. This event will be scheduled immediately and opens for RSVPs.
       </p>
 
       <div *ngIf="hasVotingDates()" data-testid="event-create-voting-area"
            class="flex flex-col gap-4 border-t border-border-primary pt-3">
         <label class="flex flex-col gap-1">
           <span class="inline-flex items-center gap-1 text-sm font-semibold">
-            Favorite date
-            <app-info-tooltip fieldName="Favorite date" testId="event-create-default-date-info"
-                              text="The date you would pick. It is used automatically if nobody votes by the cutoff."></app-info-tooltip>
+            Preferred date
+            <app-info-tooltip fieldName="Preferred date" testId="event-create-default-date-info"
+                              text="The date you would prefer. It is used automatically if nobody votes by the cutoff."></app-info-tooltip>
           </span>
           <select formControlName="defaultDate" data-testid="event-create-default-date"
                   class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary">
@@ -163,19 +177,28 @@
 
         <div formGroupName="votingConfig" data-testid="event-create-voting-section"
              class="flex flex-col gap-4">
-          <label class="flex flex-col gap-1">
-            <span class="inline-flex items-center gap-1 text-sm font-semibold">
-              Voting cutoff <span class="font-normal text-gray-500">(required)</span>
-              <app-info-tooltip fieldName="Voting cutoff" testId="event-create-voting-cutoff-info"
-                                text="The deadline for voting. Votes and new dates are not accepted after this time."></app-info-tooltip>
-            </span>
-            <input formControlName="votingCutoff" type="datetime-local" data-testid="event-create-voting-cutoff"
-                   class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
-            <span *ngIf="cutoffErrorMessage() as cutoffError"
-                  data-testid="event-create-voting-cutoff-error" class="text-sm text-red-600">
-              {{ cutoffError }}
-            </span>
-          </label>
+          <div class="flex flex-col gap-4 sm:flex-row">
+            <label class="flex flex-col gap-1 w-full">
+              <span class="inline-flex items-center gap-1 text-sm font-semibold">
+                Voting cutoff date <span class="font-normal text-gray-500">(required)</span>
+                <app-info-tooltip fieldName="Voting cutoff date" testId="event-create-voting-cutoff-info"
+                                  text="The deadline for voting. Choose a date and optionally a time; if you leave the time blank, voting closes at the end of that day."></app-info-tooltip>
+              </span>
+              <input formControlName="votingCutoff" type="date" data-testid="event-create-voting-cutoff"
+                     [attr.min]="minDate"
+                     class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+            </label>
+            <label class="flex flex-col gap-1 w-full">
+              <span class="text-sm font-semibold">Cutoff time <span class="font-normal text-gray-500">(optional)</span></span>
+              <input formControlName="votingCutoffTime" type="time" data-testid="event-create-voting-cutoff-time"
+                     class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+            </label>
+          </div>
+          <span class="text-xs text-gray-500">Leave the time blank to close voting at the end of the selected day.</span>
+          <span *ngIf="cutoffErrorMessage() as cutoffError"
+                data-testid="event-create-voting-cutoff-error" class="text-sm text-red-600">
+            {{ cutoffError }}
+          </span>
 
           <div class="flex flex-col gap-2" formArrayName="responseOptions" data-testid="event-create-voting-options">
             <span class="inline-flex items-center gap-1 text-sm font-semibold">
