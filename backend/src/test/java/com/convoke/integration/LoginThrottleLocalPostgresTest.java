@@ -69,6 +69,7 @@ class LoginThrottleLocalPostgresTest {
         registry.add("app.datasource.maxPoolSize", () -> "3");
         registry.add("app.datasource.flyway-migrate-on-startup", () -> "true");
         registry.add("app.datasource.flyway-clean-on-startup", () -> "false");
+        registry.add("app.resolution.scheduler.enabled", () -> "false");
         registry.add("convoke.jwt.secret", () -> JWT_SECRET);
         registry.add("convoke.jwt.expiration-days", () -> "30");
     }

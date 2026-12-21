@@ -48,14 +48,15 @@ public class EventService {
             SELECT e.id, e.title, e.description, e.status,
                    e.location, e.all_day, e.start_time, e.end_time,
                    e.voting_cutoff, e.resolution_mode, e.members_can_add_dates,
-                   e.confirmed_date_id, e.default_date_id,
-                   e.created_by, m.display_name, e.created_at
+                   e.confirmed_date_id, e.confirmed_at, e.resolution_method,
+                   e.default_date_id, e.created_by, m.display_name, e.created_at
             FROM events e
             JOIN members m ON m.id = e.created_by
             """;
 
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final GroupHistoryService groupHistoryService;
+    private final EventResolutionService eventResolutionService;
 
     record ValidatedEvent(String title, String description, String location,
                           boolean allDay, LocalTime startTime, LocalTime endTime,
@@ -72,9 +73,11 @@ public class EventService {
     }
 
     public EventService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
-                        GroupHistoryService groupHistoryService) {
+                        GroupHistoryService groupHistoryService,
+                        EventResolutionService eventResolutionService) {
         this.namedParameterJdbcTemplate = namedParameterJdbcTemplate;
         this.groupHistoryService = groupHistoryService;
+        this.eventResolutionService = eventResolutionService;
     }
 
     /**
@@ -102,8 +105,20 @@ public class EventService {
      * Returns the group's events, newest first. The group comes from the authenticated
      * principal, never from the request.
      */
-    @Transactional(readOnly = true)
+    @Transactional(rollbackFor = Exception.class)
     public List<GetEventDTO> list(int groupId) {
+        List<GetEventDTO> events = loadEventsForList(groupId);
+        boolean resolvedAny = false;
+        for (GetEventDTO event : events) {
+            if (isAutomaticResolutionDue(event)) {
+                eventResolutionService.resolveIfDue(groupId, event.getId());
+                resolvedAny = true;
+            }
+        }
+        return resolvedAny ? loadEventsForList(groupId) : events;
+    }
+
+    private List<GetEventDTO> loadEventsForList(int groupId) {
         String sql = SELECT_COLUMNS + """
                 WHERE e.group_id = :groupId
                 ORDER BY e.created_at DESC, e.id DESC
@@ -125,9 +140,22 @@ public class EventService {
      * Returns one event scoped to the group. Another group's event id is reported as
      * 404 so it does not reveal that the event exists elsewhere.
      */
-    @Transactional(readOnly = true)
+    @Transactional(rollbackFor = Exception.class)
     public GetEventDTO get(int groupId, int eventId) {
-        return findById(groupId, eventId);
+        GetEventDTO event = findById(groupId, eventId);
+        if (isAutomaticResolutionDue(event)) {
+            eventResolutionService.resolveIfDue(groupId, eventId);
+            event = findById(groupId, eventId);
+        }
+        return event;
+    }
+
+    private boolean isAutomaticResolutionDue(GetEventDTO event) {
+        return "PROPOSED".equals(event.getStatus())
+                && event.getVotingConfig() != null
+                && "AUTOMATIC".equals(event.getVotingConfig().getResolutionMode())
+                && event.getVotingConfig().getVotingCutoff() != null
+                && !event.getVotingConfig().getVotingCutoff().isAfter(Instant.now());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -142,7 +170,9 @@ public class EventService {
             int confirmedDateId = dateIds.get(event.dates().get(0));
             namedParameterJdbcTemplate.update("""
                             UPDATE events
-                            SET confirmed_date_id = :confirmedDateId
+                            SET confirmed_date_id = :confirmedDateId,
+                                confirmed_at = now(),
+                                resolution_method = 'SINGLE_DATE'
                             WHERE id = :eventId
                               AND group_id = :groupId
                             """,
@@ -170,6 +200,13 @@ public class EventService {
 
         groupHistoryService.record(
                 groupId, actor, GroupHistoryAction.EVENT_CREATED, event.title());
+        if (confirmed) {
+            LocalDate confirmedDate = event.dates().get(0);
+            groupHistoryService.record(
+                    groupId, actor, GroupHistoryAction.EVENT_DATE_CONFIRMED,
+                    ResolutionRules.confirmationDetails(
+                            confirmedDate, ResolutionRules.Method.SINGLE_DATE));
+        }
 
         return findById(groupId, eventId);
     }
@@ -229,7 +266,7 @@ public class EventService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An option is required");
         }
 
-        EventVotingState event = fetchEventVotingState(groupId, eventId, false);
+        EventVotingState event = fetchEventVotingState(groupId, eventId, true);
         if (!"PROPOSED".equals(event.status()) || event.votingCutoff() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Voting is not open for this event");
@@ -301,6 +338,78 @@ public class EventService {
             groupHistoryService.record(
                     groupId, actor, GroupHistoryAction.EVENT_VOTE_CAST, optionLabel);
         }
+
+        eventResolutionService.resolveEarlyEnd(groupId, eventId, actor);
+
+        return findById(groupId, eventId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public GetEventDTO confirmDate(int groupId, int eventId, Integer dateId, ActingMember actor) {
+        if (dateId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A date is required");
+        }
+
+        SqlRowSet eventRs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT e.status, e.created_by, e.resolution_mode
+                        FROM events e
+                        WHERE e.id = :eventId
+                          AND e.group_id = :groupId
+                        FOR UPDATE
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId));
+        if (!eventRs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found");
+        }
+        if (!"PROPOSED".equals(eventRs.getString("status"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is already confirmed");
+        }
+        if (eventRs.getInt("created_by") != actor.memberId()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Only the proposer can confirm a date");
+        }
+        if (!"MANUAL".equals(eventRs.getString("resolution_mode"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This event resolves automatically");
+        }
+
+        SqlRowSet dateRs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT d.proposed_date
+                        FROM event_dates d
+                        JOIN events e ON e.id = d.event_id
+                        WHERE d.id = :dateId
+                          AND d.event_id = :eventId
+                          AND e.group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("dateId", dateId)
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId));
+        if (!dateRs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event date not found");
+        }
+        LocalDate confirmedDate = dateRs.getDate("proposed_date").toLocalDate();
+
+        namedParameterJdbcTemplate.update("""
+                        UPDATE events
+                        SET status = 'CONFIRMED',
+                            confirmed_date_id = :dateId,
+                            confirmed_at = now(),
+                            resolution_method = 'MANUAL'
+                        WHERE id = :eventId
+                          AND group_id = :groupId
+                          AND status = 'PROPOSED'
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("dateId", dateId)
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId));
+
+        groupHistoryService.record(
+                groupId, actor, GroupHistoryAction.EVENT_DATE_CONFIRMED,
+                ResolutionRules.confirmationDetails(confirmedDate, ResolutionRules.Method.MANUAL));
 
         return findById(groupId, eventId);
     }
@@ -583,6 +692,10 @@ public class EventService {
         event.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());
         Integer confirmedDateId = rs.getInt("confirmed_date_id");
         event.setConfirmedDateId(rs.wasNull() ? null : confirmedDateId);
+        if (rs.getTimestamp("confirmed_at") != null) {
+            event.setConfirmedAt(rs.getTimestamp("confirmed_at").toInstant());
+        }
+        event.setResolutionMethod(rs.getString("resolution_method"));
         Integer defaultDateId = rs.getInt("default_date_id");
         event.setDefaultDateId(rs.wasNull() ? null : defaultDateId);
         if (rs.getTimestamp("voting_cutoff") != null) {

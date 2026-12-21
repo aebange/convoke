@@ -1,0 +1,23 @@
+<span class="relative inline-flex items-center align-middle"
+      (mouseenter)="onMouseEnter()"
+      (mouseleave)="onMouseLeave()">
+  <button type="button"
+          [attr.data-testid]="testId"
+          [attr.aria-label]="'More information about ' + fieldName"
+          [attr.aria-expanded]="open ? 'true' : 'false'"
+          [attr.aria-describedby]="open ? tooltipId : null"
+          (focus)="onFocus()"
+          (blur)="onBlur()"
+          (click)="onClick($event)"
+          (keydown.escape)="close()"
+          class="inline-flex h-4 w-4 items-center justify-center rounded-full text-gray-500 hover:text-primary focus:outline-none focus:ring-2 focus:ring-primary">
+    <i class="fa-solid fa-circle-info text-xxs" aria-hidden="true"></i>
+  </button>
+  <span *ngIf="open"
+        role="tooltip"
+        [id]="tooltipId"
+        [attr.data-testid]="testId ? testId + '-tooltip' : null"
+        class="absolute left-0 top-full z-20 mt-1 w-64 max-w-[80vw] rounded-lg border border-primary bg-white p-3 text-left text-xs font-normal normal-case leading-snug tracking-normal text-primary shadow-lg">
+    {{ text }}
+  </span>
+</span>

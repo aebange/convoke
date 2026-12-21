@@ -1,5 +1,6 @@
 package com.convoke.models.events;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
@@ -19,6 +20,8 @@ public class GetEventDTO {
     private VotingConfigDTO votingConfig;
     private Integer defaultDateId;
     private Integer confirmedDateId;
+    private Instant confirmedAt;
+    private String resolutionMethod;
     private List<GetEventDateDTO> dates;
 
     public int getId() { return id; }
@@ -62,6 +65,12 @@ public class GetEventDTO {
 
     public Integer getConfirmedDateId() { return confirmedDateId; }
     public void setConfirmedDateId(Integer confirmedDateId) { this.confirmedDateId = confirmedDateId; }
+
+    public Instant getConfirmedAt() { return confirmedAt; }
+    public void setConfirmedAt(Instant confirmedAt) { this.confirmedAt = confirmedAt; }
+
+    public String getResolutionMethod() { return resolutionMethod; }
+    public void setResolutionMethod(String resolutionMethod) { this.resolutionMethod = resolutionMethod; }
 
     public List<GetEventDateDTO> getDates() { return dates; }
     public void setDates(List<GetEventDateDTO> dates) { this.dates = dates; }

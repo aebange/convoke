@@ -48,6 +48,7 @@ import { EventsComponent } from './features/events/events.component';
 import { EventCreateComponent } from './features/events/event-create/event-create.component';
 import { EventDetailsComponent } from './features/events/event-details/event-details.component';
 import { DateAvailabilityComponent } from './features/events/date-availability/date-availability.component';
+import { InfoTooltipComponent } from './features/events/info-tooltip/info-tooltip.component';
 import { MobileFooterComponent } from './layout/footer/mobile-footer/mobile-footer.component';
 import { NavbarComponent } from './layout/navbar/navbar.component';
 import { PcHeaderComponent } from './layout/pc-header/pc-header.component';
@@ -112,6 +113,7 @@ export const appRoutes: Routes = [
     EventCreateComponent,
     EventDetailsComponent,
     DateAvailabilityComponent,
+    InfoTooltipComponent,
     MobileFooterComponent,
     NavbarComponent,
     PcHeaderComponent,
