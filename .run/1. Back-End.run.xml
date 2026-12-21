@@ -3,6 +3,9 @@
     <module name="backend" />
     <option name="SPRING_BOOT_MAIN_CLASS" value="com.convoke.Application" />
     <option name="VM_PARAMETERS" value="-Dapp.datasource.flyway-migrate-on-startup=TRUE -Dapp.datasource.flyway-clean-on-startup=FALSE" />
+    <envs>
+      <env name="EXCEPTION_HANDLER_RETURN_DEV_INFO" value="true" />
+    </envs>
     <method v="2">
       <option name="Make" enabled="true" />
     </method>

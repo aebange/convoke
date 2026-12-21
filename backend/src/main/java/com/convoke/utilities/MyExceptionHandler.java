@@ -1,7 +1,6 @@
 package com.convoke.utilities;
 
 import com.convoke.services.ExceptionService;
-import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,23 +11,26 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
-
-import java.util.Objects;
 
 @ControllerAdvice
 public class MyExceptionHandler
 {
     private static final Logger logger = LoggerFactory.getLogger(MyExceptionHandler.class);
 
-    @Resource
-    private ExceptionService exceptionService;
+    private final ExceptionService exceptionService;
 
-    @Value("${exception_handler.return_dev_info:false}")
-    private boolean showDevelopmentInfo;
+    private final boolean showDevelopmentInfo;
 
+    public MyExceptionHandler(ExceptionService exceptionService,
+                               @Value("${exception_handler.return_dev_info:false}") boolean showDevelopmentInfo)
+    {
+        this.exceptionService = exceptionService;
+        this.showDevelopmentInfo = showDevelopmentInfo;
+    }
 
     /**
      * This is the Backend Exception Handler.  Any exceptions from a REST call will hit this method
@@ -41,13 +43,14 @@ public class MyExceptionHandler
     @ExceptionHandler( Exception.class )
     public ResponseEntity<?> handleException(Exception aException)
     {
-        HttpServletRequest request = ((ServletRequestAttributes) Objects.requireNonNull(RequestContextHolder.getRequestAttributes())).getRequest();
-
-       showDevelopmentInfo = true;
+        RequestAttributes requestAttributes = RequestContextHolder.getRequestAttributes();
+        HttpServletRequest request = requestAttributes instanceof ServletRequestAttributes servletRequestAttributes
+                ? servletRequestAttributes.getRequest() : null;
+        String requestURI = request != null ? request.getRequestURI() : null;
 
         // Log the error *and* stack trace
         if (request != null) {
-            logger.error("Exception raised from call to " + request.getRequestURI(), aException);
+            logger.error("Exception raised from call to " + requestURI, aException);
         } else {
             logger.error("Exception raised from null request.", aException);
         }
@@ -57,7 +60,12 @@ public class MyExceptionHandler
         headers.setContentType(MediaType.TEXT_PLAIN);
 
         // Get a unique exceptionId to be passed to the user and create an entry in the exception database table
-        Integer exceptionId = exceptionService.saveExceptionReturnId(aException, request.getRequestURI());
+        Integer exceptionId = null;
+        try {
+            exceptionId = exceptionService.saveExceptionReturnId(aException, requestURI);
+        } catch (Exception saveException) {
+            logger.error("Failed to save exception for call to " + requestURI, saveException);
+        }
 
         // If the resource is not found (404), make sure we're showing a 404 to the user and not a 500
         if (aException instanceof NoResourceFoundException) {
@@ -76,7 +84,11 @@ public class MyExceptionHandler
         }
         else {
             // I am in production mode so send a *generic* error message to the front-end
-            return new ResponseEntity<>(("An unexpected error occurred. Refer to error code " + exceptionId), headers, HttpStatus.INTERNAL_SERVER_ERROR);
+            String mesg = "An unexpected error occurred.";
+            if (exceptionId != null) {
+                mesg = mesg + " Refer to error code " + exceptionId;
+            }
+            return new ResponseEntity<>(mesg, headers, HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 }
