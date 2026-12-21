@@ -61,6 +61,7 @@ export class EventDetailsComponent {
   public rsvpGuestInput: string | null = null;
   public rsvpGuestError: string | null = null;
   public rsvpError: string | null = null;
+  public rsvpEditing = false;
   public votingInFlight = false;
   public addDateInFlight = false;
   public confirmInFlight = false;
@@ -253,8 +254,52 @@ export class EventDetailsComponent {
     return (event.rsvps ?? []).filter(rsvp => rsvp.status === status);
   }
 
+  public rsvpStatusLabel(status: RsvpStatus): string {
+    switch (status) {
+      case 'GOING':
+        return 'Going';
+      case 'MAYBE':
+        return 'Maybe';
+      default:
+        return 'Not going';
+    }
+  }
+
+  public showRsvpEditor(event: EventSummary): boolean {
+    return this.rsvpEditing || this.currentRsvp(event) === null;
+  }
+
   public showGuestInput(event: EventSummary): boolean {
-    return this.currentRsvp(event)?.status !== 'NOT_GOING';
+    return this.showRsvpEditor(event);
+  }
+
+  public startEditRsvp(): void {
+    this.rsvpEditing = true;
+    this.rsvpGuestInput = null;
+    this.rsvpGuestBadInput = false;
+    this.rsvpGuestError = null;
+    this.rsvpError = null;
+  }
+
+  public cancelEditRsvp(): void {
+    this.rsvpEditing = false;
+    this.rsvpGuestInput = null;
+    this.rsvpGuestBadInput = false;
+    this.rsvpGuestError = null;
+    this.rsvpError = null;
+  }
+
+  public canSaveGuestCount(event: EventSummary): boolean {
+    const status = this.currentRsvp(event)?.status;
+    return this.rsvpEditing && (status === 'GOING' || status === 'MAYBE');
+  }
+
+  public saveGuestCount(event: EventSummary): void {
+    const status = this.currentRsvp(event)?.status;
+    if (status !== 'GOING' && status !== 'MAYBE') {
+      return;
+    }
+    this.setRsvp(event, status);
   }
 
   public guestCountValue(event: EventSummary): string {
@@ -301,6 +346,7 @@ export class EventDetailsComponent {
     this.eventsService.rsvp(groupName, event.id, {status, guestCount}).pipe(take(1)).subscribe({
       next: () => {
         this.rsvpInFlight = false;
+        this.rsvpEditing = false;
         this.rsvpGuestInput = null;
         this.rsvpGuestBadInput = false;
         this.reloadRequests$.next({showLoading: false});

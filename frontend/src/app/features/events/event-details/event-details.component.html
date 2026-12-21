@@ -199,33 +199,63 @@
         <h2 class="text-lg font-semibold">RSVPs</h2>
 
         <div data-testid="event-details-rsvp-controls" class="flex flex-col gap-2">
-          <div class="flex flex-wrap gap-2">
-            <button *ngFor="let option of rsvpOptions"
-                    type="button"
-                    [attr.data-testid]="'event-details-rsvp-' + option.testId"
-                    [attr.aria-pressed]="isRsvpSelected(event, option.status)"
-                    [ngClass]="isRsvpSelected(event, option.status)
-                      ? 'rounded-lg bg-primary px-3 py-1 text-sm font-semibold text-white'
-                      : 'rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary'"
-                    [disabled]="rsvpInFlight"
-                    (click)="setRsvp(event, option.status)">
-              {{ option.label }}
-            </button>
-          </div>
+          <ng-container *ngIf="currentRsvp(event) as rsvp">
+            <div *ngIf="!rsvpEditing" data-testid="event-details-rsvp-current"
+                 class="flex flex-wrap items-center gap-2">
+              <span data-testid="event-details-rsvp-current-summary" class="font-semibold">
+                Your response: {{ rsvpStatusLabel(rsvp.status) }}<ng-container
+                  *ngIf="rsvp.status !== 'NOT_GOING'"> · {{ rsvp.guestCount }} {{ rsvp.guestCount === 1 ? 'guest' : 'guests' }}</ng-container>
+              </span>
+              <button type="button" data-testid="event-details-rsvp-edit"
+                      (click)="startEditRsvp()"
+                      class="rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary">
+                Edit
+              </button>
+            </div>
+          </ng-container>
 
-          <label *ngIf="showGuestInput(event)" class="flex flex-col gap-1">
-            <span class="text-sm font-semibold">Extra guests</span>
-            <input type="number" min="0" max="10" step="1" inputmode="numeric"
-                   data-testid="event-details-rsvp-guests"
-                   [value]="guestCountValue(event)" (input)="onGuestCountChange($event)"
-                   class="w-24 rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
-          </label>
-          <p *ngIf="rsvpGuestError" data-testid="event-details-rsvp-guest-error" class="text-red-600">
-            {{ rsvpGuestError }}
-          </p>
-          <p *ngIf="rsvpError" data-testid="event-details-rsvp-error" class="text-red-600">
-            {{ rsvpError }}
-          </p>
+          <ng-container *ngIf="showRsvpEditor(event)">
+            <div class="flex flex-wrap gap-2">
+              <button *ngFor="let option of rsvpOptions"
+                      type="button"
+                      [attr.data-testid]="'event-details-rsvp-' + option.testId"
+                      [attr.aria-pressed]="isRsvpSelected(event, option.status)"
+                      [ngClass]="isRsvpSelected(event, option.status)
+                        ? 'rounded-lg bg-primary px-3 py-1 text-sm font-semibold text-white'
+                        : 'rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary'"
+                      [disabled]="rsvpInFlight"
+                      (click)="setRsvp(event, option.status)">
+                {{ option.label }}
+              </button>
+            </div>
+
+            <label *ngIf="showGuestInput(event)" class="flex flex-col gap-1">
+              <span class="text-sm font-semibold">Extra guests</span>
+              <input type="number" min="0" max="10" step="1" inputmode="numeric"
+                     data-testid="event-details-rsvp-guests"
+                     [value]="guestCountValue(event)" (input)="onGuestCountChange($event)"
+                     class="w-24 rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+            </label>
+            <p *ngIf="rsvpGuestError" data-testid="event-details-rsvp-guest-error" class="text-red-600">
+              {{ rsvpGuestError }}
+            </p>
+            <p *ngIf="rsvpError" data-testid="event-details-rsvp-error" class="text-red-600">
+              {{ rsvpError }}
+            </p>
+            <div *ngIf="rsvpEditing" class="flex flex-wrap gap-2">
+              <button *ngIf="canSaveGuestCount(event)" type="button"
+                      data-testid="event-details-rsvp-save"
+                      [disabled]="rsvpInFlight" (click)="saveGuestCount(event)"
+                      class="rounded-lg bg-primary px-3 py-1 text-sm font-semibold text-white disabled:opacity-60">
+                {{ rsvpInFlight ? 'Saving...' : 'Save changes' }}
+              </button>
+              <button type="button" data-testid="event-details-rsvp-cancel"
+                      (click)="cancelEditRsvp()"
+                      class="rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary">
+                Cancel
+              </button>
+            </div>
+          </ng-container>
         </div>
 
         <div class="flex flex-col gap-2">

@@ -747,7 +747,7 @@ describe('EventDetailsComponent', () => {
     expect(byTestId(harness, 'event-details-rsvp-guests')).not.toBeNull();
   });
 
-  it('marks the active member response as selected and shows their guest count', async () => {
+  it('shows an existing response read-only until Edit is clicked', async () => {
     const date = dateInDays(5);
     const harness = await render(of(event({
       status: 'CONFIRMED',
@@ -761,21 +761,36 @@ describe('EventDetailsComponent', () => {
       }]
     })));
 
+    expect(byTestId(harness, 'event-details-rsvp-current-summary')?.textContent)
+      .toContain('Your response: Maybe');
+    expect(byTestId(harness, 'event-details-rsvp-current-summary')?.textContent)
+      .toContain('1 guest');
+    expect(byTestId(harness, 'event-details-rsvp-edit')).not.toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-going')).toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-maybe')).toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-not-going')).toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-guests')).toBeNull();
+
+    (byTestId(harness, 'event-details-rsvp-edit') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(byTestId(harness, 'event-details-rsvp-edit')).toBeNull();
     expect(byTestId(harness, 'event-details-rsvp-going')?.getAttribute('aria-pressed')).toBe('false');
     expect(byTestId(harness, 'event-details-rsvp-maybe')?.getAttribute('aria-pressed')).toBe('true');
     expect(byTestId(harness, 'event-details-rsvp-not-going')?.getAttribute('aria-pressed')).toBe('false');
     expect((byTestId(harness, 'event-details-rsvp-guests') as HTMLInputElement).value).toBe('1');
+    expect(byTestId(harness, 'event-details-rsvp-save')).not.toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-cancel')).not.toBeNull();
   });
 
-  it('sends the RSVP for Going with the entered guest count and reloads', async () => {
+  it('sends the RSVP for Going with the entered guest count and returns to read-only', async () => {
     const date = dateInDays(5);
     const currentEvent = event({
       status: 'CONFIRMED',
       confirmedDateId: 11,
       dates: [{id: 11, date, addedByName: 'Alice', votes: []}]
     });
-    const harness = await render(of(currentEvent));
-    eventsService.rsvp.and.returnValue(of({
+    const after: EventSummary = {
       ...currentEvent,
       rsvps: [{
         memberId: ACTIVE_MEMBER.id,
@@ -783,7 +798,10 @@ describe('EventDetailsComponent', () => {
         status: 'GOING',
         guestCount: 2
       }]
-    }));
+    };
+    const harness = await render(of(currentEvent));
+    eventsService.rsvp.and.returnValue(of(after));
+    eventsService.get.and.returnValue(of(after));
 
     const input = byTestId(harness, 'event-details-rsvp-guests') as HTMLInputElement;
     input.value = '2';
@@ -794,9 +812,16 @@ describe('EventDetailsComponent', () => {
 
     expect(eventsService.rsvp).toHaveBeenCalledWith('MyGroup', 12, {status: 'GOING', guestCount: 2});
     expect(eventsService.get).toHaveBeenCalledTimes(2);
+    expect(byTestId(harness, 'event-details-rsvp-current-summary')?.textContent)
+      .toContain('Your response: Going');
+    expect(byTestId(harness, 'event-details-rsvp-current-summary')?.textContent)
+      .toContain('2 guests');
+    expect(byTestId(harness, 'event-details-rsvp-edit')).not.toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-going')).toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-guests')).toBeNull();
   });
 
-  it('sends 0 guests and hides the guest input for Not going', async () => {
+  it('sends 0 guests for Not going and hides the editor afterwards', async () => {
     const date = dateInDays(5);
     const before = event({
       status: 'CONFIRMED',
@@ -822,8 +847,11 @@ describe('EventDetailsComponent', () => {
     eventsService.rsvp.and.returnValue(of(after));
     eventsService.get.and.returnValue(of(after));
 
-    expect(byTestId(harness, 'event-details-rsvp-guests')).not.toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-guests')).toBeNull();
+    (byTestId(harness, 'event-details-rsvp-edit') as HTMLButtonElement).click();
+    harness.detectChanges();
     const input = byTestId(harness, 'event-details-rsvp-guests') as HTMLInputElement;
+    expect(input.value).toBe('2');
     input.value = '5';
     input.dispatchEvent(new Event('input'));
     harness.detectChanges();
@@ -835,6 +863,128 @@ describe('EventDetailsComponent', () => {
       guestCount: 0
     });
     expect(byTestId(harness, 'event-details-rsvp-guests')).toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-edit')).not.toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-current-summary')?.textContent)
+      .toContain('Your response: Not going');
+  });
+
+  it('saves an edited guest count with the current response status', async () => {
+    const date = dateInDays(5);
+    const before = event({
+      status: 'CONFIRMED',
+      confirmedDateId: 11,
+      dates: [{id: 11, date, addedByName: 'Alice', votes: []}],
+      rsvps: [{
+        memberId: ACTIVE_MEMBER.id,
+        memberName: ACTIVE_MEMBER.displayName,
+        status: 'GOING',
+        guestCount: 2
+      }]
+    });
+    const after: EventSummary = {
+      ...before,
+      rsvps: [{
+        memberId: ACTIVE_MEMBER.id,
+        memberName: ACTIVE_MEMBER.displayName,
+        status: 'GOING',
+        guestCount: 4
+      }]
+    };
+    const harness = await render(of(before));
+    eventsService.rsvp.and.returnValue(of(after));
+    eventsService.get.and.returnValue(of(after));
+
+    (byTestId(harness, 'event-details-rsvp-edit') as HTMLButtonElement).click();
+    harness.detectChanges();
+    const input = byTestId(harness, 'event-details-rsvp-guests') as HTMLInputElement;
+    input.value = '4';
+    input.dispatchEvent(new Event('input'));
+    harness.detectChanges();
+    (byTestId(harness, 'event-details-rsvp-save') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(eventsService.rsvp).toHaveBeenCalledWith('MyGroup', 12, {status: 'GOING', guestCount: 4});
+    expect(eventsService.get).toHaveBeenCalledTimes(2);
+    expect(byTestId(harness, 'event-details-rsvp-current-summary')?.textContent)
+      .toContain('4 guests');
+    expect(byTestId(harness, 'event-details-rsvp-edit')).not.toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-guests')).toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-headcount')?.textContent)
+      .toContain('Total headcount: 5');
+  });
+
+  it('cancels editing without saving and restores the read-only response', async () => {
+    const date = dateInDays(5);
+    const harness = await render(of(event({
+      status: 'CONFIRMED',
+      confirmedDateId: 11,
+      dates: [{id: 11, date, addedByName: 'Alice', votes: []}],
+      rsvps: [{
+        memberId: ACTIVE_MEMBER.id,
+        memberName: ACTIVE_MEMBER.displayName,
+        status: 'GOING',
+        guestCount: 2
+      }]
+    })));
+    eventsService.rsvp.and.returnValue(of(event()));
+
+    (byTestId(harness, 'event-details-rsvp-edit') as HTMLButtonElement).click();
+    harness.detectChanges();
+    const input = byTestId(harness, 'event-details-rsvp-guests') as HTMLInputElement;
+    input.value = '5';
+    input.dispatchEvent(new Event('input'));
+    harness.detectChanges();
+    (byTestId(harness, 'event-details-rsvp-cancel') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(eventsService.rsvp).not.toHaveBeenCalled();
+    expect(byTestId(harness, 'event-details-rsvp-current-summary')?.textContent)
+      .toContain('2 guests');
+    expect(byTestId(harness, 'event-details-rsvp-guests')).toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-edit')).not.toBeNull();
+  });
+
+  it('allows changing a Not going response to Going with guests while editing', async () => {
+    const date = dateInDays(5);
+    const before = event({
+      status: 'CONFIRMED',
+      confirmedDateId: 11,
+      dates: [{id: 11, date, addedByName: 'Alice', votes: []}],
+      rsvps: [{
+        memberId: ACTIVE_MEMBER.id,
+        memberName: ACTIVE_MEMBER.displayName,
+        status: 'NOT_GOING',
+        guestCount: 0
+      }]
+    });
+    const after: EventSummary = {
+      ...before,
+      rsvps: [{
+        memberId: ACTIVE_MEMBER.id,
+        memberName: ACTIVE_MEMBER.displayName,
+        status: 'GOING',
+        guestCount: 3
+      }]
+    };
+    const harness = await render(of(before));
+    eventsService.rsvp.and.returnValue(of(after));
+    eventsService.get.and.returnValue(of(after));
+
+    expect(byTestId(harness, 'event-details-rsvp-guests')).toBeNull();
+    (byTestId(harness, 'event-details-rsvp-edit') as HTMLButtonElement).click();
+    harness.detectChanges();
+    const input = byTestId(harness, 'event-details-rsvp-guests') as HTMLInputElement;
+    input.value = '3';
+    input.dispatchEvent(new Event('input'));
+    harness.detectChanges();
+    (byTestId(harness, 'event-details-rsvp-going') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(eventsService.rsvp).toHaveBeenCalledWith('MyGroup', 12, {status: 'GOING', guestCount: 3});
+    expect(byTestId(harness, 'event-details-rsvp-current-summary')?.textContent)
+      .toContain('Your response: Going');
+    expect(byTestId(harness, 'event-details-rsvp-current-summary')?.textContent)
+      .toContain('3 guests');
   });
 
   it('rejects invalid guest counts before sending an RSVP', async () => {
