@@ -792,7 +792,7 @@ public class GroupService {
     }
 
     private List<GetGroupEventRsvpDTO> fetchEventRsvps(int eventId) {
-        String sql = "SELECT member_id, status FROM event_rsvps WHERE event_id = :eventId";
+        String sql = "SELECT member_id, status, guest_count FROM event_rsvps WHERE event_id = :eventId";
 
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("eventId", eventId);
@@ -804,6 +804,7 @@ public class GroupService {
             GetGroupEventRsvpDTO rsvp = new GetGroupEventRsvpDTO();
             rsvp.setMemberId(rs.getInt("member_id"));
             rsvp.setStatus(rs.getString("status"));
+            rsvp.setGuestCount(rs.getInt("guest_count"));
             rsvps.add(rsvp);
         }
         return rsvps;

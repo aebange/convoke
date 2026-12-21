@@ -5,7 +5,9 @@ import com.convoke.models.events.CastVoteDTO;
 import com.convoke.models.events.GetEventDTO;
 import com.convoke.models.events.GetEventDateDTO;
 import com.convoke.models.events.GetEventDateVoteDTO;
+import com.convoke.models.events.GetEventRsvpDTO;
 import com.convoke.models.events.SaveEventDTO;
+import com.convoke.models.events.SaveRsvpDTO;
 import com.convoke.models.events.VotingConfigDTO;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.ActingMember;
@@ -43,6 +45,8 @@ public class EventService {
     public static final int MAX_VOTE_OPTION_LENGTH = 40;
     public static final int MAX_CANDIDATE_DATES = 20;
     public static final int MAX_DATE_DAYS_AHEAD = 365;
+    public static final int MAX_GUEST_COUNT = 10;
+    private static final Set<String> RSVP_STATUSES = Set.of("GOING", "MAYBE", "NOT_GOING");
 
     private static final String SELECT_COLUMNS = """
             SELECT e.id, e.title, e.description, e.status,
@@ -63,6 +67,9 @@ public class EventService {
                           Instant votingCutoff, List<String> responseOptions,
                           String resolutionMode, boolean membersCanAddDates,
                           List<LocalDate> dates, LocalDate defaultDate) {
+    }
+
+    record ValidatedRsvp(String status, int guestCount) {
     }
 
     private record EventVotingState(int id, String status, Instant votingCutoff,
@@ -133,6 +140,7 @@ public class EventService {
         }
         loadVoteOptionsForList(events);
         loadDatesForList(events);
+        loadRsvpsForList(events);
         return events;
     }
 
@@ -345,6 +353,68 @@ public class EventService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public GetEventDTO setRsvp(int groupId, int eventId, ActingMember actor, SaveRsvpDTO dto) {
+        ValidatedRsvp rsvp = validateRsvp(dto);
+
+        SqlRowSet eventRs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT e.id, e.title, e.status
+                        FROM events e
+                        WHERE e.id = :eventId
+                          AND e.group_id = :groupId
+                        FOR UPDATE
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId));
+        if (!eventRs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found");
+        }
+        String eventTitle = eventRs.getString("title");
+        if (!"CONFIRMED".equals(eventRs.getString("status"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "RSVPs open once the date is confirmed");
+        }
+
+        SqlRowSet existing = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT status, guest_count
+                        FROM event_rsvps
+                        WHERE event_id = :eventId
+                          AND member_id = :memberId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("memberId", actor.memberId()));
+        boolean changed = true;
+        if (existing.next()) {
+            changed = !rsvp.status().equals(existing.getString("status"))
+                    || rsvp.guestCount() != existing.getInt("guest_count");
+        }
+
+        namedParameterJdbcTemplate.update("""
+                        INSERT INTO event_rsvps (event_id, member_id, status, guest_count, updated_at)
+                        VALUES (:eventId, :memberId, :status, :guestCount, now())
+                        ON CONFLICT (event_id, member_id)
+                        DO UPDATE SET status = EXCLUDED.status,
+                                      guest_count = EXCLUDED.guest_count,
+                                      updated_at = now()
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("memberId", actor.memberId())
+                        .addValue("status", rsvp.status())
+                        .addValue("guestCount", rsvp.guestCount()));
+
+        if (changed) {
+            String guestLabel = rsvp.guestCount() == 1 ? "guest" : "guests";
+            groupHistoryService.record(
+                    groupId, actor, GroupHistoryAction.EVENT_RSVP_SET,
+                    eventTitle + ": " + rsvp.status() + ", " + rsvp.guestCount() + " " + guestLabel);
+        }
+
+        return findById(groupId, eventId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public GetEventDTO confirmDate(int groupId, int eventId, Integer dateId, ActingMember actor) {
         if (dateId == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A date is required");
@@ -528,6 +598,7 @@ public class EventService {
             applyVoteOptions(event.getVotingConfig(), loadVoteOptions(eventId));
         }
         event.setDates(loadDates(eventId, true));
+        event.setRsvps(loadRsvps(eventId));
         return event;
     }
 
@@ -673,6 +744,84 @@ public class EventService {
         for (GetEventDTO event : events) {
             event.setDates(datesByEvent.getOrDefault(event.getId(), new ArrayList<>()));
         }
+    }
+
+    private void loadRsvpsForList(List<GetEventDTO> events) {
+        if (events.isEmpty()) {
+            return;
+        }
+        List<Integer> eventIds = new ArrayList<>();
+        for (GetEventDTO event : events) {
+            eventIds.add(event.getId());
+        }
+
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT r.event_id, r.member_id, m.display_name, r.status, r.guest_count
+                        FROM event_rsvps r
+                        JOIN members m ON m.id = r.member_id
+                        WHERE r.event_id IN (:eventIds)
+                        ORDER BY r.event_id, lower(m.display_name) ASC, m.id ASC
+                        """,
+                new MapSqlParameterSource("eventIds", eventIds));
+
+        Map<Integer, List<GetEventRsvpDTO>> rsvpsByEvent = new HashMap<>();
+        while (rs.next()) {
+            GetEventRsvpDTO rsvp = new GetEventRsvpDTO();
+            rsvp.setMemberId(rs.getInt("member_id"));
+            rsvp.setMemberName(rs.getString("display_name"));
+            rsvp.setStatus(rs.getString("status"));
+            rsvp.setGuestCount(rs.getInt("guest_count"));
+            rsvpsByEvent
+                    .computeIfAbsent(rs.getInt("event_id"), id -> new ArrayList<>())
+                    .add(rsvp);
+        }
+        for (GetEventDTO event : events) {
+            event.setRsvps(rsvpsByEvent.getOrDefault(event.getId(), new ArrayList<>()));
+        }
+    }
+
+    private List<GetEventRsvpDTO> loadRsvps(int eventId) {
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT r.member_id, m.display_name, r.status, r.guest_count
+                        FROM event_rsvps r
+                        JOIN members m ON m.id = r.member_id
+                        WHERE r.event_id = :eventId
+                        ORDER BY lower(m.display_name) ASC, m.id ASC
+                        """,
+                new MapSqlParameterSource("eventId", eventId));
+
+        List<GetEventRsvpDTO> rsvps = new ArrayList<>();
+        while (rs.next()) {
+            GetEventRsvpDTO rsvp = new GetEventRsvpDTO();
+            rsvp.setMemberId(rs.getInt("member_id"));
+            rsvp.setMemberName(rs.getString("display_name"));
+            rsvp.setStatus(rs.getString("status"));
+            rsvp.setGuestCount(rs.getInt("guest_count"));
+            rsvps.add(rsvp);
+        }
+        return rsvps;
+    }
+
+    ValidatedRsvp validateRsvp(SaveRsvpDTO dto) {
+        if (dto == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An RSVP status is required");
+        }
+        String status = dto.getStatus() != null ? dto.getStatus().trim() : "";
+        if (status.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An RSVP status is required");
+        }
+        if (!RSVP_STATUSES.contains(status)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid RSVP status");
+        }
+        int guestCount = dto.getGuestCount() != null ? dto.getGuestCount() : 0;
+        if (guestCount < 0 || guestCount > MAX_GUEST_COUNT) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Guest count must be between 0 and " + MAX_GUEST_COUNT);
+        }
+        if ("NOT_GOING".equals(status)) {
+            guestCount = 0;
+        }
+        return new ValidatedRsvp(status, guestCount);
     }
 
     private GetEventDTO mapRowToDTO(SqlRowSet rs) {

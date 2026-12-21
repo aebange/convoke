@@ -2,13 +2,20 @@ import {Component} from '@angular/core';
 import {AbstractControl, FormArray, FormBuilder, FormControl, FormGroup, ValidationErrors, ValidatorFn, Validators} from '@angular/forms';
 import {Router} from '@angular/router';
 import {Observable, of} from 'rxjs';
-import {catchError, distinctUntilChanged, map, startWith, switchMap} from 'rxjs/operators';
+import {catchError, debounceTime, distinctUntilChanged, map, startWith, switchMap} from 'rxjs/operators';
 import {AuthService} from '../../../services/auth.service';
 import {AvailabilityService} from '../../../services/availability.service';
 import {EventsService} from '../../../services/events.service';
 import {AvailabilitySummary} from '../../../models/availability/availability.models';
 import {CreateEventRequest, EventSummary, ResolutionMode} from '../../../models/events/event.models';
 import {formatEventDate} from '../../../utilities/event-time';
+import {
+  candidateDateError,
+  MAX_CANDIDATE_DATES,
+  MAX_DATE_DAYS_AHEAD,
+  maxDateValue,
+  todayDateValue
+} from '../../../utilities/event-dates';
 import {nonBlank} from '../../../utilities/validators';
 
 const TITLE_MAX_LENGTH = 200;
@@ -17,6 +24,7 @@ const LOCATION_MAX_LENGTH = 200;
 const MIN_VOTE_OPTIONS = 2;
 const MAX_VOTE_OPTIONS = 6;
 const MAX_VOTE_OPTION_LENGTH = 40;
+const AVAILABILITY_DEBOUNCE_MS = 300;
 
 interface CreateAvailabilityState {
   dates: string[];
@@ -43,16 +51,70 @@ function timeShapeValidator(group: AbstractControl): ValidationErrors | null {
   return null;
 }
 
-function cutoffInFutureValidator(control: AbstractControl): ValidationErrors | null {
-  const value = typeof control.value === 'string' ? control.value : '';
-  if (value.length === 0) {
+function cutoffDateTimeFor(dateValue: string, timeValue: string): Date | null {
+  const trimmedDate = dateValue.trim();
+  if (trimmedDate.length === 0) {
     return null;
   }
-  const cutoff = new Date(value).getTime();
-  if (Number.isNaN(cutoff)) {
+  const dateParts = trimmedDate.split('-').map(Number);
+  if (dateParts.length !== 3 || dateParts.some(part => Number.isNaN(part))) {
+    return null;
+  }
+  const [year, month, day] = dateParts;
+  const trimmedTime = timeValue.trim();
+  if (trimmedTime.length === 0) {
+    return new Date(year, month - 1, day, 23, 59, 59, 999);
+  }
+  const timeParts = trimmedTime.split(':').map(Number);
+  if (timeParts.length !== 2 || timeParts.some(part => Number.isNaN(part))) {
+    return null;
+  }
+  return new Date(year, month - 1, day, timeParts[0], timeParts[1], 0, 0);
+}
+
+function votingCutoffValidator(group: AbstractControl): ValidationErrors | null {
+  const rawDate = group.get('votingCutoff')?.value;
+  const dateValue = typeof rawDate === 'string' ? rawDate : '';
+  if (dateValue.trim().length === 0) {
+    return null;
+  }
+  const rawTime = group.get('votingCutoffTime')?.value;
+  const timeValue = typeof rawTime === 'string' ? rawTime : '';
+  const cutoff = cutoffDateTimeFor(dateValue, timeValue);
+  if (cutoff === null || Number.isNaN(cutoff.getTime())) {
     return {cutoffNotInFuture: true};
   }
-  return cutoff > Date.now() ? null : {cutoffNotInFuture: true};
+  return cutoff.getTime() > Date.now() ? null : {cutoffNotInFuture: true};
+}
+
+function candidateDateValidator(control: AbstractControl): ValidationErrors | null {
+  const value = typeof control.value === 'string' ? control.value : '';
+  switch (candidateDateError(value)) {
+    case 'invalid':
+      return {invalidDate: true};
+    case 'inPast':
+      return {dateInPast: true};
+    case 'tooFar':
+      return {dateTooFar: true};
+    default:
+      return null;
+  }
+}
+
+function candidateDatesValidator(array: AbstractControl): ValidationErrors | null {
+  const values = (array as FormArray).controls
+    .map(control => typeof control.value === 'string' ? control.value.trim() : '')
+    .filter((value: string) => value.length > 0);
+  const errors: ValidationErrors = {};
+
+  if (values.length > MAX_CANDIDATE_DATES) {
+    errors['maxDates'] = true;
+  }
+  if (new Set(values).size !== values.length) {
+    errors['duplicateDates'] = true;
+  }
+
+  return Object.keys(errors).length > 0 ? errors : null;
 }
 
 function trimmedMaxLength(max: number): ValidatorFn {
@@ -110,28 +172,30 @@ export class EventCreateComponent {
       title: ['', [Validators.required, nonBlank(), Validators.maxLength(TITLE_MAX_LENGTH)]],
       description: ['', [Validators.maxLength(DESCRIPTION_MAX_LENGTH)]],
       location: ['', [Validators.maxLength(LOCATION_MAX_LENGTH)]],
-      dates: this.formBuilder.array([this.createDateControl()]),
+      dates: this.formBuilder.array([this.createDateControl()], candidateDatesValidator),
       defaultDate: [''],
       allDay: [true],
       startTime: [{value: '', disabled: true}],
       endTime: [{value: '', disabled: true}],
       votingConfig: this.formBuilder.group({
-        votingCutoff: ['', [Validators.required, cutoffInFutureValidator]],
+        votingCutoff: ['', [Validators.required]],
+        votingCutoffTime: [''],
         responseOptions: this.formBuilder.array(
           [this.createOptionControl('Yes'), this.createOptionControl('No')],
           responseOptionsValidator
         ),
         resolutionMode: ['AUTOMATIC'],
         membersCanAddDates: [true]
-      })
+      }, {validators: votingCutoffValidator})
     }, {validators: timeShapeValidator});
 
     this.votingConfigGroup.disable();
 
     this.availabilityState$ = this.datesArray.valueChanges.pipe(
       startWith(this.datesArray.value),
-      map(() => this.selectedDates()),
+      map(() => this.availabilityDates()),
       distinctUntilChanged((previous, current) => previous.join('|') === current.join('|')),
+      debounceTime(AVAILABILITY_DEBOUNCE_MS),
       switchMap((dates: string[]) => this.requestAvailability(dates))
     );
   }
@@ -176,6 +240,10 @@ export class EventCreateComponent {
     return this.votingConfigGroup.get('votingCutoff') as FormControl;
   }
 
+  public get votingCutoffTimeControl(): FormControl {
+    return this.votingConfigGroup.get('votingCutoffTime') as FormControl;
+  }
+
   public get responseOptionsArray(): FormArray {
     return this.votingConfigGroup.get('responseOptions') as FormArray;
   }
@@ -186,6 +254,14 @@ export class EventCreateComponent {
 
   public get membersCanAddDatesControl(): FormControl {
     return this.votingConfigGroup.get('membersCanAddDates') as FormControl;
+  }
+
+  public get minDate(): string {
+    return todayDateValue();
+  }
+
+  public get maxDate(): string {
+    return maxDateValue();
   }
 
   public get descriptionLength(): number {
@@ -230,13 +306,16 @@ export class EventCreateComponent {
   }
 
   public cutoffErrorMessage(): string | null {
-    if (!this.votingCutoffControl.touched) {
+    const touched = this.votingCutoffControl.touched
+      || this.votingCutoffTimeControl.touched
+      || this.votingConfigGroup.touched;
+    if (!touched) {
       return null;
     }
     if (this.votingCutoffControl.hasError('required')) {
       return 'A voting cutoff is required.';
     }
-    if (this.votingCutoffControl.hasError('cutoffNotInFuture')) {
+    if (this.votingConfigGroup.hasError('cutoffNotInFuture')) {
       return 'The voting cutoff must be in the future.';
     }
     return null;
@@ -255,6 +334,38 @@ export class EventCreateComponent {
     }
     if (control.hasError('maxlength')) {
       return `Each response option must be ${MAX_VOTE_OPTION_LENGTH} characters or fewer.`;
+    }
+    return null;
+  }
+
+  public dateErrorMessage(index: number): string | null {
+    const control = this.datesArray.at(index);
+    if (!control || !control.touched) {
+      return null;
+    }
+    if (control.hasError('invalidDate')) {
+      return 'Enter a valid date.';
+    }
+    if (control.hasError('dateInPast')) {
+      return 'Candidate dates must be today or later.';
+    }
+    if (control.hasError('dateTooFar')) {
+      return `Candidate dates must be within ${MAX_DATE_DAYS_AHEAD} days.`;
+    }
+    return null;
+  }
+
+  public datesErrorMessage(): string | null {
+    const touched = this.datesArray.touched
+      || this.datesArray.controls.some(control => control.touched);
+    if (!touched) {
+      return null;
+    }
+    if (this.datesArray.hasError('duplicateDates')) {
+      return 'Candidate dates must be unique.';
+    }
+    if (this.datesArray.hasError('maxDates')) {
+      return `An event may have at most ${MAX_CANDIDATE_DATES} candidate dates.`;
     }
     return null;
   }
@@ -406,12 +517,19 @@ export class EventCreateComponent {
       request.dates = dates;
     }
     if (dates.length >= 2) {
-      const cutoffInput = this.votingCutoffControl.value as string;
+      const cutoffDate = (this.votingCutoffControl.value as string) || '';
+      const cutoffTime = (this.votingCutoffTimeControl.value as string) || '';
+      const cutoff = cutoffDateTimeFor(cutoffDate, cutoffTime);
+      if (cutoff === null) {
+        this.votingConfigGroup.updateValueAndValidity();
+        this.form.markAllAsTouched();
+        return;
+      }
       request.defaultDate = (this.defaultDateControl.value as string)
         || this.defaultDateOptions()[0]
         || null;
       request.votingConfig = {
-        votingCutoff: new Date(cutoffInput).toISOString(),
+        votingCutoff: cutoff.toISOString(),
         responseOptions: this.responseOptionsArray.controls.map(control =>
           typeof control.value === 'string' ? control.value.trim() : ''),
         resolutionMode: this.resolutionModeControl.value as ResolutionMode,
@@ -430,6 +548,12 @@ export class EventCreateComponent {
         this.failed = true;
       }
     });
+  }
+
+  private availabilityDates(): string[] {
+    return Array.from(new Set(
+      this.selectedDates().filter(date => candidateDateError(date) === null)
+    ));
   }
 
   private requestAvailability(dates: string[]): Observable<CreateAvailabilityState> {
@@ -454,7 +578,7 @@ export class EventCreateComponent {
   }
 
   private createDateControl(value = ''): FormControl {
-    return this.formBuilder.control(value);
+    return this.formBuilder.control(value, [candidateDateValidator]);
   }
 
   private createOptionControl(value: string): FormControl {
@@ -470,6 +594,8 @@ export class EventCreateComponent {
       return;
     }
     this.votingCutoffControl.updateValueAndValidity({emitEvent: false});
+    this.votingCutoffTimeControl.updateValueAndValidity({emitEvent: false});
+    this.votingConfigGroup.updateValueAndValidity({emitEvent: false});
     this.responseOptionsArray.updateValueAndValidity({emitEvent: false});
     this.form.updateValueAndValidity({emitEvent: false});
   }

@@ -5,10 +5,12 @@ import com.convoke.models.events.CastVoteDTO;
 import com.convoke.models.events.ConfirmEventDateDTO;
 import com.convoke.models.events.GetEventDTO;
 import com.convoke.models.events.SaveEventDTO;
+import com.convoke.models.events.SaveRsvpDTO;
 import com.convoke.models.members.ActingMember;
 import com.convoke.security.ActingMemberParam;
 import com.convoke.security.GroupPrincipal;
 import com.convoke.services.EventService;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -87,6 +89,20 @@ public class EventController {
         eventService.assertGroupAccess(name, principal.getId());
         GetEventDTO updated = eventService.castVote(
                 principal.getId(), eventId, dateId, actor, body);
+        return ResponseEntity.ok(updated);
+    }
+
+    @ResponseBody
+    @RequestMapping(value = "/api/groups/{name}/events/{eventId}/rsvp",
+            method = RequestMethod.PUT)
+    public ResponseEntity<GetEventDTO> setRsvp(
+            @PathVariable("name") String name,
+            @PathVariable("eventId") int eventId,
+            @Valid @RequestBody SaveRsvpDTO body,
+            @ActingMemberParam ActingMember actor,
+            @AuthenticationPrincipal GroupPrincipal principal) {
+        eventService.assertGroupAccess(name, principal.getId());
+        GetEventDTO updated = eventService.setRsvp(principal.getId(), eventId, actor, body);
         return ResponseEntity.ok(updated);
     }
 

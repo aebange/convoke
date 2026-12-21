@@ -53,7 +53,8 @@ describe('EventsService', () => {
     defaultDateId: null,
     confirmedDateId: null,
     confirmedAt: null,
-    resolutionMethod: null
+    resolutionMethod: null,
+    rsvps: []
   };
 
   beforeEach(() => {
@@ -197,6 +198,29 @@ describe('EventsService', () => {
     request.flush(event);
 
     expect(result).toEqual(event);
+  });
+
+  it('sends an RSVP with the acting member through the interceptor', () => {
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    memberSession.setActiveMember(zoe);
+    const confirmed: EventSummary = {
+      ...event,
+      status: 'CONFIRMED',
+      rsvps: [{memberId: MEMBER_ID, memberName: 'Zoe', status: 'GOING', guestCount: 2}]
+    };
+    let result: EventSummary | undefined;
+
+    service.rsvp('MyGroup', event.id, {status: 'GOING', guestCount: 2}).subscribe(value => {
+      result = value;
+    });
+
+    const request = httpMock.expectOne(`${groupBase('MyGroup')}/events/12/rsvp`);
+    expect(request.request.method).toBe('PUT');
+    expect(request.request.headers.get('X-Convoke-Member')).toBe(String(MEMBER_ID));
+    expect(request.request.body).toEqual({status: 'GOING', guestCount: 2});
+    request.flush(confirmed);
+
+    expect(result).toEqual(confirmed);
   });
 
   it('posts a manual date confirmation with the acting member through the interceptor', () => {

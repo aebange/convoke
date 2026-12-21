@@ -59,7 +59,12 @@ export class EventsComponent {
   }
 
   public votingCutoffLabel(event: EventSummary): string {
-    return event.votingConfig ? formatVotingCutoff(event.votingConfig.votingCutoff) : '';
+    return event.votingConfig
+      ? formatVotingCutoff(
+        event.votingConfig.votingCutoff,
+        new Date(),
+        event.status === 'CONFIRMED' ? event.confirmedAt : null)
+      : '';
   }
 
   public statusLabel(status: EventStatus): string {

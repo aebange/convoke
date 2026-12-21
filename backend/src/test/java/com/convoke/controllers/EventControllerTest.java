@@ -6,7 +6,9 @@ import com.convoke.models.events.AddEventDateDTO;
 import com.convoke.models.events.CastVoteDTO;
 import com.convoke.models.events.GetEventDTO;
 import com.convoke.models.events.GetEventDateDTO;
+import com.convoke.models.events.GetEventRsvpDTO;
 import com.convoke.models.events.SaveEventDTO;
+import com.convoke.models.events.SaveRsvpDTO;
 import com.convoke.models.events.VotingConfigDTO;
 import com.convoke.models.members.ActingMember;
 import com.convoke.security.JwtService;
@@ -504,6 +506,153 @@ class EventControllerTest {
                         .content("{\"dateId\":11}"))
                 .andExpect(status().isConflict())
                 .andExpect(content().string("This event resolves automatically"));
+    }
+
+    @Test
+    void rsvpReturnsOkAndUsesActingMember() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        GetEventDTO updated = event(42, "Games night");
+        updated.setStatus("CONFIRMED");
+        GetEventRsvpDTO rsvp = new GetEventRsvpDTO();
+        rsvp.setMemberId(5);
+        rsvp.setMemberName("Alice");
+        rsvp.setStatus("GOING");
+        rsvp.setGuestCount(2);
+        updated.setRsvps(List.of(rsvp));
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.setRsvp(eq(7), eq(42), eq(actor), any(SaveRsvpDTO.class)))
+                .thenReturn(updated);
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/rsvp")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"GOING\",\"guestCount\":2}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.rsvps[0].memberId").value(5))
+                .andExpect(jsonPath("$.rsvps[0].memberName").value("Alice"))
+                .andExpect(jsonPath("$.rsvps[0].status").value("GOING"))
+                .andExpect(jsonPath("$.rsvps[0].guestCount").value(2));
+
+        verify(eventService).assertGroupAccess("MyGroup", 7);
+        verify(eventService).setRsvp(eq(7), eq(42), eq(actor), argThat(dto ->
+                "GOING".equals(dto.getStatus())
+                        && Integer.valueOf(2).equals(dto.getGuestCount())));
+    }
+
+    @Test
+    void rsvpDefaultsGuestCountToZero() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        GetEventDTO updated = event(42, "Games night");
+        updated.setStatus("CONFIRMED");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.setRsvp(eq(7), eq(42), eq(actor), any(SaveRsvpDTO.class)))
+                .thenReturn(updated);
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/rsvp")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"MAYBE\"}"))
+                .andExpect(status().isOk());
+
+        verify(eventService).setRsvp(eq(7), eq(42), eq(actor), argThat(dto ->
+                "MAYBE".equals(dto.getStatus())
+                        && Integer.valueOf(0).equals(dto.getGuestCount())));
+    }
+
+    @Test
+    void rsvpRequiresAuthentication() throws Exception {
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/rsvp")
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"GOING\"}"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(eventService);
+    }
+
+    @Test
+    void rsvpWithoutActingMemberHeaderReturnsBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/rsvp")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"GOING\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Acting member is required")));
+
+        verifyNoInteractions(eventService);
+    }
+
+    @Test
+    void rsvpRejectsInvalidGuestCountAndMissingStatusBeforeService() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/rsvp")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"GOING\",\"guestCount\":11}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Guest count must be between 0 and 10")));
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/rsvp")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"GOING\",\"guestCount\":-1}"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/rsvp")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"guestCount\":2}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("An RSVP status is required")));
+
+        verifyNoInteractions(eventService, actingMemberService);
+    }
+
+    @Test
+    void rsvpMapsConflictTo409() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.setRsvp(eq(7), eq(42), eq(actor), any(SaveRsvpDTO.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT,
+                        "RSVPs open once the date is confirmed"));
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/rsvp")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"GOING\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().string("RSVPs open once the date is confirmed"));
+    }
+
+    @Test
+    void rsvpMapsInvalidStatusErrorTo400() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.setRsvp(eq(7), eq(42), eq(actor), any(SaveRsvpDTO.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Invalid RSVP status"));
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42/rsvp")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"INVALID\",\"guestCount\":0}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Invalid RSVP status"));
     }
 
     private GetEventDateDTO date(int id, LocalDate date) {
