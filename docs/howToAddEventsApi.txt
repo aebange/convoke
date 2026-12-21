@@ -9,6 +9,7 @@ How to Add / Read Events Through the API
         GET  /api/groups/{name}/events            list the group's events, newest first
         GET  /api/groups/{name}/events/{id}       one event, or 404 "Event not found"
         POST /api/groups/{name}/events            create an event, returns 201
+        PUT  /api/groups/{name}/events/{id}/rsvp  set the acting member's RSVP
 
 2. Reading events
    GET requests need only the Authorization bearer token. They do not need
@@ -33,7 +34,15 @@ How to Add / Read Events Through the API
             "responseOptions": ["Yes", "No"],
             "resolutionMode": "AUTOMATIC",  // AUTOMATIC or MANUAL
             "membersCanAddDates": true
-          }
+          },
+          "rsvps": [                        // ordered by member name, empty before any RSVP
+            {
+              "memberId": 3,
+              "memberName": "Alice",
+              "status": "GOING",            // GOING, MAYBE or NOT_GOING
+              "guestCount": 2               // 0 to 10, always 0 for NOT_GOING
+            }
+          ]
         }
 
    The time fields are local wall-clock times of day with no date and no time zone.
@@ -91,7 +100,33 @@ How to Add / Read Events Through the API
    The acting member header is validated by ActingMemberResolver (see
    howToResolveActingMember.txt). It is attribution only and never grants access.
 
-4. Implementation map
+4. RSVPing to an event
+   PUT /api/groups/{name}/events/{eventId}/rsvp with a JSON body and the acting
+   member header:
+
+        X-Convoke-Member: <memberId>
+
+        {
+          "status": "GOING",
+          "guestCount": 2
+        }
+
+   - status is required and must be GOING, MAYBE or NOT_GOING. Any other value is
+     a 400 error ("Invalid RSVP status").
+   - guestCount is optional and defaults to 0. It must be an integer from 0 to 10.
+   - NOT_GOING always stores guestCount 0; the server forces it.
+   - RSVPs are only accepted on events whose date is locked (status CONFIRMED). On
+     a PROPOSED event the endpoint returns 409 "RSVPs open once the date is confirmed"
+     and writes no row.
+   - The member is taken from X-Convoke-Member; the event must belong to the
+     authenticated group (otherwise 404 "Event not found").
+   - A member has at most one RSVP per event. Sending a new RSVP replaces the earlier
+     row (no way to clear an RSVP). There is no DELETE endpoint.
+   - One EVENT_RSVP_SET entry is written to group history only when the status or
+     guest count actually changes. Its details are "<title>: <STATUS>, <n> guest(s)".
+   - The response is the updated event, including the rsvps list.
+
+5. Implementation map
    - EventController                REST endpoints
    - EventService                   validation, group-scoped queries, history recording
-   - GroupHistoryAction.EVENT_CREATED
+   - GroupHistoryAction.EVENT_CREATED / EVENT_RSVP_SET

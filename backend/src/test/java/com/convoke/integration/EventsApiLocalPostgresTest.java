@@ -1303,6 +1303,299 @@ class EventsApiLocalPostgresTest {
     }
 
 
+    @Test
+    void rsvpCanBeSetUpdatedAndNormalisesNotGoing() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        MvcResult created = postEvent(group, alice,
+                "{\"title\":\"Games night\",\"dates\":[\"" + dateInDays(5) + "\"]}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.rsvps", hasSize(0)))
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        putRsvp(group, bob, eventId, "{\"status\":\"GOING\",\"guestCount\":2}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rsvps", hasSize(1)))
+                .andExpect(jsonPath("$.rsvps[0].memberId").value(bob.id()))
+                .andExpect(jsonPath("$.rsvps[0].memberName").value(bob.name()))
+                .andExpect(jsonPath("$.rsvps[0].status").value("GOING"))
+                .andExpect(jsonPath("$.rsvps[0].guestCount").value(2));
+
+        putRsvp(group, bob, eventId, "{\"status\":\"MAYBE\",\"guestCount\":1}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rsvps", hasSize(1)))
+                .andExpect(jsonPath("$.rsvps[0].status").value("MAYBE"))
+                .andExpect(jsonPath("$.rsvps[0].guestCount").value(1));
+
+        putRsvp(group, bob, eventId, "{\"status\":\"NOT_GOING\",\"guestCount\":5}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rsvps", hasSize(1)))
+                .andExpect(jsonPath("$.rsvps[0].status").value("NOT_GOING"))
+                .andExpect(jsonPath("$.rsvps[0].guestCount").value(0));
+
+        putRsvp(group, bob, eventId, "{\"status\":\"GOING\",\"guestCount\":11}")
+                .andExpect(status().isBadRequest());
+        putRsvp(group, bob, eventId, "{\"status\":\"GOING\",\"guestCount\":-1}")
+                .andExpect(status().isBadRequest());
+        putRsvp(group, bob, eventId, "{\"status\":\"GOING\",\"guestCount\":\"abc\"}")
+                .andExpect(status().isBadRequest());
+        putRsvp(group, bob, eventId, "{\"status\":\"NOT_GOING\",\"guestCount\":11}")
+                .andExpect(status().isBadRequest());
+        putRsvp(group, bob, eventId, "{\"status\":\"INVALID\",\"guestCount\":0}")
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Invalid RSVP status"));
+        putRsvp(group, bob, eventId, "{\"guestCount\":0}")
+                .andExpect(status().isBadRequest());
+
+        assertThat(rsvpCount(eventId)).isEqualTo(1);
+        assertThat(rsvpStatus(eventId, bob.id())).isEqualTo("NOT_GOING");
+        assertThat(rsvpGuestCount(eventId, bob.id())).isZero();
+
+        mockMvc.perform(get("/api/groups/{name}/events", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].rsvps", hasSize(1)))
+                .andExpect(jsonPath("$[0].rsvps[0].memberName").value(bob.name()))
+                .andExpect(jsonPath("$[0].rsvps[0].guestCount").value(0));
+
+        mockMvc.perform(get("/api/groups/{name}", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.events[0].rsvps[0].memberId").value(bob.id()))
+                .andExpect(jsonPath("$.events[0].rsvps[0].guestCount").value(0));
+    }
+
+    @Test
+    void rsvpIsRejectedUntilDateIsConfirmed() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\","
+                        + "\"resolutionMode\":\"MANUAL\"}}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("PROPOSED"))
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        int firstDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[0].id");
+
+        putRsvp(group, bob, eventId, "{\"status\":\"GOING\",\"guestCount\":2}")
+                .andExpect(status().isConflict())
+                .andExpect(content().string("RSVPs open once the date is confirmed"));
+
+        assertThat(rsvpCount(eventId)).isZero();
+        assertThat(historyCount(group.groupId(), "EVENT_RSVP_SET")).isZero();
+
+        postConfirm(group, alice, eventId, firstDateId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+
+        putRsvp(group, bob, eventId, "{\"status\":\"GOING\",\"guestCount\":2}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rsvps", hasSize(1)))
+                .andExpect(jsonPath("$.rsvps[0].status").value("GOING"))
+                .andExpect(jsonPath("$.rsvps[0].guestCount").value(2));
+    }
+
+    @Test
+    void eventResponseShowsAllRsvpsWithNamesAndGuestCounts() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob", "Carol");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        Member carol = group.members().get(2);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        MvcResult created = postEvent(group, alice,
+                "{\"title\":\"Games night\",\"dates\":[\"" + dateInDays(5) + "\"]}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        putRsvp(group, bob, eventId, "{\"status\":\"GOING\",\"guestCount\":2}")
+                .andExpect(status().isOk());
+        putRsvp(group, carol, eventId, "{\"status\":\"MAYBE\",\"guestCount\":1}")
+                .andExpect(status().isOk());
+        putRsvp(group, alice, eventId, "{\"status\":\"NOT_GOING\",\"guestCount\":4}")
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rsvps", hasSize(3)))
+                .andExpect(jsonPath("$.rsvps[0].memberId").value(alice.id()))
+                .andExpect(jsonPath("$.rsvps[0].memberName").value(alice.name()))
+                .andExpect(jsonPath("$.rsvps[0].status").value("NOT_GOING"))
+                .andExpect(jsonPath("$.rsvps[0].guestCount").value(0))
+                .andExpect(jsonPath("$.rsvps[1].memberId").value(bob.id()))
+                .andExpect(jsonPath("$.rsvps[1].memberName").value(bob.name()))
+                .andExpect(jsonPath("$.rsvps[1].status").value("GOING"))
+                .andExpect(jsonPath("$.rsvps[1].guestCount").value(2))
+                .andExpect(jsonPath("$.rsvps[2].memberId").value(carol.id()))
+                .andExpect(jsonPath("$.rsvps[2].memberName").value(carol.name()))
+                .andExpect(jsonPath("$.rsvps[2].status").value("MAYBE"))
+                .andExpect(jsonPath("$.rsvps[2].guestCount").value(1));
+    }
+
+    @Test
+    void rsvpHistoryIsLoggedOnlyWhenStatusOrGuestCountChanges() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        MvcResult created = postEvent(group, alice,
+                "{\"title\":\"Games night\",\"dates\":[\"" + dateInDays(5) + "\"]}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        putRsvp(group, bob, eventId, "{\"status\":\"GOING\",\"guestCount\":2}")
+                .andExpect(status().isOk());
+        putRsvp(group, bob, eventId, "{\"status\":\"GOING\",\"guestCount\":2}")
+                .andExpect(status().isOk());
+        putRsvp(group, bob, eventId, "{\"status\":\"MAYBE\",\"guestCount\":2}")
+                .andExpect(status().isOk());
+        putRsvp(group, bob, eventId, "{\"status\":\"MAYBE\",\"guestCount\":2}")
+                .andExpect(status().isOk());
+        putRsvp(group, bob, eventId, "{\"status\":\"NOT_GOING\",\"guestCount\":4}")
+                .andExpect(status().isOk());
+        putRsvp(group, bob, eventId, "{\"status\":\"NOT_GOING\",\"guestCount\":6}")
+                .andExpect(status().isOk());
+
+        assertThat(historyCount(group.groupId(), "EVENT_RSVP_SET")).isEqualTo(3);
+
+        mockMvc.perform(get("/api/groups/{name}/history", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action=='EVENT_RSVP_SET')]", hasSize(3)))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_RSVP_SET')].actorName",
+                        contains(bob.name(), bob.name(), bob.name())))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_RSVP_SET')].details",
+                        contains("Games night: NOT_GOING, 0 guests",
+                                "Games night: MAYBE, 2 guests",
+                                "Games night: GOING, 2 guests")));
+    }
+
+    @Test
+    void rsvpRequiresTokenActingMemberAndGroupScope() throws Exception {
+        GroupFixture groupA = createGroup("Alice");
+        GroupFixture groupB = createGroup("Bob");
+        Member alice = groupA.members().get(0);
+        Member bob = groupB.members().get(0);
+        String tokenA = tokenFor(groupA.groupId(), groupA.groupName());
+
+        MvcResult eventInA = postEvent(groupA, alice,
+                "{\"title\":\"Event A\",\"dates\":[\"" + dateInDays(5) + "\"]}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int eventAId = JsonPath.read(eventInA.getResponse().getContentAsString(), "$.id");
+        int eventBId = createEventFromJson(groupB, bob,
+                "{\"title\":\"Event B\",\"dates\":[\"" + dateInDays(6) + "\"]}");
+
+        mockMvc.perform(put("/api/groups/{name}/events/{eventId}/rsvp",
+                        groupA.groupName(), eventAId)
+                        .header("X-Convoke-Member", String.valueOf(alice.id()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"GOING\"}"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(put("/api/groups/{name}/events/{eventId}/rsvp",
+                        groupA.groupName(), eventAId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"GOING\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Acting member is required"));
+
+        mockMvc.perform(put("/api/groups/{name}/events/{eventId}/rsvp",
+                        groupA.groupName(), eventAId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .header("X-Convoke-Member", String.valueOf(bob.id()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"GOING\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Invalid acting member"));
+
+        mockMvc.perform(put("/api/groups/{name}/events/{eventId}/rsvp",
+                        groupA.groupName(), eventBId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .header("X-Convoke-Member", String.valueOf(alice.id()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"GOING\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Event not found"));
+
+        mockMvc.perform(put("/api/groups/{name}/events/{eventId}/rsvp",
+                        groupB.groupName(), eventAId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .header("X-Convoke-Member", String.valueOf(alice.id()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"GOING\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Group not found"));
+
+        assertThat(rsvpCount(eventAId)).isZero();
+        assertThat(rsvpCount(eventBId)).isZero();
+        assertThat(historyCount(groupA.groupId(), "EVENT_RSVP_SET")).isZero();
+    }
+
+    private org.springframework.test.web.servlet.ResultActions putRsvp(GroupFixture group,
+                                                                      Member actor,
+                                                                      int eventId,
+                                                                      String json) throws Exception {
+        return mockMvc.perform(put("/api/groups/{name}/events/{eventId}/rsvp",
+                        group.groupName(), eventId)
+                .header("Authorization", "Bearer " + tokenFor(group.groupId(), group.groupName()))
+                .header("X-Convoke-Member", String.valueOf(actor.id()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
+
+    private int rsvpCount(int eventId) {
+        Integer count = namedParameterJdbcTemplate.queryForObject(
+                "SELECT count(*) FROM event_rsvps WHERE event_id = :eventId",
+                new MapSqlParameterSource("eventId", eventId),
+                Integer.class);
+        return count != null ? count : 0;
+    }
+
+    private String rsvpStatus(int eventId, int memberId) {
+        return namedParameterJdbcTemplate.queryForObject("""
+                        SELECT status
+                        FROM event_rsvps
+                        WHERE event_id = :eventId
+                          AND member_id = :memberId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("memberId", memberId),
+                String.class);
+    }
+
+    private int rsvpGuestCount(int eventId, int memberId) {
+        Integer guestCount = namedParameterJdbcTemplate.queryForObject("""
+                        SELECT guest_count
+                        FROM event_rsvps
+                        WHERE event_id = :eventId
+                          AND member_id = :memberId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("memberId", memberId),
+                Integer.class);
+        return guestCount != null ? guestCount : 0;
+    }
+
     private org.springframework.test.web.servlet.ResultActions postConfirm(GroupFixture group,
                                                                          Member actor,
                                                                          int eventId,

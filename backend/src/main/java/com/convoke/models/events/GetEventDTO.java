@@ -23,6 +23,7 @@ public class GetEventDTO {
     private Instant confirmedAt;
     private String resolutionMethod;
     private List<GetEventDateDTO> dates;
+    private List<GetEventRsvpDTO> rsvps;
 
     public int getId() { return id; }
     public void setId(int id) { this.id = id; }
@@ -74,4 +75,7 @@ public class GetEventDTO {
 
     public List<GetEventDateDTO> getDates() { return dates; }
     public void setDates(List<GetEventDateDTO> dates) { this.dates = dates; }
+
+    public List<GetEventRsvpDTO> getRsvps() { return rsvps; }
+    public void setRsvps(List<GetEventRsvpDTO> rsvps) { this.rsvps = rsvps; }
 }

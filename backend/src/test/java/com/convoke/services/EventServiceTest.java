@@ -1,13 +1,17 @@
 package com.convoke.services;
 
 import com.convoke.models.events.SaveEventDTO;
+import com.convoke.models.events.SaveRsvpDTO;
 import com.convoke.models.events.VotingConfigDTO;
+import com.convoke.models.members.ActingMember;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
+import org.springframework.jdbc.support.rowset.SqlRowSet;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
@@ -19,6 +23,13 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class EventServiceTest {
@@ -170,5 +181,94 @@ class EventServiceTest {
                 eventService().validate(validDto(List.of()));
 
         assertNull(validated.defaultDate());
+    }
+
+    private SaveRsvpDTO rsvpDto(String status, Integer guestCount) {
+        SaveRsvpDTO dto = new SaveRsvpDTO();
+        dto.setStatus(status);
+        dto.setGuestCount(guestCount);
+        return dto;
+    }
+
+    private void assertRsvpBadRequest(SaveRsvpDTO dto) {
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> eventService().validateRsvp(dto));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
+
+    @Test
+    void normalisesGuestCountToZeroForNotGoing() {
+        EventService.ValidatedRsvp validated =
+                eventService().validateRsvp(rsvpDto("NOT_GOING", 4));
+
+        assertEquals("NOT_GOING", validated.status());
+        assertEquals(0, validated.guestCount());
+    }
+
+    @Test
+    void defaultsMissingGuestCountToZero() {
+        EventService.ValidatedRsvp validated =
+                eventService().validateRsvp(rsvpDto("GOING", null));
+
+        assertEquals("GOING", validated.status());
+        assertEquals(0, validated.guestCount());
+    }
+
+    @Test
+    void keepsGuestCountForGoingAndMaybe() {
+        assertEquals(2, eventService().validateRsvp(rsvpDto("GOING", 2)).guestCount());
+        assertEquals(10, eventService().validateRsvp(rsvpDto("MAYBE", 10)).guestCount());
+    }
+
+    @Test
+    void rejectsGuestCountOutsideRange() {
+        assertRsvpBadRequest(rsvpDto("GOING", -1));
+        assertRsvpBadRequest(rsvpDto("GOING", 11));
+    }
+
+    @Test
+    void rejectsMissingOrInvalidRsvpStatus() {
+        assertRsvpBadRequest(rsvpDto(null, 0));
+        assertRsvpBadRequest(rsvpDto("   ", 0));
+        assertRsvpBadRequest(rsvpDto("INVALID", 0));
+        assertRsvpBadRequest(null);
+    }
+
+    @Test
+    void setRsvpRejectsProposedEventWithoutWritingOrLogging() {
+        SaveRsvpDTO dto = rsvpDto("GOING", 2);
+        SqlRowSet eventRow = mock(SqlRowSet.class);
+        when(eventRow.next()).thenReturn(true, false);
+        when(eventRow.getString("title")).thenReturn("Games night");
+        when(eventRow.getString("status")).thenReturn("PROPOSED");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                anyString(), any(SqlParameterSource.class))).thenReturn(eventRow);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> eventService().setRsvp(7, 42, new ActingMember(5, "Alice"), dto));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("RSVPs open once the date is confirmed", ex.getReason());
+        verify(namedParameterJdbcTemplate, never())
+                .update(anyString(), any(SqlParameterSource.class));
+        verifyNoInteractions(groupHistoryService);
+    }
+
+    @Test
+    void setRsvpReturnsNotFoundWhenEventIsUnknown() {
+        SaveRsvpDTO dto = rsvpDto("GOING", 2);
+        SqlRowSet eventRow = mock(SqlRowSet.class);
+        when(eventRow.next()).thenReturn(false);
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                anyString(), any(SqlParameterSource.class))).thenReturn(eventRow);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> eventService().setRsvp(7, 99, new ActingMember(5, "Alice"), dto));
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
+        assertEquals("Event not found", ex.getReason());
+        verify(namedParameterJdbcTemplate, never())
+                .update(anyString(), any(SqlParameterSource.class));
+        verifyNoInteractions(groupHistoryService);
     }
 }

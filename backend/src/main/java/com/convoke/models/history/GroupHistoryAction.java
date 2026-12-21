@@ -17,5 +17,6 @@ public enum GroupHistoryAction {
     EVENT_CREATED,
     EVENT_DATE_ADDED,
     EVENT_VOTE_CAST,
-    EVENT_DATE_CONFIRMED
+    EVENT_DATE_CONFIRMED,
+    EVENT_RSVP_SET
 }
