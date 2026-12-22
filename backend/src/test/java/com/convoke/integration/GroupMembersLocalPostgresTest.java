@@ -341,11 +341,19 @@ class GroupMembersLocalPostgresTest {
                         + functionName + "()");
 
         try {
-            mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
+            MvcResult failureResult = mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
                             .header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of("displayName", newName))))
-                    .andExpect(status().is5xxServerError());
+                    .andExpect(status().is5xxServerError())
+                    .andReturn();
+
+            assertThat(failureResult.getResponse().getContentAsString())
+                    .matches("An unexpected error occurred\\. Refer to error code \\d+")
+                    .doesNotContain("forced history failure")
+                    .doesNotContain("group_history")
+                    .doesNotContain("insert into")
+                    .doesNotContain("PL/pgSQL");
         } finally {
             namedParameterJdbcTemplate.getJdbcTemplate().execute(
                     "DROP TRIGGER IF EXISTS " + triggerName + " ON group_history");

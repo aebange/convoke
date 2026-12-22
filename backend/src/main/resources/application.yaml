@@ -22,8 +22,10 @@ server:
 disable.cors: true
 
 
-# Show Exception info to local developers
-exception_handler.return_dev_info: true
+# Show Exception info to local developers.
+# Default is false so production never leaks raw exception details.
+# Local dev opts in by setting the env var EXCEPTION_HANDLER_RETURN_DEV_INFO=true (set in the .run backend config).
+exception_handler.return_dev_info: false
 
 # Disable setting the last_login_date upon authentication
 # NOTE:  When running in local mode, there is no saved session.  So, every REST call runs sql to update the user's last login date
