@@ -4,13 +4,14 @@ import {HttpErrorResponse} from '@angular/common/http';
 import {MatDialog} from '@angular/material/dialog';
 import {MatCalendar} from '@angular/material/datepicker';
 import {BehaviorSubject, combineLatest, forkJoin, Observable, of} from 'rxjs';
-import {catchError, map, startWith, switchMap, take} from 'rxjs/operators';
+import {catchError, distinctUntilChanged, map, startWith, switchMap, take} from 'rxjs/operators';
 import {AuthService} from '../../services/auth.service';
 import {AvailabilityService} from '../../services/availability.service';
 import {GroupService} from '../../services/group.service';
 import {MemberSessionService} from '../../services/member-session.service';
 import {ActiveMember} from '../../models/groups/group.models';
 import {formatClockTime} from '../../utilities/event-time';
+import {browserTimeZone} from '../../utilities/timezones';
 import {
   AvailabilityEntry,
   AvailabilityStatus,
@@ -52,6 +53,7 @@ export interface AvailabilityView {
   maxDate: Date;
   loading: boolean;
   failed: boolean;
+  viewerZone: string;
 }
 
 interface AvailabilityData {
@@ -59,6 +61,7 @@ interface AvailabilityData {
   entries: AvailabilityEntry[];
   loading: boolean;
   failed: boolean;
+  viewerZone: string;
 }
 
 const WEEKDAYS: WeekdayOption[] = [
@@ -93,11 +96,13 @@ export class AvailabilityComponent {
 
   private readonly reloadRequests$ = new BehaviorSubject<boolean>(true);
   private readonly selectedMemberId$ = new BehaviorSubject<number | null>(null);
+  private readonly viewerZone$: Observable<string>;
   private readonly stateSubject = new BehaviorSubject<AvailabilityData>({
     members: [],
     entries: [],
     loading: true,
-    failed: false
+    failed: false,
+    viewerZone: browserTimeZone()
   });
   private readonly range = availabilityRange();
   private nextTempId = -1;
@@ -114,16 +119,22 @@ export class AvailabilityComponent {
     private dialog: MatDialog,
     private destroyRef: DestroyRef
   ) {
-    this.reloadRequests$.pipe(
-      switchMap(showLoading => this.requestData(showLoading)),
+    this.viewerZone$ = this.memberSessionService.activeMember$.pipe(
+      map(activeMember => activeMember?.timeZone ?? browserTimeZone()),
+      distinctUntilChanged()
+    );
+    combineLatest([this.reloadRequests$, this.viewerZone$]).pipe(
+      switchMap(([showLoading, viewerZone]) => this.requestData(showLoading, viewerZone)),
       takeUntilDestroyed(this.destroyRef)
     ).subscribe(data => {
       if (this.pendingDayWrite) {
         this.reloadSkipped = true;
         return;
       }
+      if (this.writeInFlight) {
+        return;
+      }
       this.stateSubject.next(data);
-      this.writeInFlight = false;
     });
 
     this.view$ = combineLatest([
@@ -326,7 +337,15 @@ export class AvailabilityComponent {
     if (!entry.startTime || !entry.endTime) {
       return 'all day';
     }
-    return `${shortTime(entry.startTime)} – ${shortTime(entry.endTime)}`;
+    const start = shortTime(entry.startTime);
+    const end = shortTime(entry.endTime);
+    if (entry.kind === 'BLOCK' && entry.endDate) {
+      return `${shortWeekdayForDate(entry.date)} ${start} – ${shortWeekdayForDate(entry.endDate)} ${end}`;
+    }
+    if (entry.kind === 'WEEKLY' && entry.endDayOfWeek != null) {
+      return `${start} – ${this.weekdayLabel(entry.endDayOfWeek)} ${end}`;
+    }
+    return `${start} – ${end}`;
   }
 
   public statusLabel(status: AvailabilityStatus): string {
@@ -353,27 +372,28 @@ export class AvailabilityComponent {
     return day.iso;
   }
 
-  private requestData(showLoading: boolean): Observable<AvailabilityData> {
+  private requestData(showLoading: boolean, viewerZone: string): Observable<AvailabilityData> {
     const groupName = this.groupName();
     if (!groupName) {
-      return of({members: [], entries: [], loading: false, failed: true});
+      return of({members: [], entries: [], loading: false, failed: true, viewerZone});
     }
 
     const loaded$ = forkJoin({
       group: this.groupService.getGroup(groupName),
-      entries: this.availabilityService.list(groupName, this.range.minDate, this.range.maxDate)
+      entries: this.availabilityService.list(groupName, this.range.minDate, this.range.maxDate, viewerZone)
     }).pipe(
       map(({group, entries}) => ({
         members: (group.members ?? []).map(member => ({id: member.id, displayName: member.displayName})),
         entries,
         loading: false,
-        failed: false
+        failed: false,
+        viewerZone
       })),
-      catchError(() => of({members: [], entries: [], loading: false, failed: true}))
+      catchError(() => of({members: [], entries: [], loading: false, failed: true, viewerZone}))
     );
 
     return showLoading
-      ? loaded$.pipe(startWith({members: [], entries: [], loading: true, failed: false}))
+      ? loaded$.pipe(startWith({members: [], entries: [], loading: true, failed: false, viewerZone}))
       : loaded$;
   }
 
@@ -468,7 +488,10 @@ export class AvailabilityComponent {
         date,
         dayOfWeek: null,
         startTime: null,
-        endTime: null
+        endTime: null,
+        endDate: null,
+        endDayOfWeek: null,
+        timeZone: null
       };
       action = () => this.availabilityService.create(
         groupName, memberId, {kind: 'DAY', status: 'FREE', date});
@@ -534,10 +557,12 @@ export class AvailabilityComponent {
     action().pipe(take(1)).subscribe({
       next: () => {
         onSuccess?.();
+        this.writeInFlight = false;
         this.reloadRequests$.next(false);
       },
       error: (error: HttpErrorResponse) => {
         this.writeError = this.errorMessage(error, 'Could not save that change. Please try again.');
+        this.writeInFlight = false;
         this.reloadRequests$.next(false);
       }
     });
@@ -561,6 +586,18 @@ function inputValue(event: Event): string {
 
 function shortTime(value: string): string {
   return formatClockTime(value);
+}
+
+function shortWeekdayForDate(value: string | null): string {
+  if (!value) {
+    return '';
+  }
+  const parts = value.slice(0, 10).split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) {
+    return value;
+  }
+  const date = new Date(parts[0], parts[1] - 1, parts[2]);
+  return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][date.getDay()] ?? value;
 }
 
 function localDateKey(date: Date): string {
@@ -648,7 +685,8 @@ function buildView(data: AvailabilityData,
     minDate: range.minDate,
     maxDate: range.maxDate,
     loading: data.loading,
-    failed: data.failed
+    failed: data.failed,
+    viewerZone: data.viewerZone
   };
 }
 

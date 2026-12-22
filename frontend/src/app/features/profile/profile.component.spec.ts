@@ -49,7 +49,10 @@ describe('ProfileComponent', () => {
         date: '2026-12-24',
         dayOfWeek: null,
         startTime: null,
-        endTime: null
+        endTime: null,
+        endDate: null,
+        endDayOfWeek: null,
+        timeZone: null
       }
     ] as AvailabilityEntry[]));
     availabilityService.create.and.returnValue(of({} as AvailabilityEntry));
