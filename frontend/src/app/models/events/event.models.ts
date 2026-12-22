@@ -2,7 +2,7 @@ export type EventStatus = 'PROPOSED' | 'CONFIRMED' | 'CANCELLED';
 
 export type ResolutionMode = 'AUTOMATIC' | 'MANUAL';
 
-export type ResolutionMethod = 'SINGLE_DATE' | 'CONSENSUS' | 'CUTOFF' | 'NO_VOTES' | 'MANUAL';
+export type ResolutionMethod = 'SINGLE_DATE' | 'CONSENSUS' | 'CUTOFF' | 'NO_VOTES' | 'NO_CONSENSUS' | 'MANUAL';
 
 export type RsvpStatus = 'GOING' | 'MAYBE' | 'NOT_GOING';
 

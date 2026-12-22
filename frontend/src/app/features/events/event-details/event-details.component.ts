@@ -145,6 +145,8 @@ export class EventDetailsComponent {
         return 'Most votes';
       case 'NO_VOTES':
         return 'Default date';
+      case 'NO_CONSENSUS':
+        return 'No date had everyone\'s yes; default date used';
       case 'MANUAL':
         return 'Confirmed by the proposer';
       case 'SINGLE_DATE':
