@@ -1,5 +1,5 @@
 import {HttpErrorResponse} from '@angular/common/http';
-import {ComponentFixture, TestBed} from '@angular/core/testing';
+import {ComponentFixture, fakeAsync, TestBed, tick} from '@angular/core/testing';
 import {ReactiveFormsModule} from '@angular/forms';
 import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatInputModule} from '@angular/material/input';
@@ -9,7 +9,7 @@ import {BehaviorSubject, Observable, of, Subject, throwError} from 'rxjs';
 import {AdminComponent} from './admin.component';
 import {ActiveMember, GroupDetail, GroupMember} from '../../models/groups/group.models';
 import {AuthService, LoginResponse, TOKEN_KEY} from '../../services/auth.service';
-import {GroupService} from '../../services/group.service';
+import {AdminThrottledError, GroupService} from '../../services/group.service';
 import {MemberSessionService} from '../../services/member-session.service';
 
 describe('AdminComponent', () => {
@@ -125,6 +125,12 @@ describe('AdminComponent', () => {
   function unlock(): void {
     setInput('admin-passphrase', 'admin456');
     click('admin-unlock');
+  }
+
+  function renderThrottleMessage(): void {
+    fixture.detectChanges();
+    tick(0);
+    fixture.detectChanges();
   }
 
   it('shows the signed-in member read-only and no admin operations before unlock', () => {
@@ -443,4 +449,86 @@ describe('AdminComponent', () => {
 
     expect(query('admin-status')?.textContent).toContain('Member cannot be removed while they have events');
   });
+
+  it('shows the throttle countdown inline and disables Unlock after a 429', fakeAsync(() => {
+    groupService.verifyAdmin.and.returnValue(throwError(() => new AdminThrottledError(45)));
+    unlock();
+    renderThrottleMessage();
+
+    const message = query('admin-throttle-message');
+    expect(message?.textContent).toContain('Too many failed attempts. Try again in 45 seconds.');
+    expect(query<HTMLButtonElement>('admin-unlock')?.disabled).toBeTrue();
+    expect(query('admin-status')).toBeNull();
+    expect(query('admin-adminPassphrase-status')).toBeNull();
+    expect(message?.textContent).not.toContain('admin456');
+    expect(fixture.nativeElement.textContent).not.toContain('admin456');
+    expect(fixture.nativeElement.textContent).not.toContain('Incorrect admin passphrase');
+
+    click('admin-unlock');
+    expect(groupService.verifyAdmin).toHaveBeenCalledTimes(1);
+
+    tick(45000);
+    fixture.detectChanges();
+    expect(query('admin-throttle-message')).toBeNull();
+    expect(query<HTMLButtonElement>('admin-unlock')?.disabled).toBeFalse();
+  }));
+
+  it('re-enables the throttled action when the countdown ends and allows a correct passphrase', fakeAsync(() => {
+    let calls = 0;
+    groupService.verifyAdmin.and.callFake(() => {
+      calls++;
+      return calls === 1
+        ? throwError(() => new AdminThrottledError(45))
+        : of(undefined);
+    });
+
+    unlock();
+    renderThrottleMessage();
+    expect(query<HTMLButtonElement>('admin-unlock')?.disabled).toBeTrue();
+
+    tick(45000);
+    fixture.detectChanges();
+    expect(query('admin-throttle-message')).toBeNull();
+    expect(query<HTMLButtonElement>('admin-unlock')?.disabled).toBeFalse();
+
+    click('admin-unlock');
+
+    expect(groupService.verifyAdmin).toHaveBeenCalledTimes(2);
+    expect(query('admin-unlocked')).not.toBeNull();
+  }));
+
+  it('keeps the generic incorrect passphrase message on a 403 and shows no throttle countdown', fakeAsync(() => {
+    groupService.verifyAdmin.and.returnValue(throwError(() => new HttpErrorResponse({
+      status: 403,
+      error: 'Incorrect admin passphrase'
+    })));
+
+    unlock();
+    renderThrottleMessage();
+
+    expect(query('admin-status')?.textContent).toContain('Incorrect admin passphrase.');
+    expect(query('admin-adminPassphrase-status')?.getAttribute('aria-label'))
+      .toContain('Incorrect admin passphrase');
+    expect(query('admin-throttle-message')).toBeNull();
+  }));
+
+  it('shows the throttle countdown inline when a mutation endpoint is throttled', fakeAsync(() => {
+    groupService.renameGroup.and.returnValue(throwError(() => new AdminThrottledError(120)));
+    unlock();
+
+    setInput('admin-new-name', 'RenamedGroup');
+    click('admin-rename');
+    renderThrottleMessage();
+
+    const message = query('admin-throttle-message');
+    expect(message?.textContent).toContain('Too many failed attempts. Try again in 2 minutes.');
+    expect(query<HTMLButtonElement>('admin-rename')?.disabled).toBeTrue();
+    expect(query('admin-status')).toBeNull();
+    expect(message?.textContent).not.toContain('admin456');
+
+    tick(120000);
+    fixture.detectChanges();
+    expect(query('admin-throttle-message')).toBeNull();
+    expect(query<HTMLButtonElement>('admin-rename')?.disabled).toBeFalse();
+  }));
 });

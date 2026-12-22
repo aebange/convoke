@@ -13,7 +13,7 @@ import {
 import {ErrorStateMatcher} from '@angular/material/core';
 import {takeUntilDestroyed} from '@angular/core/rxjs-interop';
 import {Router} from '@angular/router';
-import {BehaviorSubject, combineLatest, Observable, of} from 'rxjs';
+import {BehaviorSubject, combineLatest, Observable, of, takeWhile, timer} from 'rxjs';
 import {catchError, distinctUntilChanged, map, shareReplay, startWith, switchMap} from 'rxjs/operators';
 import {
   ActiveMember,
@@ -22,7 +22,7 @@ import {
   GroupMember
 } from '../../models/groups/group.models';
 import {AuthService} from '../../services/auth.service';
-import {GroupService} from '../../services/group.service';
+import {AdminThrottledError, GroupService} from '../../services/group.service';
 import {MemberSessionService} from '../../services/member-session.service';
 import {
   maxBytes,
@@ -44,12 +44,23 @@ interface AdminStatus {
   message: string;
 }
 
+interface AdminThrottleState {
+  until: number;
+}
+
+interface ThrottleStatus {
+  throttled: boolean;
+  throttleMessage: string | null;
+}
+
 interface AdminViewState extends RosterState {
   activeMember: ActiveMember | null;
   unlocked: boolean;
   busy: boolean;
   status: AdminStatus | null;
   deleteConfirmationVisible: boolean;
+  throttled: boolean;
+  throttleMessage: string | null;
 }
 
 type FieldStatus = 'none' | 'pending' | 'valid' | 'invalid';
@@ -88,6 +99,7 @@ export class AdminComponent implements OnDestroy {
   private readonly busy$ = new BehaviorSubject<boolean>(false);
   private readonly status$ = new BehaviorSubject<AdminStatus | null>(null);
   private readonly deleteConfirmation$ = new BehaviorSubject<boolean>(false);
+  private readonly throttleDeadline$ = new BehaviorSubject<AdminThrottleState | null>(null);
 
   private currentGroupName: string | null;
   private cachedPassphrase: string | null = null;
@@ -178,21 +190,42 @@ export class AdminComponent implements OnDestroy {
         && previous?.displayName === current?.displayName)
     );
 
+    const throttleStatus$ = this.throttleDeadline$.pipe(
+      switchMap((config: AdminThrottleState | null) => {
+        if (config === null) {
+          return of<ThrottleStatus>({throttled: false, throttleMessage: null});
+        }
+        return timer(0, 1000).pipe(
+          map(() => Math.max(0, Math.ceil((config.until - Date.now()) / 1000))),
+          takeWhile((remaining: number) => remaining > 0, true),
+          map((remaining: number): ThrottleStatus => remaining > 0
+            ? {
+                throttled: true,
+                throttleMessage: `Too many failed attempts. Try again in ${this.formatRetryAfter(remaining)}.`
+              }
+            : {throttled: false, throttleMessage: null})
+        );
+      })
+    );
+
     this.view$ = combineLatest([
       roster$,
       this.unlocked$,
       this.busy$,
       this.status$,
       activeMemberState$,
-      this.deleteConfirmation$
+      this.deleteConfirmation$,
+      throttleStatus$
     ]).pipe(
-      map(([roster, unlocked, busy, status, activeMember, deleteConfirmationVisible]) => ({
+      map(([roster, unlocked, busy, status, activeMember, deleteConfirmationVisible, throttle]) => ({
         ...roster,
         activeMember,
         unlocked: unlocked && activeMember !== null,
         busy,
         status,
-        deleteConfirmationVisible
+        deleteConfirmationVisible,
+        throttled: throttle.throttled,
+        throttleMessage: throttle.throttleMessage
       }))
     );
 
@@ -374,6 +407,9 @@ export class AdminComponent implements OnDestroy {
   }
 
   public unlock(): void {
+    if (this.isThrottled()) {
+      return;
+    }
     const activeMember = this.activeMemberSnapshot;
     if (!this.currentGroupName) {
       this.setStatus('error', 'Unable to identify the current group.');
@@ -406,9 +442,15 @@ export class AdminComponent implements OnDestroy {
         this.setBusy(false);
         this.setStatus('success', 'Admin unlocked.');
       },
-      error: (error: HttpErrorResponse) => {
+      error: (error: unknown) => {
         this.setBusy(false);
-        if (error.status === 403) {
+        if (error instanceof AdminThrottledError) {
+          this.passphraseVerification = 'idle';
+          this.beginThrottle(error.retryAfterSeconds);
+          this.setStatus(null);
+          return;
+        }
+        if (error instanceof HttpErrorResponse && error.status === 403) {
           this.markPassphraseRejected();
         } else {
           this.passphraseVerification = 'idle';
@@ -419,6 +461,9 @@ export class AdminComponent implements OnDestroy {
   }
 
   public renameGroup(): void {
+    if (this.isThrottled()) {
+      return;
+    }
     const request = this.currentAdminRequest();
     if (!request || !this.currentGroupName) {
       return;
@@ -443,14 +488,16 @@ export class AdminComponent implements OnDestroy {
         this.setBusy(false);
         this.setStatus('success', 'Group renamed.');
       },
-      error: (error: HttpErrorResponse) => {
-        this.setBusy(false);
-        this.setStatus('error', this.errorMessage(error, 'Unable to rename the group.'));
+      error: (error: unknown) => {
+        this.handleMutationError(error, 'Unable to rename the group.');
       }
     });
   }
 
   public changeGroupPassword(): void {
+    if (this.isThrottled()) {
+      return;
+    }
     const request = this.currentAdminRequest();
     if (!request || !this.currentGroupName) {
       return;
@@ -472,14 +519,16 @@ export class AdminComponent implements OnDestroy {
         this.setBusy(false);
         this.setStatus('success', 'Group password changed.');
       },
-      error: (error: HttpErrorResponse) => {
-        this.setBusy(false);
-        this.setStatus('error', this.errorMessage(error, 'Unable to change the group password.'));
+      error: (error: unknown) => {
+        this.handleMutationError(error, 'Unable to change the group password.');
       }
     });
   }
 
   public changeAdminPassphrase(): void {
+    if (this.isThrottled()) {
+      return;
+    }
     const request = this.currentAdminRequest();
     if (!request || !this.currentGroupName) {
       return;
@@ -505,14 +554,16 @@ export class AdminComponent implements OnDestroy {
         this.setBusy(false);
         this.setStatus('success', 'Admin passphrase changed. Unlock again with the new passphrase.');
       },
-      error: (error: HttpErrorResponse) => {
-        this.setBusy(false);
-        this.setStatus('error', this.errorMessage(error, 'Unable to change the admin passphrase.'));
+      error: (error: unknown) => {
+        this.handleMutationError(error, 'Unable to change the admin passphrase.');
       }
     });
   }
 
   public addMember(): void {
+    if (this.isThrottled()) {
+      return;
+    }
     const request = this.currentAdminRequest();
     if (!request || !this.currentGroupName) {
       return;
@@ -534,14 +585,16 @@ export class AdminComponent implements OnDestroy {
         this.setBusy(false);
         this.setStatus('success', 'Member added.');
       },
-      error: (error: HttpErrorResponse) => {
-        this.setBusy(false);
-        this.setStatus('error', this.errorMessage(error, 'Unable to add the member.'));
+      error: (error: unknown) => {
+        this.handleMutationError(error, 'Unable to add the member.');
       }
     });
   }
 
   public removeMember(member: GroupMember): void {
+    if (this.isThrottled()) {
+      return;
+    }
     const request = this.currentAdminRequest();
     if (!request || !this.currentGroupName || member.id === request.actorMemberId) {
       return;
@@ -557,9 +610,8 @@ export class AdminComponent implements OnDestroy {
         this.setBusy(false);
         this.setStatus('success', 'Member removed.');
       },
-      error: (error: HttpErrorResponse) => {
-        this.setBusy(false);
-        this.setStatus('error', this.errorMessage(error, 'Unable to remove the member.'));
+      error: (error: unknown) => {
+        this.handleMutationError(error, 'Unable to remove the member.');
       }
     });
   }
@@ -576,6 +628,9 @@ export class AdminComponent implements OnDestroy {
   }
 
   public deleteGroup(): void {
+    if (this.isThrottled()) {
+      return;
+    }
     const request = this.currentAdminRequest();
     if (!request || !this.currentGroupName) {
       return;
@@ -598,9 +653,8 @@ export class AdminComponent implements OnDestroy {
         this.memberSessionService.clearActiveMember();
         this.router.navigate(['']);
       },
-      error: (error: HttpErrorResponse) => {
-        this.setBusy(false);
-        this.setStatus('error', this.errorMessage(error, 'Unable to delete the group.'));
+      error: (error: unknown) => {
+        this.handleMutationError(error, 'Unable to delete the group.');
       }
     });
   }
@@ -716,6 +770,33 @@ export class AdminComponent implements OnDestroy {
     this.busy$.next(busy);
   }
 
+  private handleMutationError(error: unknown, fallback: string): void {
+    this.setBusy(false);
+    if (error instanceof AdminThrottledError) {
+      this.beginThrottle(error.retryAfterSeconds);
+      this.setStatus(null);
+      return;
+    }
+    this.setStatus('error', this.errorMessage(error, fallback));
+  }
+
+  private beginThrottle(retryAfterSeconds: number): void {
+    this.throttleDeadline$.next({until: Date.now() + retryAfterSeconds * 1000});
+  }
+
+  private isThrottled(): boolean {
+    const state = this.throttleDeadline$.value;
+    return state !== null && Date.now() < state.until;
+  }
+
+  private formatRetryAfter(seconds: number): string {
+    if (seconds >= 60) {
+      const minutes = Math.ceil(seconds / 60);
+      return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+    }
+    return seconds === 1 ? '1 second' : `${seconds} seconds`;
+  }
+
   private setStatus(tone: 'success' | 'error' | null, message = ''): void {
     this.status$.next(tone ? {tone, message} : null);
   }
@@ -758,7 +839,10 @@ export class AdminComponent implements OnDestroy {
       && this.confirmationNameControl.value === this.currentGroupName;
   }
 
-  private errorMessage(error: HttpErrorResponse, fallback: string): string {
+  private errorMessage(error: unknown, fallback: string): string {
+    if (!(error instanceof HttpErrorResponse)) {
+      return fallback;
+    }
     if (error.status === 403) {
       return 'Incorrect admin passphrase.';
     }

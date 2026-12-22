@@ -105,8 +105,13 @@
             </span>
           </mat-form-field>
 
+          <div *ngIf="view.throttleMessage" data-testid="admin-throttle-message"
+               class="rounded-md border border-red-600 bg-red-50 px-3 py-2 text-sm text-red-700">
+            {{ view.throttleMessage }}
+          </div>
+
           <button type="submit" data-testid="admin-unlock"
-                  [disabled]="view.busy || unlockForm.invalid"
+                  [disabled]="view.busy || view.throttled || unlockForm.invalid"
                   class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
             Unlock admin
           </button>
@@ -135,6 +140,11 @@
           </button>
         </div>
 
+        <div *ngIf="view.throttleMessage" data-testid="admin-throttle-message"
+             class="rounded-lg border border-red-600 bg-white p-4 text-sm text-red-700">
+          {{ view.throttleMessage }}
+        </div>
+
         <div class="flex flex-col gap-2 rounded-lg border border-primary bg-white p-5 text-primary">
           <span class="text-xl font-semibold">Rename group</span>
           <form [formGroup]="renameForm" (ngSubmit)="renameGroup()" class="flex flex-col gap-2">
@@ -158,7 +168,7 @@
             </mat-form-field>
 
             <button type="submit" data-testid="admin-rename"
-                    [disabled]="view.busy || renameForm.invalid"
+                    [disabled]="view.busy || view.throttled || renameForm.invalid"
                     class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
               Rename
             </button>
@@ -189,7 +199,7 @@
             </mat-form-field>
 
             <button type="submit" data-testid="admin-change-password"
-                    [disabled]="view.busy || passwordForm.invalid"
+                    [disabled]="view.busy || view.throttled || passwordForm.invalid"
                     class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
               Change password
             </button>
@@ -220,7 +230,7 @@
             </mat-form-field>
 
             <button type="submit" data-testid="admin-change-passphrase"
-                    [disabled]="view.busy || adminPassphraseForm.invalid"
+                    [disabled]="view.busy || view.throttled || adminPassphraseForm.invalid"
                     class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
               Change passphrase
             </button>
@@ -250,7 +260,7 @@
             </mat-form-field>
 
             <button type="submit" data-testid="admin-add-member"
-                    [disabled]="view.busy || addMemberForm.invalid"
+                    [disabled]="view.busy || view.throttled || addMemberForm.invalid"
                     class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
               Add member
             </button>
@@ -268,7 +278,7 @@
               <span class="font-semibold">{{ member.displayName }}</span>
               <button type="button"
                       [attr.data-testid]="'admin-remove-member-' + member.id"
-                      [disabled]="view.busy || member.id === view.activeMember?.id"
+                      [disabled]="view.busy || view.throttled || member.id === view.activeMember?.id"
                       (click)="removeMember(member)"
                       class="rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-40">
                 {{ member.id === view.activeMember?.id ? 'Signed in' : 'Remove' }}
@@ -285,7 +295,7 @@
 
           <button *ngIf="!view.deleteConfirmationVisible" type="button"
                   data-testid="admin-delete-group" (click)="showDeleteConfirmation()"
-                  [disabled]="view.busy"
+                  [disabled]="view.busy || view.throttled"
                   class="self-start rounded-lg bg-red-700 px-4 py-2 font-semibold text-white disabled:opacity-50">
             Delete group
           </button>
@@ -315,7 +325,7 @@
 
             <div class="flex flex-wrap gap-3">
               <button type="submit" data-testid="admin-confirm-delete"
-                      [disabled]="view.busy || deleteForm.invalid"
+                      [disabled]="view.busy || view.throttled || deleteForm.invalid"
                       class="rounded-lg bg-red-700 px-4 py-2 font-semibold text-white disabled:opacity-50">
                 Permanently delete
               </button>
