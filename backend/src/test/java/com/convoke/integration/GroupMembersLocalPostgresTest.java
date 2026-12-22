@@ -32,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -208,6 +209,89 @@ class GroupMembersLocalPostgresTest {
         assertThat(members.findValuesAsText("displayName")).contains("Dana");
         assertThat(members.findValuesAsText("timeZone")).contains("Europe/London");
         assertThat(historyCount(groupA.groupId())).isEqualTo(1);
+    }
+
+    @Test
+    void memberTimeZoneUpdatePersistsAndRecordsHistory() throws Exception {
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
+        int memberId = groupA.memberIds().get(0);
+        String memberName = groupA.memberNames().get(0);
+
+        mockMvc.perform(put("/api/groups/{name}/members/{memberId}/timezone",
+                        groupA.groupName(), memberId)
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", String.valueOf(memberId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"timeZone\":\"America/New_York\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(memberId))
+                .andExpect(jsonPath("$.displayName").value(memberName))
+                .andExpect(jsonPath("$.timeZone").value("America/New_York"));
+
+        assertThat(memberTimeZone(groupA.groupId(), memberId)).isEqualTo("America/New_York");
+        Map<String, Object> entry = onlyHistoryEntry(groupA.groupId());
+        assertThat(((Number) entry.get("actor_member_id")).intValue()).isEqualTo(memberId);
+        assertThat(entry.get("actor_name")).isEqualTo(memberName);
+        assertThat(entry.get("action")).isEqualTo("MEMBER_TIMEZONE_CHANGED");
+        assertThat(entry.get("details")).isEqualTo("Changed timezone to America/New_York");
+    }
+
+    @Test
+    void memberTimeZoneUpdateRejectsInvalidTimeZones() throws Exception {
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
+        int memberId = groupA.memberIds().get(0);
+
+        for (String zone : new String[]{"", "Not/AZone", "+02:00", "GMT+2"}) {
+            mockMvc.perform(put("/api/groups/{name}/members/{memberId}/timezone",
+                            groupA.groupName(), memberId)
+                            .header("Authorization", "Bearer " + token)
+                            .header("X-Convoke-Member", String.valueOf(memberId))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("timeZone", zone))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().string("Invalid timezone"));
+        }
+
+        assertThat(memberTimeZone(groupA.groupId(), memberId)).isEqualTo("UTC");
+        assertThat(historyCount(groupA.groupId())).isZero();
+    }
+
+    @Test
+    void memberTimeZoneUpdateCannotTouchAnotherGroupsMember() throws Exception {
+        String tokenA = tokenFor(groupA.groupId(), groupA.groupName());
+        int actorId = groupA.memberIds().get(0);
+        int otherGroupMemberId = groupB.memberIds().get(0);
+
+        mockMvc.perform(put("/api/groups/{name}/members/{memberId}/timezone",
+                        groupA.groupName(), otherGroupMemberId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .header("X-Convoke-Member", String.valueOf(actorId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"timeZone\":\"America/New_York\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Member not found"));
+
+        assertThat(memberTimeZone(groupB.groupId(), otherGroupMemberId)).isEqualTo("UTC");
+        assertThat(memberTimeZone(groupA.groupId(), actorId)).isEqualTo("UTC");
+        assertThat(historyCount(groupA.groupId())).isZero();
+        assertThat(historyCount(groupB.groupId())).isZero();
+    }
+
+    @Test
+    void memberTimeZoneUpdateRequiresActingMember() throws Exception {
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
+        int memberId = groupA.memberIds().get(0);
+
+        mockMvc.perform(put("/api/groups/{name}/members/{memberId}/timezone",
+                        groupA.groupName(), memberId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"timeZone\":\"America/New_York\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Acting member is required"));
+
+        assertThat(memberTimeZone(groupA.groupId(), memberId)).isEqualTo("UTC");
+        assertThat(historyCount(groupA.groupId())).isZero();
     }
 
     @Test
@@ -449,6 +533,19 @@ class GroupMembersLocalPostgresTest {
                 new MapSqlParameterSource("groupId", groupId),
                 Integer.class);
         return count != null ? count : 0;
+    }
+
+    private String memberTimeZone(int groupId, int memberId) {
+        return namedParameterJdbcTemplate.queryForObject("""
+                        SELECT time_zone
+                        FROM members
+                        WHERE id = :memberId
+                          AND group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("memberId", memberId)
+                        .addValue("groupId", groupId),
+                String.class);
     }
 
     private int memberCountByName(int groupId, String displayName) {

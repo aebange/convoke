@@ -18,7 +18,7 @@ describe('AuthInterceptor', () => {
   const CREATE_URL = `${environment.baseUrl}/api/groups/create`;
   const CHECK_NAME_URL = `${environment.baseUrl}/api/groups/check-name`;
 
-  const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+  const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'};
 
   let http: HttpClient;
   let httpMock: HttpTestingController;
@@ -113,7 +113,7 @@ describe('AuthInterceptor', () => {
   });
 
   it('does not send the header when the member belongs to another group', () => {
-    memberSession.setActiveMember({id: MEMBER_ID, groupId: GROUP_ID + 1, displayName: 'Zoe'});
+    memberSession.setActiveMember({id: MEMBER_ID, groupId: GROUP_ID + 1, displayName: 'Zoe', timeZone: 'UTC'});
 
     http.post(POST_URL, {}).subscribe();
 

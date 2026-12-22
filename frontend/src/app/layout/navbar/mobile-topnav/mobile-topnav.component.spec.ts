@@ -233,7 +233,7 @@ describe('MobileTopnavComponent', () => {
   });
 
   it('clears the active member and keeps the group session when switching identity', () => {
-    memberSessionService.setActiveMember({id: 41, groupId: GROUP_ID, displayName: 'Zoe'});
+    memberSessionService.setActiveMember({id: 41, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'});
 
     click(trigger());
     click(switchIdentityButton());
@@ -247,7 +247,7 @@ describe('MobileTopnavComponent', () => {
   });
 
   it('logs out, clears auth state, and navigates after authentication is reset', () => {
-    memberSessionService.setActiveMember({id: 41, groupId: GROUP_ID, displayName: 'Zoe'});
+    memberSessionService.setActiveMember({id: 41, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'});
     expect(authService.getToken()).toBe(token);
     expect(authService.isAuthenticated()).toBeTrue();
     expect(authService.groupId()).toBe(GROUP_ID);

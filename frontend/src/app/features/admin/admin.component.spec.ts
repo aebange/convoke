@@ -3,6 +3,7 @@ import {ComponentFixture, fakeAsync, TestBed, tick} from '@angular/core/testing'
 import {ReactiveFormsModule} from '@angular/forms';
 import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatInputModule} from '@angular/material/input';
+import {MatSelectModule} from '@angular/material/select';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {Router} from '@angular/router';
 import {BehaviorSubject, Observable, of, Subject, throwError} from 'rxjs';
@@ -31,14 +32,14 @@ describe('AdminComponent', () => {
     id: 101,
     groupId: 7,
     displayName: 'Alice',
-    avatar: 'default',
+    avatar: 'default', timeZone: 'UTC',
     createdAt: '2026-12-01T00:00:00'
   };
   const otherMember: GroupMember = {
     id: 102,
     groupId: 7,
     displayName: 'Bob',
-    avatar: 'default',
+    avatar: 'default', timeZone: 'UTC',
     createdAt: '2026-12-01T00:00:00'
   };
   const group: GroupDetail = {
@@ -86,7 +87,7 @@ describe('AdminComponent', () => {
 
     TestBed.configureTestingModule({
       declarations: [AdminComponent],
-      imports: [ReactiveFormsModule, MatFormFieldModule, MatInputModule, NoopAnimationsModule],
+      imports: [ReactiveFormsModule, MatFormFieldModule, MatInputModule, MatSelectModule, NoopAnimationsModule],
       providers: [
         {provide: GroupService, useValue: groupService},
         {provide: AuthService, useValue: authService},
@@ -119,6 +120,14 @@ describe('AdminComponent', () => {
     const button = query<HTMLButtonElement>(testId);
     expect(button).not.toBeNull();
     button!.click();
+    fixture.detectChanges();
+  }
+
+  function setTimeZone(value: string | null): void {
+    const control = fixture.componentInstance.addMemberForm.get('timeZone');
+    expect(control).not.toBeNull();
+    control!.setValue(value);
+    control!.markAsTouched();
     fixture.detectChanges();
   }
 
@@ -156,7 +165,8 @@ describe('AdminComponent', () => {
     activeMemberSubject.next({
       id: 999,
       groupId: 999,
-      displayName: 'Other Group Member'
+      displayName: 'Other Group Member',
+      timeZone: 'UTC'
     });
     fixture.detectChanges();
 
@@ -345,7 +355,7 @@ describe('AdminComponent', () => {
       id: 103,
       groupId: 7,
       displayName: 'Cara',
-      avatar: 'default',
+      avatar: 'default', timeZone: 'UTC',
       createdAt: '2026-12-01T00:00:00'
     };
     groupService.addMemberAsAdmin.and.returnValue(of(created));
@@ -353,14 +363,29 @@ describe('AdminComponent', () => {
     const loadsBeforeAdd = groupService.getGroup.calls.count();
 
     setInput('admin-new-member', 'Cara');
+    setTimeZone('Europe/London');
     click('admin-add-member');
 
     expect(groupService.addMemberAsAdmin).toHaveBeenCalledWith('MyGroup', {
       adminPassphrase: 'admin456',
       actorMemberId: 101,
-      displayName: 'Cara'
+      displayName: 'Cara',
+      timeZone: 'Europe/London'
     });
     expect(groupService.getGroup.calls.count()).toBeGreaterThan(loadsBeforeAdd);
+  });
+
+  it('requires a time zone before adding a member and shows the inline error', () => {
+    unlock();
+    setInput('admin-new-member', 'Cara');
+    setTimeZone(null);
+
+    expect(query('admin-new-member-timezone')).not.toBeNull();
+    expect(query('admin-add-member')?.hasAttribute('disabled')).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('Choose a time zone');
+
+    click('admin-add-member');
+    expect(groupService.addMemberAsAdmin).not.toHaveBeenCalled();
   });
 
   it('shows duplicate member errors inline', () => {

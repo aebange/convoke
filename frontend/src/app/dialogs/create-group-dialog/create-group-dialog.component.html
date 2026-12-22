@@ -390,6 +390,19 @@
               {{ yourNameStatusMessage }}
             </div>
           </div>
+
+          <!-- Timezone Field -->
+          <div class="relative" [class.mb-4]="showInlineErrors">
+            <mat-form-field appearance="outline" floatLabel="always" class="w-full">
+              <mat-label class="!font-bold">Your Time Zone</mat-label>
+              <mat-select formControlName="timeZone" data-testid="create-group-timezone"
+                          [errorStateMatcher]="errorStateMatcher">
+                <mat-option *ngFor="let zone of timeZones" [value]="zone">{{ zone }}</mat-option>
+              </mat-select>
+              <mat-hint>Event times are shown in each member's own time zone.</mat-hint>
+              <mat-error *ngIf="showInlineErrors && timeZoneControl.invalid">Choose your time zone</mat-error>
+            </mat-form-field>
+          </div>
         </ng-container>
 
         <div class="sr-only" role="status" aria-live="polite">{{ statusAnnouncement }}</div>

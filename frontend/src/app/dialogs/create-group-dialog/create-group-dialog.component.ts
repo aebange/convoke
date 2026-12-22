@@ -8,6 +8,7 @@ import {MatDialogRef} from '@angular/material/dialog';
 import {AuthService} from '../../services/auth.service';
 import {GroupService} from '../../services/group.service';
 import {GroupDetail} from '../../models/groups/group.models';
+import {TIME_ZONES, browserTimeZone} from '../../utilities/timezones';
 import {
   confirmationMatches,
   groupNameAvailable,
@@ -49,6 +50,7 @@ export class CreateGroupDialogComponent implements OnInit {
   public isTouchOnly = false;
   public showInlineErrors = false;
   public readonly errorStateMatcher = new ShowOnDirtyErrorStateMatcher();
+  public readonly timeZones = TIME_ZONES;
   private popoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
   private touchOnlyMedia: MediaQueryList | null = null;
   private inlineErrorMedia: MediaQueryList | null = null;
@@ -96,7 +98,8 @@ export class CreateGroupDialogComponent implements OnInit {
       yourName: [
         null,
         [Validators.required, nonBlank(), Validators.maxLength(50)]
-      ]
+      ],
+      timeZone: [browserTimeZone(), [Validators.required]]
     }, {
       validators: [
         passphraseDiffersFrom('groupPassword'),
@@ -162,6 +165,10 @@ export class CreateGroupDialogComponent implements OnInit {
 
   public get yourNameControl(): FormControl {
     return this.groupForm.get('yourName') as FormControl;
+  }
+
+  public get timeZoneControl(): FormControl {
+    return this.groupForm.get('timeZone') as FormControl;
   }
 
   public get canSubmit(): boolean {
@@ -503,7 +510,7 @@ export class CreateGroupDialogComponent implements OnInit {
     const password = this.groupPasswordControl.value;
     const adminPassphrase = this.adminPassphraseControl.value;
     const displayName = this.trimmedValue(this.yourNameControl);
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const timeZone = String(this.timeZoneControl.value ?? '');
     const members = [{displayName, timeZone}];
 
     this.groupService.createGroup({name, password, adminPassphrase, members}).subscribe({

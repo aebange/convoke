@@ -22,7 +22,7 @@ describe('EventDetailsComponent', () => {
   let eventsService: jasmine.SpyObj<EventsService>;
   let availabilityService: jasmine.SpyObj<AvailabilityService>;
 
-  const ACTIVE_MEMBER = {id: 41, groupId: 7, displayName: 'Zoe'};
+  const ACTIVE_MEMBER = {id: 41, groupId: 7, displayName: 'Zoe', timeZone: 'UTC'};
 
   const event = (overrides: Partial<EventSummary> = {}): EventSummary => ({
     id: 12,

@@ -26,7 +26,7 @@ describe('SelectUserComponent', () => {
     id: 41,
     groupId: 7,
     displayName: 'Zoe',
-    avatar: 'default',
+    avatar: 'default', timeZone: 'UTC',
     createdAt: '2026-01-01T00:00:00'
   };
 
@@ -34,7 +34,7 @@ describe('SelectUserComponent', () => {
     id: 42,
     groupId: 7,
     displayName: 'Sam',
-    avatar: 'default',
+    avatar: 'default', timeZone: 'UTC',
     createdAt: '2026-01-01T00:00:00'
   };
 
@@ -99,6 +99,14 @@ describe('SelectUserComponent', () => {
     const input = fixture.nativeElement.querySelector('[data-testid="create-member-name"]') as HTMLInputElement;
     input.value = name;
     input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+  }
+
+  function selectTimeZone(zone: string): void {
+    const select = fixture.nativeElement.querySelector('[data-testid="create-member-timezone"]') as HTMLSelectElement;
+    expect(select).not.toBeNull();
+    select.value = zone;
+    select.dispatchEvent(new Event('change'));
     fixture.detectChanges();
   }
 
@@ -249,7 +257,8 @@ describe('SelectUserComponent', () => {
     expect(activeMembers[activeMembers.length - 1]).toEqual({
       id: zoe.id,
       groupId: zoe.groupId,
-      displayName: zoe.displayName
+      displayName: zoe.displayName,
+      timeZone: zoe.timeZone
     });
   });
 
@@ -269,6 +278,7 @@ describe('SelectUserComponent', () => {
     expect(stored.id).toBe(zoe.id);
     expect(stored.groupId).toBe(zoe.groupId);
     expect(stored.displayName).toBe('Zoe');
+    expect(stored.timeZone).toBe(zoe.timeZone);
   });
 
   it('commits a draft on Continue, activates it, refreshes, and navigates', async () => {
@@ -282,13 +292,14 @@ describe('SelectUserComponent', () => {
 
     click('select-user-add-member');
     typeMemberName('Taylor');
+    selectTimeZone('Europe/London');
     click('create-member-submit');
     (fixture.nativeElement.querySelector('[data-testid="select-user-confirm"]') as HTMLElement).click();
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
 
-    expect(createMember).toHaveBeenCalledWith('My Group', {displayName: 'Taylor'});
+    expect(createMember).toHaveBeenCalledWith('My Group', {displayName: 'Taylor', timeZone: 'Europe/London'});
     expect(createMember.calls.count()).toBe(1);
     expect(getGroup.calls.count()).toBe(2);
     expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events']);
@@ -297,7 +308,8 @@ describe('SelectUserComponent', () => {
     expect(activeMembers[activeMembers.length - 1]).toEqual({
       id: sam.id,
       groupId: sam.groupId,
-      displayName: sam.displayName
+      displayName: sam.displayName,
+      timeZone: sam.timeZone
     });
   });
 
@@ -333,7 +345,8 @@ describe('SelectUserComponent', () => {
     expect(activeMembers[activeMembers.length - 1]).toEqual({
       id: sam.id,
       groupId: sam.groupId,
-      displayName: sam.displayName
+      displayName: sam.displayName,
+      timeZone: sam.timeZone
     });
   });
 
@@ -423,6 +436,20 @@ describe('SelectUserComponent', () => {
     const error = fixture.nativeElement.querySelector('[data-testid="select-user-commit-error"]');
     expect(error.textContent).toContain('Member names must be unique');
     expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('shows a validation message when submitting without a timezone', () => {
+    render();
+
+    click('select-user-add-member');
+    typeMemberName('Taylor');
+    selectTimeZone('');
+    click('create-member-submit');
+
+    const error = fixture.nativeElement.querySelector('[data-testid="create-member-timezone-error"]');
+    expect(error.textContent).toContain('Choose a time zone.');
+    expect(createMember).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.querySelector('[data-testid="select-user-confirmation-name"]')).toBeNull();
   });
 
   it('shows a validation message when submitting a whitespace-only name', () => {

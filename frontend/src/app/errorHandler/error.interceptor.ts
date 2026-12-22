@@ -41,6 +41,7 @@ export class ErrorInterceptor implements HttpInterceptor {
       const requestPath = requestUrl.split('?')[0];
       const isGroupRoster = /\/api\/groups\/[^/]+$/.test(requestPath);
       const isGroupMemberCreation = /\/api\/groups\/[^/]+\/members$/.test(requestPath);
+      const isMemberTimeZoneUpdate = /\/api\/groups\/[^/]+\/members\/\d+\/timezone$/.test(requestPath);
       const isAdminRequest = /\/api\/groups\/[^/]+\/admin(?:\/|$)/.test(requestPath);
       const handledInline = requestUrl.includes('/api/auth/login')
         || requestUrl.includes('/api/auth/session')
@@ -49,6 +50,7 @@ export class ErrorInterceptor implements HttpInterceptor {
         || (requestPath.includes('/api/groups/') && requestPath.endsWith('/history'))
         || isGroupRoster
         || isGroupMemberCreation
+        || isMemberTimeZoneUpdate
         || isAdminRequest;
       return !handledInline;
     }

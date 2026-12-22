@@ -5,12 +5,14 @@ import {MatDialogRef} from '@angular/material/dialog';
 import {MatFormFieldModule} from '@angular/material/form-field';
 import {MatInputModule} from '@angular/material/input';
 import {MatProgressSpinnerModule} from '@angular/material/progress-spinner';
+import {MatSelectModule} from '@angular/material/select';
 import {NoopAnimationsModule} from '@angular/platform-browser/animations';
 import {By} from '@angular/platform-browser';
 import {Router} from '@angular/router';
 import {CreateGroupDialogComponent} from './create-group-dialog.component';
 import {environment} from '../../../environments/environment';
 import {GroupDetail} from '../../models/groups/group.models';
+import {browserTimeZone} from '../../utilities/timezones';
 
 const NAME_CHECK_DEBOUNCE_MS = 400;
 
@@ -30,7 +32,7 @@ describe('CreateGroupDialogComponent', () => {
     name: 'MIKES-FRIENDS',
     createdAt: '2026-12-01T00:00:00',
     members: [
-      {id: 43, groupId: 42, displayName: 'Mike', avatar: 'default', createdAt: '2026-12-01T00:00:00'}
+      {id: 43, groupId: 42, displayName: 'Mike', avatar: 'default', timeZone: 'UTC', createdAt: '2026-12-01T00:00:00'}
     ]
   });
 
@@ -52,6 +54,7 @@ describe('CreateGroupDialogComponent', () => {
         MatFormFieldModule,
         MatInputModule,
         MatProgressSpinnerModule,
+        MatSelectModule,
         HttpClientTestingModule,
         NoopAnimationsModule
       ],
@@ -103,6 +106,7 @@ describe('CreateGroupDialogComponent', () => {
     component.confirmGroupPasswordControl.setValue('password1');
     component.confirmAdminPassphraseControl.setValue('adminpass1');
     component.yourNameControl.setValue('Mike');
+    component.timeZoneControl.setValue('Europe/London');
     fixture.detectChanges();
   }
 
@@ -310,6 +314,7 @@ describe('CreateGroupDialogComponent', () => {
     expect(component.currentStep).toBe(3);
 
     component.yourNameControl.setValue('Mike');
+    component.timeZoneControl.setValue('Europe/London');
     fixture.detectChanges();
     expect(component.canSubmit).toBeTrue();
 
@@ -415,6 +420,33 @@ describe('CreateGroupDialogComponent', () => {
     expect(component.groupForm.valid).toBeFalse();
   }));
 
+  it('defaults the time zone to the browser zone and renders the select on the last step', fakeAsync(() => {
+    expect(component.timeZoneControl.value).toBe(browserTimeZone());
+
+    component.currentStep = 3;
+    fixture.detectChanges();
+
+    expect(element('[data-testid="create-group-timezone"]')).toBeTruthy();
+  }));
+
+  it('blocks submission and shows an inline error without a timezone', fakeAsync(() => {
+    fillValidForm();
+    component.showInlineErrors = true;
+    component.timeZoneControl.setValue(null);
+    component.timeZoneControl.markAsTouched();
+    component.currentStep = 3;
+    fixture.detectChanges();
+
+    expect(component.groupForm.valid).toBeFalse();
+    expect(component.canSubmit).toBeFalse();
+    expect(submitButton().disabled).toBeTrue();
+    expect(element('mat-error')?.textContent).toContain('Choose your time zone');
+
+    component.continueClicked();
+    expect(component.submitting).toBeFalse();
+    httpMock.expectNone(createUrl);
+  }));
+
   it('enables the submit button when every field is valid', fakeAsync(() => {
     fillValidForm();
 
@@ -444,6 +476,7 @@ describe('CreateGroupDialogComponent', () => {
     component.confirmGroupPasswordControl.setValue('password1');
     component.confirmAdminPassphraseControl.setValue('adminpass1');
     component.yourNameControl.setValue(' Mike ');
+    component.timeZoneControl.setValue('Europe/London');
     fixture.detectChanges();
 
     component.continueClicked();
@@ -454,7 +487,7 @@ describe('CreateGroupDialogComponent', () => {
       name: 'MIKES-FRIENDS',
       password: 'password1',
       adminPassphrase: 'adminpass1',
-      memberNames: ['Mike']
+      members: [{displayName: 'Mike', timeZone: 'Europe/London'}]
     });
 
     req.flush(createdGroup());

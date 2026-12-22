@@ -4,6 +4,45 @@
     <span class="text-primary text-sm tracking-wider">Your identity and availability.</span>
   </div>
 
+  <ng-container *ngIf="view$ | async as view">
+    <section data-testid="profile-details"
+             class="flex flex-col gap-4 rounded-lg border border-border-primary bg-white p-5 text-primary">
+      <h2 class="text-xl font-semibold">Your details</h2>
+
+      <div class="flex flex-col gap-1">
+        <span class="text-sm font-semibold text-gray-500">Member</span>
+        <span data-testid="profile-member-name" class="text-lg font-semibold">
+          {{ view.member?.displayName || 'No member selected' }}
+        </span>
+      </div>
+
+      <form (ngSubmit)="save(view)" class="flex flex-col gap-3">
+        <label class="flex flex-col gap-1 text-sm font-semibold">
+          <span>Time zone</span>
+          <select data-testid="profile-timezone"
+                  [formControl]="timeZoneControl"
+                  class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary">
+            <option *ngFor="let zone of view.timeZones" [value]="zone">{{ zone }}</option>
+          </select>
+        </label>
+        <p class="text-sm text-gray-500">Event times are shown in your time zone.</p>
+
+        <button type="submit"
+                data-testid="profile-save"
+                [disabled]="view.saving || !view.member || !view.valid"
+                class="self-start rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
+          Save
+        </button>
+      </form>
+
+      <div *ngIf="view.status" data-testid="profile-status"
+           class="rounded-lg border bg-white p-4 text-sm"
+           [ngClass]="view.status.tone === 'success' ? 'border-green-600 text-green-700' : 'border-red-600 text-red-700'">
+        {{ view.status.message }}
+      </div>
+    </section>
+  </ng-container>
+
   <section class="flex flex-col gap-3">
     <h2 class="text-xl font-semibold text-primary">Availability</h2>
     <app-availability></app-availability>

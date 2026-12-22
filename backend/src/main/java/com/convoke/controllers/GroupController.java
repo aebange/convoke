@@ -12,6 +12,9 @@ import com.convoke.models.groups.GetGroupNameAvailabilityDTO;
 import com.convoke.models.groups.RenameGroupDTO;
 import com.convoke.models.members.CreateMemberDTO;
 import com.convoke.models.members.GetMemberDTO;
+import com.convoke.models.members.UpdateMemberTimeZoneDTO;
+import com.convoke.models.members.ActingMember;
+import com.convoke.security.ActingMemberParam;
 import com.convoke.security.GroupPrincipal;
 import com.convoke.security.JwtService;
 import com.convoke.services.GroupService;
@@ -107,6 +110,18 @@ public class GroupController {
                                                   @AuthenticationPrincipal GroupPrincipal principal) throws Exception {
         GetMemberDTO created = groupService.addMember(name, principal.getId(), createMemberDTO);
         return ResponseEntity.status(201).body(created);
+    }
+
+    @RequestMapping(value = "/api/groups/{name}/members/{memberId}/timezone", method = RequestMethod.PUT)
+    public ResponseEntity<GetMemberDTO> updateMemberTimeZone(
+            @PathVariable("name") String name,
+            @PathVariable("memberId") int memberId,
+            @RequestBody UpdateMemberTimeZoneDTO updateMemberTimeZoneDTO,
+            @ActingMemberParam ActingMember actor,
+            @AuthenticationPrincipal GroupPrincipal principal) {
+        GetMemberDTO updated = groupService.updateMemberTimeZone(
+                name, principal.getId(), memberId, updateMemberTimeZoneDTO, actor);
+        return ResponseEntity.ok(updated);
     }
 
     @ResponseBody

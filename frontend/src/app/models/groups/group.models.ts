@@ -50,6 +50,7 @@ export interface ActiveMember {
   id: number;
   groupId: number;
   displayName: string;
+  timeZone: string;
 }
 
 export interface GroupDetail {

@@ -3,7 +3,9 @@ package com.convoke.services;
 import com.convoke.models.groups.*;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.CreateMemberDTO;
+import com.convoke.models.members.ActingMember;
 import com.convoke.models.members.GetMemberDTO;
+import com.convoke.models.members.UpdateMemberTimeZoneDTO;
 import com.convoke.security.AdminThrottle;
 import com.convoke.security.AdminThrottledException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -548,6 +550,46 @@ public class GroupService {
                 GroupHistoryAction.MEMBER_ADDED,
                 "Added " + member.getDisplayName());
         return member;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public GetMemberDTO updateMemberTimeZone(String name,
+                                             int authenticatedGroupId,
+                                             int memberId,
+                                             UpdateMemberTimeZoneDTO updateMemberTimeZoneDTO,
+                                             ActingMember actor) {
+        GetGroupDetailDTO group = fetchGroupForUpdate(name, authenticatedGroupId);
+        String timeZone = validateTimeZone(
+                updateMemberTimeZoneDTO != null ? updateMemberTimeZoneDTO.getTimeZone() : null);
+
+        SqlRowSet rs;
+        try {
+            rs = namedParameterJdbcTemplate.queryForRowSet("""
+                            UPDATE members
+                            SET time_zone = :timeZone
+                            WHERE id = :memberId
+                              AND group_id = :groupId
+                            RETURNING id, group_id, display_name, avatar, time_zone, created_at
+                            """,
+                    new MapSqlParameterSource()
+                            .addValue("memberId", memberId)
+                            .addValue("groupId", group.getId())
+                            .addValue("timeZone", timeZone));
+        } catch (DataIntegrityViolationException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid timezone");
+        }
+
+        if (!rs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Member not found");
+        }
+
+        groupHistoryService.record(
+                group.getId(),
+                actor,
+                GroupHistoryAction.MEMBER_TIMEZONE_CHANGED,
+                "Changed timezone to " + timeZone);
+
+        return mapRowToGetMemberDTO(rs);
     }
 
     @Transactional(rollbackFor = Exception.class)

@@ -41,7 +41,7 @@ describe('auth guards', () => {
   const rosterUrl = `${environment.baseUrl}/api/groups/${GROUP_NAME}`;
   const sessionUrl = `${environment.baseUrl}/api/auth/session`;
 
-  const zoe: ActiveMember = {id: 41, groupId: GROUP_ID, displayName: 'Zoe'};
+  const zoe: ActiveMember = {id: 41, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'};
 
   let harness: RouterTestingHarness;
   let router: Router;
@@ -64,7 +64,7 @@ describe('auth guards', () => {
   }
 
   function asGroupMember(member: ActiveMember): GroupMember {
-    return {...member, avatar: 'default', createdAt: '2026-01-01T00:00:00'};
+    return {...member, avatar: 'default', timeZone: 'UTC', createdAt: '2026-01-01T00:00:00'};
   }
 
   function groupWith(members: GroupMember[]): GroupDetail {
@@ -188,7 +188,7 @@ describe('auth guards', () => {
 
   it('discards a saved member from another group and redirects to member selection', async () => {
     localStorage.setItem(TOKEN_KEY, tokenFor());
-    localStorage.setItem(MEMBER_KEY, JSON.stringify({id: 41, groupId: 8, displayName: 'Zoe'}));
+    localStorage.setItem(MEMBER_KEY, JSON.stringify({id: 41, groupId: 8, displayName: 'Zoe', timeZone: 'UTC'}));
     await createHarness();
 
     await navigate('/');
@@ -228,7 +228,7 @@ describe('auth guards', () => {
     await createHarness();
 
     await navigateWithRoster(`/page/${GROUP_ID}/events`, groupWith([
-      asGroupMember({id: 99, groupId: GROUP_ID, displayName: 'Sam'})
+      asGroupMember({id: 99, groupId: GROUP_ID, displayName: 'Sam', timeZone: 'UTC'})
     ]));
 
     await waitForUrl(`/page/select-user/${GROUP_ID}`);

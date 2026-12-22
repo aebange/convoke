@@ -91,7 +91,7 @@ describe('AvailabilityService', () => {
   });
 
   it('posts a new entry and carries the acting member through the interceptor', () => {
-    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'};
     memberSession.setActiveMember(zoe);
 
     service.create('MyGroup', 42, {kind: 'DAY', date: '2026-12-24'}).subscribe();

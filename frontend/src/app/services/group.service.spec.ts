@@ -39,7 +39,10 @@ describe('GroupService', () => {
       name: 'MIKES-FRIENDS',
       password: 'password1',
       adminPassphrase: 'adminpass1',
-      memberNames: ['Mike', 'Sarah']
+      members: [
+        {displayName: 'Mike', timeZone: 'Europe/London'},
+        {displayName: 'Sarah', timeZone: 'America/New_York'}
+      ]
     };
 
     service.createGroup(request).subscribe();
@@ -51,12 +54,15 @@ describe('GroupService', () => {
     requests[0].flush({} as GroupDetail);
   });
 
-  it('sends only name, password, adminPassphrase and memberNames', () => {
+  it('sends only name, password, adminPassphrase and members', () => {
     const request: CreateGroupRequest = {
       name: 'MIKES-FRIENDS',
       password: 'password1',
       adminPassphrase: 'adminpass1',
-      memberNames: ['Mike', 'Sarah']
+      members: [
+        {displayName: 'Mike', timeZone: 'Europe/London'},
+        {displayName: 'Sarah', timeZone: 'America/New_York'}
+      ]
     };
 
     service.createGroup(request).subscribe();
@@ -67,10 +73,13 @@ describe('GroupService', () => {
       name: 'MIKES-FRIENDS',
       password: 'password1',
       adminPassphrase: 'adminpass1',
-      memberNames: ['Mike', 'Sarah']
+      members: [
+        {displayName: 'Mike', timeZone: 'Europe/London'},
+        {displayName: 'Sarah', timeZone: 'America/New_York'}
+      ]
     });
     expect(Object.keys(req.request.body as object).sort())
-      .toEqual(['adminPassphrase', 'memberNames', 'name', 'password']);
+      .toEqual(['adminPassphrase', 'members', 'name', 'password']);
     req.flush({} as GroupDetail);
   });
 
@@ -84,7 +93,7 @@ describe('GroupService', () => {
           id: 5015,
           groupId: 5014,
           displayName: 'Mike',
-          avatar: 'default',
+          avatar: 'default', timeZone: 'UTC',
           createdAt: '2026-12-01T00:00:00'
         }
       ]
@@ -95,7 +104,7 @@ describe('GroupService', () => {
       name: 'MIKES-FRIENDS',
       password: 'password1',
       adminPassphrase: 'adminpass1',
-      memberNames: ['Mike']
+      members: [{displayName: 'Mike', timeZone: 'Europe/London'}]
     }).subscribe(value => {
       result = value;
     });
@@ -114,7 +123,7 @@ describe('GroupService', () => {
         id: 5015,
         groupId: 5014,
         displayName: 'Mike',
-        avatar: 'default',
+        avatar: 'default', timeZone: 'UTC',
         createdAt: '2026-12-01T00:00:00'
       }]
     };
@@ -131,13 +140,13 @@ describe('GroupService', () => {
     expect(result).toEqual(response);
   });
 
-  it('creates a member with only the display name at the encoded group URL', () => {
-    const request: CreateMemberRequest = {displayName: 'Mike'};
+  it('creates a member with the display name and timezone at the encoded group URL', () => {
+    const request: CreateMemberRequest = {displayName: 'Mike', timeZone: 'Europe/London'};
     const response: GroupMember = {
       id: 5015,
       groupId: 5014,
       displayName: 'Mike',
-      avatar: 'default',
+      avatar: 'default', timeZone: 'UTC',
       createdAt: '2026-12-01T00:00:00'
     };
     let result: GroupMember | undefined;
@@ -148,8 +157,8 @@ describe('GroupService', () => {
 
     const httpRequest = httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/members`);
     expect(httpRequest.request.method).toBe('POST');
-    expect(httpRequest.request.body).toEqual({displayName: 'Mike'});
-    expect(Object.keys(httpRequest.request.body as object)).toEqual(['displayName']);
+    expect(httpRequest.request.body).toEqual({displayName: 'Mike', timeZone: 'Europe/London'});
+    expect(Object.keys(httpRequest.request.body as object).sort()).toEqual(['displayName', 'timeZone']);
     httpRequest.flush(response);
 
     expect(result).toEqual(response);
@@ -176,7 +185,7 @@ describe('GroupService', () => {
   it('propagates member creation errors to the caller', () => {
     let errorResponse: HttpErrorResponse | undefined;
 
-    service.createMember('My Group', {displayName: 'Mike'}).subscribe({
+    service.createMember('My Group', {displayName: 'Mike', timeZone: 'Europe/London'}).subscribe({
       next: () => fail('expected an error'),
       error: error => {
         errorResponse = error;
@@ -189,6 +198,30 @@ describe('GroupService', () => {
     );
 
     expect(errorResponse?.status).toBe(400);
+  });
+
+  it('updates a member timezone at the encoded group URL', () => {
+    const response: GroupMember = {
+      id: 202,
+      groupId: 5014,
+      displayName: 'Dana',
+      avatar: 'default',
+      timeZone: 'America/New_York',
+      createdAt: '2026-12-01T00:00:00'
+    };
+    let result: GroupMember | undefined;
+
+    service.updateMemberTimeZone('My Group', 202, 'America/New_York').subscribe(value => {
+      result = value;
+    });
+
+    const httpRequest = httpMock.expectOne(
+      `${environment.baseUrl}/api/groups/My%20Group/members/202/timezone`);
+    expect(httpRequest.request.method).toBe('PUT');
+    expect(httpRequest.request.body).toEqual({timeZone: 'America/New_York'});
+    httpRequest.flush(response);
+
+    expect(result).toEqual(response);
   });
 
   it('verifies the admin passphrase with the encoded group URL', () => {
@@ -264,14 +297,15 @@ describe('GroupService', () => {
     const addRequest: AdminCreateMemberRequest = {
       adminPassphrase: 'admin456',
       actorMemberId: 101,
-      displayName: 'Dana'
+      displayName: 'Dana',
+      timeZone: 'Europe/London'
     };
     const actionRequest: AdminActionRequest = {adminPassphrase: 'admin456', actorMemberId: 101};
     const added: GroupMember = {
       id: 202,
       groupId: 5014,
       displayName: 'Dana',
-      avatar: 'default',
+      avatar: 'default', timeZone: 'UTC',
       createdAt: '2026-12-01T00:00:00'
     };
     let result: GroupMember | undefined;
@@ -343,7 +377,8 @@ describe('GroupService', () => {
     service.addMemberAsAdmin('My Group', {
       adminPassphrase: 'admin456',
       actorMemberId: 101,
-      displayName: 'Dana'
+      displayName: 'Dana',
+      timeZone: 'Europe/London'
     }).subscribe({
       error: error => {
         invalid = error;

@@ -17,6 +17,7 @@ import {AuthService} from '../../services/auth.service';
 import {GroupService} from '../../services/group.service';
 import {MemberSessionService} from '../../services/member-session.service';
 import {GroupMember} from '../../models/groups/group.models';
+import {TIME_ZONES, browserTimeZone} from '../../utilities/timezones';
 import {
   SelectionCandidate,
   SelectionStep
@@ -45,6 +46,13 @@ export class SelectUserComponent implements OnDestroy {
     nonNullable: true,
     validators: [Validators.required, Validators.maxLength(50), Validators.pattern(/\S/)]
   });
+
+  public readonly timeZoneControl = new FormControl(browserTimeZone(), {
+    nonNullable: true,
+    validators: [Validators.required]
+  });
+
+  public readonly timeZones = TIME_ZONES;
 
   public readonly rosterState$: Observable<RosterState>;
   public readonly candidate$: Observable<SelectionCandidate | null>;
@@ -130,6 +138,8 @@ export class SelectUserComponent implements OnDestroy {
     }
     this.commitResetRequests$.next();
     this.memberNameControl.reset();
+    this.timeZoneControl.setValue(browserTimeZone());
+    this.timeZoneControl.markAsUntouched();
     this.addFormErrorSubject.next(null);
     this.stepSubject.next('add');
   }
@@ -147,6 +157,11 @@ export class SelectUserComponent implements OnDestroy {
       this.memberNameControl.markAsTouched();
       return;
     }
+    const timeZone = this.timeZoneControl.value;
+    if (this.timeZoneControl.invalid || !timeZone) {
+      this.timeZoneControl.markAsTouched();
+      return;
+    }
     if (this.isKnownMember(displayName)) {
       this.addFormErrorSubject.next('Member names must be unique');
       return;
@@ -154,7 +169,7 @@ export class SelectUserComponent implements OnDestroy {
 
     this.addFormErrorSubject.next(null);
     this.memberNameControl.reset();
-    this.candidateSubject.next({kind: 'draft', displayName});
+    this.candidateSubject.next({kind: 'draft', displayName, timeZone});
     this.stepSubject.next('confirm');
   }
 
@@ -195,7 +210,7 @@ export class SelectUserComponent implements OnDestroy {
       groupId: 0,
       displayName: candidate.displayName,
       avatar: 'default',
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      timeZone: candidate.timeZone,
       createdAt: ''
     };
   }
@@ -225,8 +240,10 @@ export class SelectUserComponent implements OnDestroy {
       );
     }
 
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    return this.groupService.createMember(groupName, {displayName: candidate.displayName, timeZone}).pipe(
+    return this.groupService.createMember(groupName, {
+      displayName: candidate.displayName,
+      timeZone: candidate.timeZone
+    }).pipe(
       tap(member => {
         this.memberSessionService.setActiveMember(member);
         this.candidateSubject.next({kind: 'existing', member});

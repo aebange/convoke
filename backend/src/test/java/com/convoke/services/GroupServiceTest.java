@@ -10,7 +10,9 @@ import com.convoke.models.groups.GetGroupDTO;
 import com.convoke.models.groups.RenameGroupDTO;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.CreateMemberDTO;
+import com.convoke.models.members.ActingMember;
 import com.convoke.models.members.GetMemberDTO;
+import com.convoke.models.members.UpdateMemberTimeZoneDTO;
 import com.convoke.security.AdminThrottle;
 import com.convoke.security.AdminThrottledException;
 import org.junit.jupiter.api.BeforeEach;
@@ -784,6 +786,85 @@ class GroupServiceTest {
         verify(namedParameterJdbcTemplate, never()).queryForRowSet(
                 contains("INSERT INTO members"), any(SqlParameterSource.class));
         verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
+    }
+
+    @Test
+    void updateMemberTimeZoneUpdatesWithinGroupAndRecordsHistory() {
+        SqlRowSet group = groupRow(9, "MyGroup");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                argThat(sql -> sql.contains("FROM groups") && sql.contains("FOR UPDATE")),
+                any(SqlParameterSource.class)))
+                .thenReturn(group);
+        SqlRowSet updated = memberRow(101, 9, "Alice");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("UPDATE members"), any(SqlParameterSource.class)))
+                .thenReturn(updated);
+
+        UpdateMemberTimeZoneDTO dto = new UpdateMemberTimeZoneDTO();
+        dto.setTimeZone(" America/New_York ");
+        ActingMember actor = new ActingMember(101, "Alice", "Europe/London");
+
+        GetMemberDTO result = groupService.updateMemberTimeZone("MyGroup", 9, 101, dto, actor);
+
+        assertEquals(101, result.getId());
+        assertEquals("Alice", result.getDisplayName());
+        ArgumentCaptor<SqlParameterSource> params = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(namedParameterJdbcTemplate).queryForRowSet(contains("UPDATE members"), params.capture());
+        assertEquals("America/New_York", params.getValue().getValue("timeZone"));
+        assertEquals(101, params.getValue().getValue("memberId"));
+        assertEquals(9, params.getValue().getValue("groupId"));
+        verify(groupHistoryService).record(
+                9, actor, GroupHistoryAction.MEMBER_TIMEZONE_CHANGED,
+                "Changed timezone to America/New_York");
+    }
+
+    @Test
+    void updateMemberTimeZoneRejectsInvalidTimeZoneWithoutUpdateOrHistory() {
+        SqlRowSet group = groupRow(9, "MyGroup");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                argThat(sql -> sql.contains("FROM groups") && sql.contains("FOR UPDATE")),
+                any(SqlParameterSource.class)))
+                .thenReturn(group);
+
+        for (String zone : new String[]{null, " ", "Not/AZone", "+02:00", "GMT+2"}) {
+            UpdateMemberTimeZoneDTO dto = new UpdateMemberTimeZoneDTO();
+            dto.setTimeZone(zone);
+
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> groupService.updateMemberTimeZone(
+                            "MyGroup", 9, 101, dto, new ActingMember(101, "Alice", "Europe/London")));
+
+            assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+            assertEquals("Invalid timezone", ex.getReason());
+        }
+        verify(namedParameterJdbcTemplate, never()).queryForRowSet(
+                contains("UPDATE members"), any(SqlParameterSource.class));
+        verify(groupHistoryService, never()).record(anyInt(), any(ActingMember.class),
+                any(GroupHistoryAction.class), any());
+    }
+
+    @Test
+    void updateMemberTimeZoneReturnsNotFoundForMemberOutsideGroup() {
+        SqlRowSet group = groupRow(9, "MyGroup");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                argThat(sql -> sql.contains("FROM groups") && sql.contains("FOR UPDATE")),
+                any(SqlParameterSource.class)))
+                .thenReturn(group);
+        SqlRowSet missing = emptyRowSet();
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("UPDATE members"), any(SqlParameterSource.class)))
+                .thenReturn(missing);
+
+        UpdateMemberTimeZoneDTO dto = new UpdateMemberTimeZoneDTO();
+        dto.setTimeZone("UTC");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.updateMemberTimeZone(
+                        "MyGroup", 9, 999, dto, new ActingMember(101, "Alice", "Europe/London")));
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
+        verify(groupHistoryService, never()).record(anyInt(), any(ActingMember.class),
+                any(GroupHistoryAction.class), any());
     }
 
     @Test

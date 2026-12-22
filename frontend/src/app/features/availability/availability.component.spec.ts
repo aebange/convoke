@@ -25,14 +25,15 @@ describe('AvailabilityComponent', () => {
     id,
     groupId: 1,
     displayName,
-    avatar: 'default',
+    avatar: 'default', timeZone: 'UTC',
     createdAt: '2026-01-01T00:00:00'
   });
 
   const activeMember = (id: number, displayName: string): ActiveMember => ({
     id,
     groupId: 1,
-    displayName
+    displayName,
+    timeZone: 'UTC'
   });
 
   const entry = (overrides: Partial<AvailabilityEntry> = {}): AvailabilityEntry => ({

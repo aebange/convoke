@@ -62,6 +62,20 @@
         Enter a member name.
       </p>
 
+      <label for="create-member-timezone" class="text-sm font-semibold">Your time zone</label>
+      <select id="create-member-timezone"
+              data-testid="create-member-timezone"
+              [formControl]="timeZoneControl"
+              class="rounded-md border border-primary bg-white px-4 py-3 text-base outline-none focus:border-secondary">
+        <option *ngFor="let zone of timeZones" [value]="zone">{{ zone }}</option>
+      </select>
+
+      <p *ngIf="timeZoneControl.invalid && timeZoneControl.touched"
+         data-testid="create-member-timezone-error"
+         class="text-sm font-semibold text-red-700">
+        Choose a time zone.
+      </p>
+
       <p *ngIf="addFormError$ | async as addError"
          data-testid="create-member-error"
          class="text-sm font-semibold text-red-700">
