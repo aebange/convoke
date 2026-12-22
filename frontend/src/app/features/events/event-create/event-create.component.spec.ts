@@ -482,7 +482,7 @@ describe('EventCreateComponent', () => {
   });
 
   it('shows availability for the chosen dates and requests the range once for several dates', fakeAsync(() => {
-    configure();
+    configure('Asia/Tokyo');
     const first = dateInDays(5);
     const second = dateInDays(6);
     const summary: AvailabilitySummary = {
@@ -513,14 +513,14 @@ describe('EventCreateComponent', () => {
     tick(300);
     fixture.detectChanges();
 
-    expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', first, first);
+    expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', first, first, 'Asia/Tokyo');
     expect(allByTestId('date-availability').length).toBe(1);
 
     enterDate(1, second);
     tick(300);
     fixture.detectChanges();
 
-    expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', first, second);
+    expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', first, second, 'Asia/Tokyo');
     const blocks = allByTestId('date-availability');
     expect(blocks.length).toBe(2);
     expect(blocks[0].textContent).toContain('Alice');
@@ -548,7 +548,7 @@ describe('EventCreateComponent', () => {
     tick(1);
     fixture.detectChanges();
     expect(availabilityService.summary).toHaveBeenCalledTimes(1);
-    expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', later, later);
+    expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', later, later, browserTimeZone());
   }));
 
   it('shows the voting section only with two or more dates and a note for a single date', () => {

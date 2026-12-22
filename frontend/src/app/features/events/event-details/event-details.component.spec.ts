@@ -251,7 +251,7 @@ describe('EventDetailsComponent', () => {
       ]
     })), '/page/7/events/12', of(summary));
 
-    expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', first, second);
+    expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', first, second, 'UTC');
 
     const candidateDates = queryAll(harness, '[data-testid="event-details-candidate-date"]');
     expect(candidateDates.length).toBe(2);
@@ -273,6 +273,23 @@ describe('EventDetailsComponent', () => {
     expect(firstMaybeGroup).toContain('Bob');
     const firstNoGroup = byTestId(harness, 'event-details-vote-group-21-2')?.textContent ?? '';
     expect(firstNoGroup).toContain('No votes yet');
+  });
+
+
+  it('requests the availability summary in the active member viewer zone', async () => {
+    const date = dateInDays(5);
+    const harness = await render(
+      of(event({
+        status: 'PROPOSED',
+        votingConfig: votingConfig(),
+        dates: [{id: 21, date, addedByName: 'Alice', votes: []}]
+      })),
+      '/page/7/events/12',
+      of(emptySummary()),
+      {...ACTIVE_MEMBER, timeZone: 'Asia/Tokyo'});
+
+    expect(availabilityService.summary).toHaveBeenCalledWith('MyGroup', date, date, 'Asia/Tokyo');
+    expect(queryAll(harness, '[data-testid="date-availability"]').length).toBe(1);
   });
 
   it('shows the event response options as vote buttons and calls vote with the right option', async () => {

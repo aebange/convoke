@@ -1,6 +1,6 @@
 import {Component, HostListener, Input} from '@angular/core';
-import {BehaviorSubject, Observable, of} from 'rxjs';
-import {catchError, map, startWith, switchMap} from 'rxjs/operators';
+import {BehaviorSubject, combineLatest, Observable, of} from 'rxjs';
+import {catchError, distinctUntilChanged, map, shareReplay, startWith, switchMap} from 'rxjs/operators';
 import {AuthService} from '../../services/auth.service';
 import {
   availabilityCellClass,
@@ -8,7 +8,9 @@ import {
   availabilityStatusLetter
 } from '../../utilities/availability-status';
 import {AvailabilityService} from '../../services/availability.service';
+import {MemberSessionService} from '../../services/member-session.service';
 import {formatClockTime} from '../../utilities/event-time';
+import {browserTimeZone} from '../../utilities/timezones';
 import {
   AvailabilityDayStatus,
   AvailabilitySummary,
@@ -29,11 +31,17 @@ interface SummaryState {
   summary: AvailabilitySummary | null;
   loading: boolean;
   failed: boolean;
+  viewerZone: string;
 }
 
 interface SelectedCell {
   member: SummaryMember;
   day: SummaryDay;
+}
+
+interface SelectedCellKey {
+  memberId: number;
+  date: string;
 }
 
 const PRESET_DAYS: Record<SummaryPreset, number> = {
@@ -59,16 +67,26 @@ export class AvailabilitySummaryComponent {
     preset: 'two-weeks',
     start: startOfToday()
   });
-  private readonly selected$ = new BehaviorSubject<SelectedCell | null>(null);
+  private readonly selectedKey$ = new BehaviorSubject<SelectedCellKey | null>(null);
+  private readonly viewerZone$: Observable<string>;
 
   public constructor(
     private availabilityService: AvailabilityService,
     private authService: AuthService,
+    private memberSessionService: MemberSessionService
   ) {
-    this.state$ = this.window$.pipe(
-      switchMap(window => this.requestSummary(window))
+    this.viewerZone$ = this.memberSessionService.activeMember$.pipe(
+      map(member => member?.timeZone ?? browserTimeZone()),
+      distinctUntilChanged()
     );
-    this.detail$ = this.selected$.asObservable();
+    const stateSource$ = combineLatest([this.window$, this.viewerZone$]).pipe(
+      switchMap(([window, viewerZone]) => this.requestSummary(window, viewerZone)),
+      shareReplay({bufferSize: 1, refCount: true})
+    );
+    this.state$ = stateSource$;
+    this.detail$ = combineLatest([stateSource$, this.selectedKey$]).pipe(
+      map(([state, key]) => this.findSelected(state.summary, key))
+    );
   }
 
   @Input()
@@ -180,10 +198,10 @@ export class AvailabilitySummaryComponent {
   }
 
   public isSelected(member: SummaryMember, day: SummaryDay): boolean {
-    const selected = this.selected$.value;
+    const selected = this.selectedKey$.value;
     return selected !== null
-      && selected.member.memberId === member.memberId
-      && selected.day.date === day.date;
+      && selected.memberId === member.memberId
+      && selected.date === day.date;
   }
 
   public statusTitle(status: AvailabilityDayStatus): string {
@@ -222,11 +240,11 @@ export class AvailabilitySummaryComponent {
 
   @HostListener('document:keydown.escape')
   public closeDetail(): void {
-    this.selected$.next(null);
+    this.selectedKey$.next(null);
   }
 
   public openDetail(member: SummaryMember, day: SummaryDay): void {
-    this.selected$.next({member, day});
+    this.selectedKey$.next({memberId: member.memberId, date: day.date});
   }
 
   private toggleDetail(member: SummaryMember, day: SummaryDay): void {
@@ -246,20 +264,32 @@ export class AvailabilitySummaryComponent {
     });
   }
 
-  private requestSummary(window: SummaryViewWindow): Observable<SummaryState> {
+  private requestSummary(window: SummaryViewWindow, viewerZone: string): Observable<SummaryState> {
     const groupName = this.authService.claims()?.groupName;
 
     if (!groupName) {
-      return of({window, summary: null, loading: false, failed: true});
+      return of({window, summary: null, loading: false, failed: true, viewerZone});
     }
 
     const to = addDays(window.start, daysInPreset(window.preset) - 1);
 
-    return this.availabilityService.summary(groupName, window.start, to).pipe(
-      map((summary: AvailabilitySummary) => ({window, summary, loading: false, failed: false})),
-      startWith({window, summary: null, loading: true, failed: false}),
-      catchError(() => of({window, summary: null, loading: false, failed: true}))
+    return this.availabilityService.summary(groupName, window.start, to, viewerZone).pipe(
+      map((summary: AvailabilitySummary) => ({
+        window, summary, loading: false, failed: false, viewerZone
+      })),
+      startWith({window, summary: null, loading: true, failed: false, viewerZone}),
+      catchError(() => of({window, summary: null, loading: false, failed: true, viewerZone}))
     );
+  }
+
+  private findSelected(summary: AvailabilitySummary | null,
+                       key: SelectedCellKey | null): SelectedCell | null {
+    if (!summary || !key) {
+      return null;
+    }
+    const member = summary.members.find(candidate => candidate.memberId === key.memberId);
+    const day = member?.days.find(candidate => candidate.date === key.date);
+    return member && day ? {member, day} : null;
   }
 }
 
