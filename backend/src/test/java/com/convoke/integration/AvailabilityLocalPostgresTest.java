@@ -99,7 +99,7 @@ class AvailabilityLocalPostgresTest {
         assertThat(dayEntry.getDisplayName()).isEqualTo(group.memberName());
 
         List<GetAvailabilityDTO> entries = availabilityService.list(
-                group.groupId(), day.minusDays(1), blockDate.plusDays(1));
+                group.groupId(), day.minusDays(1), blockDate.plusDays(1), null);
 
         assertThat(entries).hasSize(3);
 
@@ -156,7 +156,7 @@ class AvailabilityLocalPostgresTest {
                 new ActingMember(bobId, bobName, "Europe/London"));
 
         List<GetAvailabilityDTO> entries = availabilityService.list(
-                group.groupId(), day.minusDays(1), day.plusDays(1));
+                group.groupId(), day.minusDays(1), day.plusDays(1), null);
 
         assertThat(entries).hasSize(2);
         assertThat(entries).extracting(GetAvailabilityDTO::getDisplayName)

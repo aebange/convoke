@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,7 +22,7 @@ class AvailabilityResolverTest {
     private static final LocalDate WEDNESDAY = MONDAY.plusDays(2);
     private static final LocalDate SUNDAY = MONDAY.plusDays(6);
 
-    private final AvailabilityResolver resolver = new AvailabilityResolver();
+    private final AvailabilityResolver resolver = new AvailabilityResolver(new AvailabilityTimeConverter());
 
     @Test
     void dayWithoutEntriesGivesNone() {
@@ -165,8 +166,154 @@ class AvailabilityResolverTest {
         }
     }
 
+    @Test
+    void blockShiftsIntoViewerZone() {
+        GetAvailabilitySummaryDTO summary = resolve(
+                MONDAY, SUNDAY,
+                List.of(member(1, "Alice")),
+                List.of(entry(1, AvailabilityKind.BLOCK, AvailabilityStatus.BUSY, MONDAY,
+                        null, LocalTime.of(9, 0), LocalTime.of(12, 0), "America/New_York")),
+                "Europe/London");
+
+        GetAvailabilitySummaryDTO.DaySummary monday = dayOf(summary, 1, MONDAY);
+        assertThat(monday.getStatus()).isEqualTo(AvailabilityDayStatus.PARTIAL);
+        assertThat(monday.getWindows()).hasSize(1);
+        assertThat(monday.getWindows().get(0).getStartTime()).isEqualTo(LocalTime.of(14, 0));
+        assertThat(monday.getWindows().get(0).getEndTime()).isEqualTo(LocalTime.of(17, 0));
+        assertThat(dayOf(summary, 1, TUESDAY).getStatus()).isEqualTo(AvailabilityDayStatus.NONE);
+    }
+
+    @Test
+    void blockCrossingViewerMidnightBecomesTwoDayWindows() {
+        GetAvailabilitySummaryDTO summary = resolve(
+                MONDAY, SUNDAY,
+                List.of(member(1, "Alice")),
+                List.of(entry(1, AvailabilityKind.BLOCK, AvailabilityStatus.BUSY, MONDAY,
+                        null, LocalTime.of(9, 0), LocalTime.of(12, 0), "America/New_York")),
+                "Asia/Tokyo");
+
+        GetAvailabilitySummaryDTO.DaySummary monday = dayOf(summary, 1, MONDAY);
+        assertThat(monday.getStatus()).isEqualTo(AvailabilityDayStatus.PARTIAL);
+        assertThat(monday.getWindows()).hasSize(1);
+        assertThat(monday.getWindows().get(0).getStartTime()).isEqualTo(LocalTime.of(23, 0));
+        assertThat(monday.getWindows().get(0).getEndTime()).isEqualTo(LocalTime.of(23, 59, 59));
+
+        GetAvailabilitySummaryDTO.DaySummary tuesday = dayOf(summary, 1, TUESDAY);
+        assertThat(tuesday.getStatus()).isEqualTo(AvailabilityDayStatus.PARTIAL);
+        assertThat(tuesday.getWindows()).hasSize(1);
+        assertThat(tuesday.getWindows().get(0).getStartTime()).isEqualTo(LocalTime.MIDNIGHT);
+        assertThat(tuesday.getWindows().get(0).getEndTime()).isEqualTo(LocalTime.of(2, 0));
+
+        assertThat(dayOf(summary, 1, WEDNESDAY).getStatus()).isEqualTo(AvailabilityDayStatus.NONE);
+    }
+
+    @Test
+    void timedWeeklyLandsOnShiftedWeekday() {
+        GetAvailabilitySummaryDTO summary = resolve(
+                MONDAY, SUNDAY,
+                List.of(member(1, "Alice")),
+                List.of(entry(1, AvailabilityKind.WEEKLY, AvailabilityStatus.BUSY, null, 1,
+                        LocalTime.of(22, 0), LocalTime.of(23, 0), "America/New_York")),
+                "Europe/London");
+
+        assertThat(dayOf(summary, 1, MONDAY).getStatus()).isEqualTo(AvailabilityDayStatus.NONE);
+
+        GetAvailabilitySummaryDTO.DaySummary tuesday = dayOf(summary, 1, TUESDAY);
+        assertThat(tuesday.getStatus()).isEqualTo(AvailabilityDayStatus.PARTIAL);
+        assertThat(tuesday.getWindows()).hasSize(1);
+        assertThat(tuesday.getWindows().get(0).getStartTime()).isEqualTo(LocalTime.of(3, 0));
+        assertThat(tuesday.getWindows().get(0).getEndTime()).isEqualTo(LocalTime.of(4, 0));
+        assertThat(dayOf(summary, 1, WEDNESDAY).getStatus()).isEqualTo(AvailabilityDayStatus.NONE);
+    }
+
+    @Test
+    void timedWeeklyUsesTheRightOffsetOnEitherSideOfDst() {
+        LocalDate rangeEnd = MONDAY.plusDays(14);
+        GetAvailabilitySummaryDTO summary = resolve(
+                MONDAY, rangeEnd,
+                List.of(member(1, "Alice")),
+                List.of(entry(1, AvailabilityKind.WEEKLY, AvailabilityStatus.BUSY, null, 1,
+                        LocalTime.of(9, 0), LocalTime.of(10, 0), "America/New_York")),
+                "Europe/London");
+
+        assertThat(dayOf(summary, 1, MONDAY).getWindows().get(0).getStartTime())
+                .isEqualTo(LocalTime.of(14, 0));
+        assertThat(dayOf(summary, 1, MONDAY).getWindows().get(0).getEndTime())
+                .isEqualTo(LocalTime.of(15, 0));
+        LocalDate afterDst = MONDAY.plusDays(7);
+        assertThat(dayOf(summary, 1, afterDst).getWindows().get(0).getStartTime())
+                .isEqualTo(LocalTime.of(13, 0));
+        assertThat(dayOf(summary, 1, afterDst).getWindows().get(0).getEndTime())
+                .isEqualTo(LocalTime.of(14, 0));
+    }
+
+    @Test
+    void blockHidesWeeklyOnTheViewerDateItLandsOn() {
+        GetAvailabilitySummaryDTO summary = resolve(
+                MONDAY, SUNDAY,
+                List.of(member(1, "Alice")),
+                List.of(
+                        entry(1, AvailabilityKind.BLOCK, AvailabilityStatus.BUSY, MONDAY,
+                                null, LocalTime.of(9, 0), LocalTime.of(12, 0), "America/New_York"),
+                        entry(1, AvailabilityKind.WEEKLY, AvailabilityStatus.BUSY, null, 2,
+                                null, null, null)),
+                "Asia/Tokyo");
+
+        assertThat(dayOf(summary, 1, TUESDAY).getStatus()).isEqualTo(AvailabilityDayStatus.PARTIAL);
+        assertThat(dayOf(summary, 1, TUESDAY).getWindows()).hasSize(1);
+    }
+
+    @Test
+    void dayAndWholeDayWeeklyAreUnchangedForAnyViewerZone() {
+        List<GetAvailabilityDTO> entries = List.of(
+                entry(1, AvailabilityKind.DAY, AvailabilityStatus.FREE, MONDAY, null, null, null),
+                entry(1, AvailabilityKind.WEEKLY, AvailabilityStatus.BUSY, null, 2, null, null));
+        for (String zone : List.of("Asia/Tokyo", "America/New_York", "Europe/London")) {
+            GetAvailabilitySummaryDTO summary = resolve(
+                    MONDAY, SUNDAY, List.of(member(1, "Alice")), entries, zone);
+
+            assertThat(dayOf(summary, 1, MONDAY).getStatus()).isEqualTo(AvailabilityDayStatus.FREE);
+            assertThat(dayOf(summary, 1, MONDAY).getWindows()).isEmpty();
+            assertThat(dayOf(summary, 1, TUESDAY).getStatus()).isEqualTo(AvailabilityDayStatus.BUSY);
+            assertThat(dayOf(summary, 1, TUESDAY).getWindows()).isEmpty();
+            assertThat(dayOf(summary, 1, WEDNESDAY).getStatus()).isEqualTo(AvailabilityDayStatus.NONE);
+        }
+    }
+
+    @Test
+    void withoutViewerZoneTimesAreReturnedAsStored() {
+        GetAvailabilitySummaryDTO summary = resolve(
+                MONDAY, SUNDAY,
+                List.of(member(1, "Alice")),
+                List.of(
+                        entry(1, AvailabilityKind.BLOCK, AvailabilityStatus.BUSY, MONDAY,
+                                null, LocalTime.of(9, 0), LocalTime.of(12, 0), "America/New_York"),
+                        entry(1, AvailabilityKind.WEEKLY, AvailabilityStatus.BUSY, null, 2,
+                                LocalTime.of(18, 0), LocalTime.of(20, 0), "America/New_York")),
+                null);
+
+        GetAvailabilitySummaryDTO.DaySummary monday = dayOf(summary, 1, MONDAY);
+        assertThat(monday.getWindows()).extracting(GetAvailabilitySummaryDTO.WindowSummary::getStartTime)
+                .containsExactly(LocalTime.of(9, 0));
+        assertThat(monday.getWindows().get(0).getEndTime()).isEqualTo(LocalTime.of(12, 0));
+
+        GetAvailabilitySummaryDTO.DaySummary tuesday = dayOf(summary, 1, TUESDAY);
+        assertThat(tuesday.getWindows()).extracting(GetAvailabilitySummaryDTO.WindowSummary::getStartTime)
+                .containsExactly(LocalTime.of(18, 0));
+        assertThat(tuesday.getWindows().get(0).getEndTime()).isEqualTo(LocalTime.of(20, 0));
+    }
+
     private GetAvailabilitySummaryDTO resolve(List<GetMemberDTO> members, List<GetAvailabilityDTO> entries) {
-        return resolver.resolve(MONDAY, SUNDAY, members, entries);
+        return resolve(MONDAY, SUNDAY, members, entries, null);
+    }
+
+    private GetAvailabilitySummaryDTO resolve(LocalDate from,
+                                              LocalDate to,
+                                              List<GetMemberDTO> members,
+                                              List<GetAvailabilityDTO> entries,
+                                              String viewerTimeZone) {
+        ZoneId viewerZone = viewerTimeZone != null ? ZoneId.of(viewerTimeZone) : null;
+        return resolver.resolve(from, to, members, entries, viewerZone);
     }
 
     private static List<GetAvailabilitySummaryDTO.DaySummary> daysOf(GetAvailabilitySummaryDTO summary,
@@ -201,6 +348,17 @@ class AvailabilityResolverTest {
                                             Integer dayOfWeek,
                                             LocalTime startTime,
                                             LocalTime endTime) {
+        return entry(memberId, kind, status, date, dayOfWeek, startTime, endTime, null);
+    }
+
+    private static GetAvailabilityDTO entry(int memberId,
+                                            AvailabilityKind kind,
+                                            AvailabilityStatus status,
+                                            LocalDate date,
+                                            Integer dayOfWeek,
+                                            LocalTime startTime,
+                                            LocalTime endTime,
+                                            String timeZone) {
         GetAvailabilityDTO entry = new GetAvailabilityDTO();
         entry.setMemberId(memberId);
         entry.setDisplayName("Member " + memberId);
@@ -210,6 +368,7 @@ class AvailabilityResolverTest {
         entry.setDayOfWeek(dayOfWeek);
         entry.setStartTime(startTime);
         entry.setEndTime(endTime);
+        entry.setTimeZone(timeZone);
         return entry;
     }
 }

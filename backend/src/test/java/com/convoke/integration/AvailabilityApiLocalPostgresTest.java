@@ -19,6 +19,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -145,6 +146,174 @@ class AvailabilityApiLocalPostgresTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.action=='AVAILABILITY_ADDED')]", hasSize(3)))
                 .andExpect(jsonPath("$[0].actorName").value(bob.name()));
+    }
+
+
+    @Test
+    void convertsListTimesForViewerZoneAndKeepsAuthorsOwnTimes() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+        LocalDate day = LocalDate.now().plusDays(10);
+
+        setMemberTimeZone(alice.id(), "America/Phoenix");
+        setMemberTimeZone(group.members().get(1).id(), "Asia/Tokyo");
+
+        createEntry(group, alice, alice, token,
+                "{\"kind\":\"DAY\",\"date\":\"" + day + "\"}");
+        createEntry(group, alice, alice, token,
+                "{\"kind\":\"BLOCK\",\"status\":\"BUSY\",\"date\":\"" + day
+                        + "\",\"startTime\":\"07:00\",\"endTime\":\"08:30\"}");
+        createEntry(group, alice, alice, token,
+                "{\"kind\":\"WEEKLY\",\"dayOfWeek\":2,\"startTime\":\"16:00\",\"endTime\":\"17:00\"}");
+        createEntry(group, alice, alice, token,
+                "{\"kind\":\"WEEKLY\",\"dayOfWeek\":4}");
+
+        String tokyoBody = mockMvc.perform(get("/api/groups/{name}/availability", group.groupName())
+                        .param("from", day.minusDays(1).toString())
+                        .param("to", day.plusDays(2).toString())
+                        .param("viewerTimeZone", "Asia/Tokyo")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        List<Map<String, Object>> tokyoEntries = JsonPath.read(tokyoBody, "$");
+        assertThat(tokyoEntries).hasSize(4);
+
+        Map<String, Object> tokyoBlock = findEntry(tokyoEntries, "BLOCK", null);
+        assertThat(tokyoBlock.get("date")).isEqualTo(day.toString());
+        assertThat(tokyoBlock.get("startTime")).isEqualTo("23:00:00");
+        assertThat(tokyoBlock.get("endTime")).isEqualTo("00:30:00");
+        assertThat(tokyoBlock.get("endDate")).isEqualTo(day.plusDays(1).toString());
+        assertThat(tokyoBlock.get("timeZone")).isEqualTo("Asia/Tokyo");
+
+        Map<String, Object> tokyoWeeklyTimed = findEntry(tokyoEntries, "WEEKLY", 3);
+        assertThat(tokyoWeeklyTimed.get("dayOfWeek")).isEqualTo(3);
+        assertThat(tokyoWeeklyTimed.get("startTime")).isEqualTo("08:00:00");
+        assertThat(tokyoWeeklyTimed.get("endTime")).isEqualTo("09:00:00");
+        assertThat(tokyoWeeklyTimed.get("timeZone")).isEqualTo("Asia/Tokyo");
+
+        Map<String, Object> tokyoWeeklyWholeDay = findEntry(tokyoEntries, "WEEKLY", 4);
+        assertThat(tokyoWeeklyWholeDay.get("startTime")).isNull();
+        assertThat(tokyoWeeklyWholeDay.get("timeZone")).isNull();
+
+        Map<String, Object> tokyoDay = findEntry(tokyoEntries, "DAY", null);
+        assertThat(tokyoDay.get("date")).isEqualTo(day.toString());
+        assertThat(tokyoDay.get("timeZone")).isNull();
+
+        String phoenixBody = mockMvc.perform(get("/api/groups/{name}/availability", group.groupName())
+                        .param("from", day.minusDays(1).toString())
+                        .param("to", day.plusDays(2).toString())
+                        .param("viewerTimeZone", "America/Phoenix")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        List<Map<String, Object>> phoenixEntries = JsonPath.read(phoenixBody, "$");
+        Map<String, Object> phoenixBlock = findEntry(phoenixEntries, "BLOCK", null);
+        assertThat(phoenixBlock.get("date")).isEqualTo(day.toString());
+        assertThat(phoenixBlock.get("startTime")).isEqualTo("07:00:00");
+        assertThat(phoenixBlock.get("endTime")).isEqualTo("08:30:00");
+        assertThat(phoenixBlock.get("endDate")).isNull();
+        assertThat(phoenixBlock.get("timeZone")).isEqualTo("America/Phoenix");
+
+        Map<String, Object> phoenixWeekly = findEntry(phoenixEntries, "WEEKLY", 2);
+        assertThat(phoenixWeekly.get("startTime")).isEqualTo("16:00:00");
+        assertThat(phoenixWeekly.get("endTime")).isEqualTo("17:00:00");
+        assertThat(phoenixWeekly.get("endDayOfWeek")).isNull();
+        assertThat(phoenixWeekly.get("timeZone")).isEqualTo("America/Phoenix");
+    }
+
+    @Test
+    void listFiltersAfterConversionAtRangeEdges() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+        LocalDate day = LocalDate.now().plusDays(10);
+
+        setMemberTimeZone(alice.id(), "America/Phoenix");
+        setMemberTimeZone(bob.id(), "Asia/Tokyo");
+
+        createEntry(group, alice, alice, token,
+                "{\"kind\":\"BLOCK\",\"status\":\"BUSY\",\"date\":\"" + day
+                        + "\",\"startTime\":\"09:00\",\"endTime\":\"10:00\"}");
+        createEntry(group, bob, bob, token,
+                "{\"kind\":\"BLOCK\",\"status\":\"BUSY\",\"date\":\"" + day.plusDays(2)
+                        + "\",\"startTime\":\"01:00\",\"endTime\":\"02:00\"}");
+
+        String tokyoBody = mockMvc.perform(get("/api/groups/{name}/availability", group.groupName())
+                        .param("from", day.plusDays(1).toString())
+                        .param("to", day.plusDays(1).toString())
+                        .param("viewerTimeZone", "Asia/Tokyo")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        List<Map<String, Object>> tokyoEntries = JsonPath.read(tokyoBody, "$");
+        assertThat(tokyoEntries).hasSize(1);
+        assertThat(tokyoEntries.get(0).get("startTime")).isEqualTo("01:00:00");
+        assertThat(tokyoEntries.get(0).get("memberId")).isEqualTo(alice.id());
+
+        String phoenixBody = mockMvc.perform(get("/api/groups/{name}/availability", group.groupName())
+                        .param("from", day.plusDays(1).toString())
+                        .param("to", day.plusDays(1).toString())
+                        .param("viewerTimeZone", "America/Phoenix")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        List<Map<String, Object>> phoenixEntries = JsonPath.read(phoenixBody, "$");
+        assertThat(phoenixEntries).hasSize(1);
+        assertThat(phoenixEntries.get(0).get("startTime")).isEqualTo("09:00:00");
+        assertThat(phoenixEntries.get(0).get("memberId")).isEqualTo(bob.id());
+    }
+
+
+    @Test
+    void listKeepsBlockWhoseConvertedEndLandsInsideTheRange() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+        LocalDate day = LocalDate.now().plusDays(10);
+
+        setMemberTimeZone(alice.id(), "America/Phoenix");
+        createEntry(group, alice, alice, token,
+                "{\"kind\":\"BLOCK\",\"status\":\"BUSY\",\"date\":\"" + day
+                        + "\",\"startTime\":\"07:30\",\"endTime\":\"08:30\"}");
+
+        String body = mockMvc.perform(get("/api/groups/{name}/availability", group.groupName())
+                        .param("from", day.plusDays(1).toString())
+                        .param("to", day.plusDays(1).toString())
+                        .param("viewerTimeZone", "Asia/Tokyo")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        List<Map<String, Object>> entries = JsonPath.read(body, "$");
+        assertThat(entries).hasSize(1);
+        Map<String, Object> block = entries.get(0);
+        assertThat(block.get("date")).isEqualTo(day.toString());
+        assertThat(block.get("startTime")).isEqualTo("23:30:00");
+        assertThat(block.get("endTime")).isEqualTo("00:30:00");
+        assertThat(block.get("endDate")).isEqualTo(day.plusDays(1).toString());
+    }
+
+    @Test
+    void listRejectsInvalidViewerTimeZone() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        mockMvc.perform(get("/api/groups/{name}/availability", group.groupName())
+                        .param("viewerTimeZone", "Not/AZone")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+    }
+
+    private Map<String, Object> findEntry(List<Map<String, Object>> entries, String kind, Integer dayOfWeek) {
+        return entries.stream()
+                .filter(entry -> kind.equals(entry.get("kind")))
+                .filter(entry -> dayOfWeek == null || dayOfWeek.equals(entry.get("dayOfWeek")))
+                .findFirst()
+                .orElseThrow();
     }
 
     @Test

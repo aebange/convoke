@@ -20,11 +20,15 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
 import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -36,11 +40,13 @@ public class AvailabilityService {
 
     private static final int MAX_ENTRIES_PER_MEMBER = 500;
     private static final int MAX_DATE_YEARS = 2;
+    private static final int RANGE_CONVERSION_PADDING_DAYS = 1;
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
 
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final GroupHistoryService groupHistoryService;
     private final AvailabilityResolver availabilityResolver;
+    private final AvailabilityTimeConverter availabilityTimeConverter;
 
     private record EntryShape(AvailabilityKind kind,
                               AvailabilityStatus status,
@@ -56,10 +62,12 @@ public class AvailabilityService {
 
     public AvailabilityService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
                                GroupHistoryService groupHistoryService,
-                               AvailabilityResolver availabilityResolver) {
+                               AvailabilityResolver availabilityResolver,
+                               AvailabilityTimeConverter availabilityTimeConverter) {
         this.namedParameterJdbcTemplate = namedParameterJdbcTemplate;
         this.groupHistoryService = groupHistoryService;
         this.availabilityResolver = availabilityResolver;
+        this.availabilityTimeConverter = availabilityTimeConverter;
     }
 
     /**
@@ -112,14 +120,69 @@ public class AvailabilityService {
     /**
      * Returns all members' entries in the group. DAY and BLOCK entries are limited to the
      * requested date range; WEEKLY entries are always returned because they apply every
-     * week. Results are ordered by member, kind and date.
+     * week. Rows are fetched in stored-value order; conversion may change the displayed
+     * order. When a viewer zone is supplied, timed entries are converted into that zone and
+     * filtered on their converted span.
      */
-    public List<GetAvailabilityDTO> list(int groupId, LocalDate from, LocalDate to) {
+    public List<GetAvailabilityDTO> list(int groupId,
+                                         LocalDate from,
+                                         LocalDate to,
+                                         String viewerTimeZone) {
         validateRange(from, to);
+        DateRange widened = widenRange(from, to);
+        List<GetAvailabilityDTO> rawEntries = fetchEntries(groupId, widened.from(), widened.to());
+        ZoneId viewerZone = resolveViewerZone(viewerTimeZone);
 
+        List<GetAvailabilityDTO> entries = new ArrayList<>();
+        for (GetAvailabilityDTO raw : rawEntries) {
+            GetAvailabilityDTO entry = viewerZone != null ? convertForViewer(raw, viewerZone) : raw;
+            if (entry.getKind() == AvailabilityKind.WEEKLY) {
+                entries.add(entry);
+                continue;
+            }
+            LocalDate entryDate = entry.getDate();
+            LocalDate entryEndDate = entry.getEndDate() != null ? entry.getEndDate() : entryDate;
+            if (entryDate != null && !entryEndDate.isBefore(from) && !entryDate.isAfter(to)) {
+                entries.add(entry);
+            }
+        }
+        return entries;
+    }
+
+    /**
+     * Returns the resolved availability grid for every member of the group. The group is
+     * taken from the authenticated principal; the path name is only cross-checked.
+     */
+    @Transactional(readOnly = true)
+    public GetAvailabilitySummaryDTO summary(String groupName,
+                                             int groupId,
+                                             LocalDate from,
+                                             LocalDate to,
+                                             String viewerTimeZone) {
+        assertGroupAccess(groupName, groupId);
+        DateRange range = resolveRange(from, to);
+        DateRange widened = widenRange(range.from(), range.to());
+        List<GetAvailabilityDTO> entries = fetchEntries(groupId, widened.from(), widened.to());
+        List<GetMemberDTO> members = fetchGroupMembers(groupId);
+        ZoneId viewerZone = resolveViewerZone(viewerTimeZone);
+        return availabilityResolver.resolve(
+                range.from(), range.to(), members, entries, viewerZone);
+    }
+
+    private DateRange widenRange(LocalDate from, LocalDate to) {
+        return new DateRange(
+                from.minusDays(RANGE_CONVERSION_PADDING_DAYS),
+                to.plusDays(RANGE_CONVERSION_PADDING_DAYS));
+    }
+
+    private ZoneId resolveViewerZone(String viewerTimeZone) {
+        return viewerTimeZone != null ? ZoneId.of(TimeZones.validate(viewerTimeZone)) : null;
+    }
+
+    private List<GetAvailabilityDTO> fetchEntries(int groupId, LocalDate from, LocalDate to) {
         String sql = """
                 SELECT a.id, a.member_id, m.display_name, a.kind, a.status,
-                       a.on_date, a.day_of_week, a.start_time, a.end_time
+                       a.on_date, a.day_of_week, a.start_time, a.end_time, a.time_zone
                 FROM member_availability a
                 JOIN members m ON m.id = a.member_id
                 WHERE a.group_id = :groupId
@@ -143,17 +206,74 @@ public class AvailabilityService {
         return entries;
     }
 
-    /**
-     * Returns the resolved availability grid for every member of the group. The group is
-     * taken from the authenticated principal; the path name is only cross-checked.
-     */
-    @Transactional(readOnly = true)
-    public GetAvailabilitySummaryDTO summary(String groupName, int groupId, LocalDate from, LocalDate to) {
-        assertGroupAccess(groupName, groupId);
-        DateRange range = resolveRange(from, to);
-        List<GetAvailabilityDTO> entries = list(groupId, range.from(), range.to());
-        List<GetMemberDTO> members = fetchGroupMembers(groupId);
-        return availabilityResolver.resolve(range.from(), range.to(), members, entries);
+    private GetAvailabilityDTO convertForViewer(GetAvailabilityDTO entry, ZoneId viewerZone) {
+        if (entry.getKind() == AvailabilityKind.DAY || entry.getStartTime() == null || entry.getEndTime() == null) {
+            return entry;
+        }
+        ZoneId entryZone = entry.getTimeZone() != null
+                ? ZoneId.of(TimeZones.validate(entry.getTimeZone()))
+                : viewerZone;
+        GetAvailabilityDTO converted = copyEntry(entry);
+        if (entry.getKind() == AvailabilityKind.BLOCK) {
+            LocalDateTime start = availabilityTimeConverter.convert(
+                    entry.getDate(), entry.getStartTime(), entryZone, viewerZone);
+            LocalDateTime end = availabilityTimeConverter.convert(
+                    entry.getDate(), entry.getEndTime(), entryZone, viewerZone);
+            LocalTime startTime = start.toLocalTime();
+            LocalTime endTime = end.toLocalTime();
+            if (end.toLocalDate().equals(start.toLocalDate()) && !endTime.isAfter(startTime)) {
+                List<AvailabilityTimeConverter.Segment> segments = availabilityTimeConverter.splitAtMidnight(
+                        entry.getDate(), entry.getStartTime(), entry.getEndTime(), entryZone, viewerZone);
+                if (!segments.isEmpty()) {
+                    startTime = segments.stream()
+                            .map(AvailabilityTimeConverter.Segment::startTime)
+                            .min(Comparator.naturalOrder())
+                            .orElse(startTime);
+                    endTime = segments.stream()
+                            .map(AvailabilityTimeConverter.Segment::endTime)
+                            .max(Comparator.naturalOrder())
+                            .orElse(endTime);
+                }
+            }
+            converted.setDate(start.toLocalDate());
+            converted.setStartTime(startTime);
+            converted.setEndTime(endTime);
+            if (!end.toLocalDate().equals(start.toLocalDate())) {
+                converted.setEndDate(end.toLocalDate());
+            }
+        } else if (entry.getKind() == AvailabilityKind.WEEKLY) {
+            LocalDate anchor = LocalDate.now(entryZone)
+                    .with(TemporalAdjusters.nextOrSame(DayOfWeek.of(entry.getDayOfWeek())));
+            LocalDateTime start = availabilityTimeConverter.convert(
+                    anchor, entry.getStartTime(), entryZone, viewerZone);
+            LocalDateTime end = availabilityTimeConverter.convert(
+                    anchor, entry.getEndTime(), entryZone, viewerZone);
+            converted.setDayOfWeek(start.getDayOfWeek().getValue());
+            converted.setStartTime(start.toLocalTime());
+            converted.setEndTime(end.toLocalTime());
+            if (!end.toLocalDate().equals(start.toLocalDate())) {
+                converted.setEndDayOfWeek(end.getDayOfWeek().getValue());
+            }
+        }
+        converted.setTimeZone(viewerZone.getId());
+        return converted;
+    }
+
+    private GetAvailabilityDTO copyEntry(GetAvailabilityDTO entry) {
+        GetAvailabilityDTO copy = new GetAvailabilityDTO();
+        copy.setId(entry.getId());
+        copy.setMemberId(entry.getMemberId());
+        copy.setDisplayName(entry.getDisplayName());
+        copy.setKind(entry.getKind());
+        copy.setStatus(entry.getStatus());
+        copy.setDate(entry.getDate());
+        copy.setDayOfWeek(entry.getDayOfWeek());
+        copy.setStartTime(entry.getStartTime());
+        copy.setEndTime(entry.getEndTime());
+        copy.setEndDate(entry.getEndDate());
+        copy.setEndDayOfWeek(entry.getEndDayOfWeek());
+        copy.setTimeZone(entry.getTimeZone());
+        return copy;
     }
 
     private List<GetMemberDTO> fetchGroupMembers(int groupId) {
@@ -339,7 +459,7 @@ public class AvailabilityService {
     private GetAvailabilityDTO findById(int groupId, int memberId, int entryId) {
         String sql = """
                 SELECT a.id, a.member_id, m.display_name, a.kind, a.status,
-                       a.on_date, a.day_of_week, a.start_time, a.end_time
+                       a.on_date, a.day_of_week, a.start_time, a.end_time, a.time_zone
                 FROM member_availability a
                 JOIN members m ON m.id = a.member_id
                 WHERE a.id = :entryId
@@ -377,6 +497,8 @@ public class AvailabilityService {
 
         java.sql.Time endTime = rs.getTime("end_time");
         dto.setEndTime(endTime != null ? endTime.toLocalTime() : null);
+
+        dto.setTimeZone(rs.getString("time_zone"));
 
         return dto;
     }
