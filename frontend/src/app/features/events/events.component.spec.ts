@@ -159,7 +159,7 @@ describe('EventsComponent', () => {
     expect(schedules.length).toBe(2);
     expect(schedules[0].textContent).toContain('20');
     expect(schedules[0].textContent).toContain('2026');
-    expect(schedules[0].textContent).toContain('19:30 – 22:00');
+    expect(schedules[0].textContent).toContain('7:30 PM – 10:00 PM');
     expect(schedules[1].textContent).toContain('21');
     expect(schedules[1].textContent).toContain('All day');
   });
@@ -192,7 +192,7 @@ describe('EventsComponent', () => {
 
     const schedule = byTestId('event-schedule');
     expect(schedule?.textContent).toContain('3 dates proposed');
-    expect(schedule?.textContent).toContain('19:30 – 22:00');
+    expect(schedule?.textContent).toContain('7:30 PM – 10:00 PM');
   });
 
   it('shows the voting cutoff only on events with voting', () => {
@@ -408,7 +408,7 @@ describe('EventsComponent', () => {
 
     const schedules = allByTestId('event-schedule');
     expect(schedules[0].textContent).toContain('Fri 16 Jan 2026');
-    expect(schedules[0].textContent).toContain('00:30 – 03:00');
+    expect(schedules[0].textContent).toContain('12:30 AM – 3:00 AM');
     expect(schedules[1].textContent).toContain('Thu 15 Jan 2026');
     expect(schedules[1].textContent).toContain('All day');
   });
@@ -439,7 +439,7 @@ describe('EventsComponent', () => {
 
     const schedules = allByTestId('event-schedule');
     expect(schedules[0].textContent).toContain('Thu 15 Jan 2026');
-    expect(schedules[0].textContent).toContain('19:30 – 22:00');
+    expect(schedules[0].textContent).toContain('7:30 PM – 10:00 PM');
     expect(schedules[1].textContent).toContain('Thu 15 Jan 2026');
     expect(schedules[1].textContent).toContain('All day');
   });
@@ -461,7 +461,7 @@ describe('EventsComponent', () => {
       })
     ]), undefined, viewer('Europe/London'));
 
-    expect(byTestId('event-voting-cutoff')?.textContent).toContain('Sun 20 Dec 2026, 18:00');
+    expect(byTestId('event-voting-cutoff')?.textContent).toContain('Sun 20 Dec 2026, 6:00 PM');
   });
 
   it('shows the voting cutoff absolute in an America/New_York viewer zone', () => {
@@ -481,6 +481,6 @@ describe('EventsComponent', () => {
       })
     ]), undefined, viewer('America/New_York'));
 
-    expect(byTestId('event-voting-cutoff')?.textContent).toContain('Sun 20 Dec 2026, 13:00');
+    expect(byTestId('event-voting-cutoff')?.textContent).toContain('Sun 20 Dec 2026, 1:00 PM');
   });
 });

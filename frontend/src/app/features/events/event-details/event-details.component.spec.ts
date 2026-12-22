@@ -174,7 +174,7 @@ describe('EventDetailsComponent', () => {
     })));
 
     const scheduled = byTestId(harness, 'event-details-scheduled-date')?.textContent ?? '';
-    expect(scheduled).toContain('19:30 – 22:00');
+    expect(scheduled).toContain('7:30 PM – 10:00 PM');
     expect(scheduled).toContain(String(new Date(date + 'T00:00:00').getDate()));
   });
 
@@ -191,7 +191,7 @@ describe('EventDetailsComponent', () => {
     })));
 
     const scheduled = byTestId(harness, 'event-details-scheduled-date')?.textContent ?? '';
-    expect(scheduled).toContain('19:30');
+    expect(scheduled).toContain('7:30 PM');
     expect(scheduled).not.toContain('–');
   });
 
@@ -202,7 +202,7 @@ describe('EventDetailsComponent', () => {
     expect(byTestId(harness, 'event-details-scheduled-date')).toBeNull();
     const detailsText = byTestId(harness, 'event-details')?.textContent ?? '';
     expect(detailsText).not.toContain('All day');
-    expect(detailsText).not.toContain('19:30');
+    expect(detailsText).not.toContain('7:30 PM');
   });
 
   it('shows a single-date confirmed event with no voting UI', async () => {
@@ -1309,7 +1309,7 @@ describe('EventDetailsComponent', () => {
     })), undefined, undefined, {...ACTIVE_MEMBER, timeZone: 'Europe/London'});
 
     expect(byTestId(harness, 'event-details-scheduled-date')?.textContent)
-      .toContain('Fri 16 Jan 2026 · 00:30 – 03:00');
+      .toContain('Fri 16 Jan 2026 · 12:30 AM – 3:00 AM');
   });
 
   it('shows the same confirmed timed event unchanged in its own timezone', async () => {
@@ -1324,7 +1324,7 @@ describe('EventDetailsComponent', () => {
     })), undefined, undefined, {...ACTIVE_MEMBER, timeZone: 'America/New_York'});
 
     expect(byTestId(harness, 'event-details-scheduled-date')?.textContent)
-      .toContain('Thu 15 Jan 2026 · 19:30 – 22:00');
+      .toContain('Thu 15 Jan 2026 · 7:30 PM – 10:00 PM');
   });
 
   it('shows an all-day event as all-day on its original date for every viewer zone', async () => {
@@ -1354,7 +1354,7 @@ describe('EventDetailsComponent', () => {
     })), undefined, undefined, {...ACTIVE_MEMBER, timeZone: 'Europe/London'});
 
     expect(byTestId(harness, 'event-details-candidate-date-label')?.textContent)
-      .toContain('Fri 16 Jan 2026 · 00:30 – 03:00');
+      .toContain('Fri 16 Jan 2026 · 12:30 AM – 3:00 AM');
   });
 
   it('shows the voting cutoff absolute in the Europe/London viewer zone', async () => {
@@ -1364,7 +1364,7 @@ describe('EventDetailsComponent', () => {
     })), undefined, undefined, {...ACTIVE_MEMBER, timeZone: 'Europe/London'});
 
     expect(byTestId(harness, 'event-details-voting-cutoff')?.textContent)
-      .toContain('Sun 20 Dec 2026, 18:00');
+      .toContain('Sun 20 Dec 2026, 6:00 PM');
   });
 
   it('shows the voting cutoff absolute in the America/New_York viewer zone', async () => {
@@ -1374,6 +1374,6 @@ describe('EventDetailsComponent', () => {
     })), undefined, undefined, {...ACTIVE_MEMBER, timeZone: 'America/New_York'});
 
     expect(byTestId(harness, 'event-details-voting-cutoff')?.textContent)
-      .toContain('Sun 20 Dec 2026, 13:00');
+      .toContain('Sun 20 Dec 2026, 1:00 PM');
   });
 });

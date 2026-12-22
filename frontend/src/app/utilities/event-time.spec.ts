@@ -2,6 +2,7 @@ import {
   convertEventTime,
   cutoffDateTimeFor,
   dateValueInZone,
+  formatClockTime,
   formatEventDate,
   formatEventDateAndTime,
   formatEventTime,
@@ -81,9 +82,9 @@ describe('event time conversion', () => {
       timeZone: 'Europe/London'
     };
 
-    expect(formatEventTime(event, 'Asia/Tokyo', '2026-01-15')).toBe('08:30');
+    expect(formatEventTime(event, 'Asia/Tokyo', '2026-01-15')).toBe('8:30 AM');
     expect(formatEventDateAndTime(event, '2026-01-15', 'Asia/Tokyo'))
-      .toBe('Fri 16 Jan 2026 · 08:30');
+      .toBe('Fri 16 Jan 2026 · 8:30 AM');
   });
 
   it('keeps all-day events on the original date for every viewer zone', () => {
@@ -99,9 +100,9 @@ describe('event time conversion', () => {
   it('formats the voting cutoff absolute in the viewer zone', () => {
     const cutoff = '2026-01-15T18:00:00Z';
 
-    expect(formatVotingCutoffAbsolute(cutoff, 'Europe/London')).toBe('Thu 15 Jan 2026, 18:00');
-    expect(formatVotingCutoffAbsolute(cutoff, 'America/New_York')).toBe('Thu 15 Jan 2026, 13:00');
-    expect(formatVotingCutoffAbsolute(cutoff, 'Asia/Tokyo')).toBe('Fri 16 Jan 2026, 03:00');
+    expect(formatVotingCutoffAbsolute(cutoff, 'Europe/London')).toBe('Thu 15 Jan 2026, 6:00 PM');
+    expect(formatVotingCutoffAbsolute(cutoff, 'America/New_York')).toBe('Thu 15 Jan 2026, 1:00 PM');
+    expect(formatVotingCutoffAbsolute(cutoff, 'Asia/Tokyo')).toBe('Fri 16 Jan 2026, 3:00 AM');
   });
 
   it('interprets cutoff inputs in the member zone', () => {
@@ -119,5 +120,22 @@ describe('event time conversion', () => {
     expect(timeValueInZone(instant, 'Asia/Tokyo')).toBe('18:00');
     expect(dateValueInZone(instant, 'America/New_York')).toBe('2026-01-15');
     expect(timeValueInZone(instant, 'America/New_York')).toBe('04:00');
+  });
+});
+
+
+describe('formatClockTime', () => {
+  it('formats times of day as 12-hour clock with AM/PM', () => {
+    expect(formatClockTime('18:30')).toBe('6:30 PM');
+    expect(formatClockTime('19:30:00')).toBe('7:30 PM');
+    expect(formatClockTime('00:00')).toBe('12:00 AM');
+    expect(formatClockTime('12:00')).toBe('12:00 PM');
+    expect(formatClockTime('09:05')).toBe('9:05 AM');
+  });
+
+  it('leaves blank or unrecognized values readable', () => {
+    expect(formatClockTime(null)).toBe('');
+    expect(formatClockTime('not-a-time')).toBe('not-a-time');
+    expect(formatClockTime('25:00')).toBe('25:00');
   });
 });

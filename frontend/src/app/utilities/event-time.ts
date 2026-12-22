@@ -227,6 +227,29 @@ export function formatTimeOfDay(value: string | null): string {
   return value ? value.slice(0, 5) : '';
 }
 
+function formatClockHourMinute(hour24: number, minute: number): string {
+  const period = hour24 >= 12 ? 'PM' : 'AM';
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${hour12}:${pad2(minute)} ${period}`;
+}
+
+export function formatClockTime(value: string | null | undefined): string {
+  if (!value) {
+    return '';
+  }
+  const trimmed = value.trim();
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(trimmed);
+  if (!match) {
+    return trimmed;
+  }
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) {
+    return trimmed;
+  }
+  return formatClockHourMinute(hour, minute);
+}
+
 export function formatEventTime(
   event: EventTimeSource,
   viewerZone?: string | null,
@@ -238,7 +261,14 @@ export function formatEventTime(
 
   const rawStart = formatTimeOfDay(event.startTime);
   const rawEnd = formatTimeOfDay(event.endTime);
-  const fallback = rawStart && rawEnd ? `${rawStart} – ${rawEnd}` : rawStart;
+  const displayRange = (start: string, end: string): string => {
+    const formattedStart = formatClockTime(start);
+    const formattedEnd = formatClockTime(end);
+    return formattedStart && formattedEnd
+      ? `${formattedStart} – ${formattedEnd}`
+      : formattedStart;
+  };
+  const fallback = displayRange(rawStart, rawEnd);
 
   if (!viewerZone || !event.timeZone || !rawStart) {
     return fallback;
@@ -253,7 +283,7 @@ export function formatEventTime(
   const end = rawEnd
     ? convertEventTime(referenceDate, rawEnd, event.timeZone, viewerZone)
     : null;
-  return end ? `${start.time} – ${end.time}` : start.time;
+  return displayRange(start.time, end ? end.time : '');
 }
 
 export function formatEventDate(value: string | null | undefined): string {
@@ -356,7 +386,7 @@ export function formatVotingCutoff(
 function absoluteLabelFromParts(parts: WallParts): string {
   const weekday = new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay();
   return `${WEEKDAY_LABELS[weekday]} ${parts.day} ${MONTH_LABELS[parts.month - 1]} `
-    + `${parts.year}, ${pad2(parts.hour)}:${pad2(parts.minute)}`;
+    + `${parts.year}, ${formatClockHourMinute(parts.hour, parts.minute)}`;
 }
 
 export function formatVotingCutoffAbsolute(
