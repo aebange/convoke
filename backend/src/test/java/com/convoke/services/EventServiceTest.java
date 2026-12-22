@@ -1,11 +1,16 @@
 package com.convoke.services;
 
+import com.convoke.models.events.AddEventDateDTO;
+import com.convoke.models.events.CastVoteDTO;
+import com.convoke.models.events.GetEventDTO;
 import com.convoke.models.events.SaveEventDTO;
 import com.convoke.models.events.SaveRsvpDTO;
 import com.convoke.models.events.VotingConfigDTO;
+import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.ActingMember;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -14,6 +19,7 @@ import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.jdbc.support.rowset.SqlRowSet;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
@@ -25,6 +31,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -267,6 +276,142 @@ class EventServiceTest {
 
         assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
         assertEquals("Event not found", ex.getReason());
+        verify(namedParameterJdbcTemplate, never())
+                .update(anyString(), any(SqlParameterSource.class));
+        verifyNoInteractions(groupHistoryService);
+    }
+
+    private SqlRowSet votingStateRow(String status, String title) {
+        SqlRowSet row = mock(SqlRowSet.class);
+        lenient().when(row.next()).thenReturn(true);
+        lenient().when(row.getString("status")).thenReturn(status);
+        lenient().when(row.getString("title")).thenReturn(title);
+        return row;
+    }
+
+    @Test
+    void cancelRejectsAlreadyCancelledEventWithoutWritingOrLogging() {
+        SqlRowSet eventRow = votingStateRow("CANCELLED", "Games night");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                anyString(), any(SqlParameterSource.class))).thenReturn(eventRow);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> eventService().cancel(7, new ActingMember(5, "Alice"), 42));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("Event is already cancelled", ex.getReason());
+        verify(namedParameterJdbcTemplate, never())
+                .update(anyString(), any(SqlParameterSource.class));
+        verifyNoInteractions(groupHistoryService);
+    }
+
+    @Test
+    void cancelUpdatesStatusAndRecordsHistory() {
+        SqlRowSet lockRow = votingStateRow("PROPOSED", "Games night");
+
+        SqlRowSet returnedRow = mock(SqlRowSet.class);
+        lenient().when(returnedRow.next()).thenReturn(true, false);
+        lenient().when(returnedRow.getString("title")).thenReturn("Games night");
+        lenient().when(returnedRow.getString("status")).thenReturn("CANCELLED");
+        lenient().when(returnedRow.getTimestamp("created_at"))
+                .thenReturn(Timestamp.valueOf("2026-12-13 18:30:00"));
+
+        SqlRowSet emptyDates = mock(SqlRowSet.class);
+        when(emptyDates.next()).thenReturn(false);
+        SqlRowSet emptyRsvps = mock(SqlRowSet.class);
+        when(emptyRsvps.next()).thenReturn(false);
+
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("SELECT e.id, e.status, e.title, e.voting_cutoff"),
+                any(SqlParameterSource.class))).thenReturn(lockRow);
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("JOIN members cm"), any(SqlParameterSource.class)))
+                .thenReturn(returnedRow);
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("FROM event_dates d"), any(SqlParameterSource.class)))
+                .thenReturn(emptyDates);
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("FROM event_rsvps r"), any(SqlParameterSource.class)))
+                .thenReturn(emptyRsvps);
+
+        GetEventDTO cancelled = eventService().cancel(7, new ActingMember(5, "Alice"), 42);
+
+        assertEquals("CANCELLED", cancelled.getStatus());
+        assertEquals("Games night", cancelled.getTitle());
+        ArgumentCaptor<SqlParameterSource> params = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(namedParameterJdbcTemplate).update(
+                contains("SET status = 'CANCELLED'"), params.capture());
+        assertEquals(42, params.getValue().getValue("eventId"));
+        assertEquals(7, params.getValue().getValue("groupId"));
+        assertEquals(5, params.getValue().getValue("memberId"));
+        verify(groupHistoryService).record(eq(7), any(ActingMember.class),
+                eq(GroupHistoryAction.EVENT_CANCELLED), eq("Games night"));
+    }
+
+    @Test
+    void castVoteRejectsCancelledEvent() {
+        SqlRowSet eventRow = votingStateRow("CANCELLED", "Games night");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                anyString(), any(SqlParameterSource.class))).thenReturn(eventRow);
+        CastVoteDTO dto = new CastVoteDTO();
+        dto.setOptionId(3);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> eventService().castVote(7, 42, 11, new ActingMember(5, "Alice"), dto));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("Event is cancelled", ex.getReason());
+        verify(namedParameterJdbcTemplate, never())
+                .update(anyString(), any(SqlParameterSource.class));
+        verifyNoInteractions(groupHistoryService);
+    }
+
+    @Test
+    void addDateRejectsCancelledEvent() {
+        SqlRowSet eventRow = votingStateRow("CANCELLED", "Games night");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                anyString(), any(SqlParameterSource.class))).thenReturn(eventRow);
+        AddEventDateDTO dto = new AddEventDateDTO();
+        dto.setDate(LocalDate.now().plusDays(2));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> eventService().addDate(7, 42, new ActingMember(5, "Alice"), dto));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("Event is cancelled", ex.getReason());
+        verify(namedParameterJdbcTemplate, never())
+                .update(anyString(), any(SqlParameterSource.class));
+        verifyNoInteractions(groupHistoryService);
+    }
+
+    @Test
+    void confirmDateRejectsCancelledEvent() {
+        SqlRowSet eventRow = votingStateRow("CANCELLED", "Games night");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                anyString(), any(SqlParameterSource.class))).thenReturn(eventRow);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> eventService().confirmDate(7, 42, 11, new ActingMember(5, "Alice")));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("Event is cancelled", ex.getReason());
+        verify(namedParameterJdbcTemplate, never())
+                .update(anyString(), any(SqlParameterSource.class));
+        verifyNoInteractions(groupHistoryService);
+    }
+
+    @Test
+    void setRsvpRejectsCancelledEvent() {
+        SqlRowSet eventRow = votingStateRow("CANCELLED", "Games night");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                anyString(), any(SqlParameterSource.class))).thenReturn(eventRow);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> eventService().setRsvp(7, 42, new ActingMember(5, "Alice"),
+                        rsvpDto("GOING", 0)));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertEquals("Event is cancelled", ex.getReason());
         verify(namedParameterJdbcTemplate, never())
                 .update(anyString(), any(SqlParameterSource.class));
         verifyNoInteractions(groupHistoryService);

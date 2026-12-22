@@ -33,6 +33,12 @@ exception_handler.return_dev_info: false
 authenticate.set_last_login_date.is_enabled: false
 
 ##########################################################
+# Events Settings
+##########################################################
+# Cancelled events move to the board's archived section after this many days.
+app.events.archive-after-days: 7
+
+##########################################################
 # Database Settings
 ##########################################################
 app.datasource:

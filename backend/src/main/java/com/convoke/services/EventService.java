@@ -11,6 +11,7 @@ import com.convoke.models.events.SaveRsvpDTO;
 import com.convoke.models.events.VotingConfigDTO;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.ActingMember;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -53,14 +55,19 @@ public class EventService {
                    e.location, e.all_day, e.start_time, e.end_time,
                    e.voting_cutoff, e.resolution_mode, e.members_can_add_dates,
                    e.confirmed_date_id, e.confirmed_at, e.resolution_method,
-                   e.default_date_id, e.created_by, m.display_name, e.created_at
+                   e.default_date_id, e.created_by, m.display_name, e.created_at,
+                   e.cancelled_at, cm.display_name AS cancelled_by_name
             FROM events e
             JOIN members m ON m.id = e.created_by
+            LEFT JOIN members cm ON cm.id = e.cancelled_by_member_id
             """;
 
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final GroupHistoryService groupHistoryService;
     private final EventResolutionService eventResolutionService;
+
+    @Value("${app.events.archive-after-days:7}")
+    private int archiveAfterDays = 7;
 
     record ValidatedEvent(String title, String description, String location,
                           boolean allDay, LocalTime startTime, LocalTime endTime,
@@ -72,7 +79,7 @@ public class EventService {
     record ValidatedRsvp(String status, int guestCount) {
     }
 
-    private record EventVotingState(int id, String status, Instant votingCutoff,
+    private record EventVotingState(int id, String status, String title, Instant votingCutoff,
                                     boolean membersCanAddDates) {
     }
 
@@ -224,6 +231,9 @@ public class EventService {
         LocalDate date = validateCandidateDate(dto != null ? dto.getDate() : null);
         EventVotingState event = fetchEventVotingState(groupId, eventId, true);
 
+        if ("CANCELLED".equals(event.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is cancelled");
+        }
         if (!"PROPOSED".equals(event.status()) || event.votingCutoff() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Voting is not open for this event");
@@ -275,6 +285,9 @@ public class EventService {
         }
 
         EventVotingState event = fetchEventVotingState(groupId, eventId, true);
+        if ("CANCELLED".equals(event.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is cancelled");
+        }
         if (!"PROPOSED".equals(event.status()) || event.votingCutoff() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Voting is not open for this event");
@@ -370,7 +383,11 @@ public class EventService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found");
         }
         String eventTitle = eventRs.getString("title");
-        if (!"CONFIRMED".equals(eventRs.getString("status"))) {
+        String eventStatus = eventRs.getString("status");
+        if ("CANCELLED".equals(eventStatus)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is cancelled");
+        }
+        if (!"CONFIRMED".equals(eventStatus)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "RSVPs open once the date is confirmed");
         }
@@ -433,6 +450,9 @@ public class EventService {
         if (!eventRs.next()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found");
         }
+        if ("CANCELLED".equals(eventRs.getString("status"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is cancelled");
+        }
         if (!"PROPOSED".equals(eventRs.getString("status"))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is already confirmed");
         }
@@ -484,9 +504,37 @@ public class EventService {
         return findById(groupId, eventId);
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    public GetEventDTO cancel(int groupId, ActingMember actor, int eventId) {
+        EventVotingState event = fetchEventVotingState(groupId, eventId, true);
+        if ("CANCELLED".equals(event.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is already cancelled");
+        }
+
+        namedParameterJdbcTemplate.update("""
+                        UPDATE events
+                        SET status = 'CANCELLED',
+                            cancelled_at = now(),
+                            cancelled_by_member_id = :memberId,
+                            updated_at = now()
+                        WHERE id = :eventId
+                          AND group_id = :groupId
+                          AND status <> 'CANCELLED'
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId)
+                        .addValue("memberId", actor.memberId()));
+
+        groupHistoryService.record(
+                groupId, actor, GroupHistoryAction.EVENT_CANCELLED, event.title());
+
+        return findById(groupId, eventId);
+    }
+
     private EventVotingState fetchEventVotingState(int groupId, int eventId, boolean forUpdate) {
         String sql = """
-                SELECT e.id, e.status, e.voting_cutoff, e.members_can_add_dates
+                SELECT e.id, e.status, e.title, e.voting_cutoff, e.members_can_add_dates
                 FROM events e
                 WHERE e.id = :eventId
                   AND e.group_id = :groupId
@@ -502,6 +550,7 @@ public class EventService {
         return new EventVotingState(
                 rs.getInt("id"),
                 rs.getString("status"),
+                rs.getString("title"),
                 rs.getTimestamp("voting_cutoff") != null
                         ? rs.getTimestamp("voting_cutoff").toInstant() : null,
                 rs.getBoolean("members_can_add_dates"));
@@ -829,7 +878,8 @@ public class EventService {
         event.setId(rs.getInt("id"));
         event.setTitle(rs.getString("title"));
         event.setDescription(rs.getString("description"));
-        event.setStatus(rs.getString("status"));
+        String status = rs.getString("status");
+        event.setStatus(status);
         event.setLocation(rs.getString("location"));
         event.setAllDay(rs.getBoolean("all_day"));
         event.setStartTime(rs.getTime("start_time") != null
@@ -845,6 +895,12 @@ public class EventService {
             event.setConfirmedAt(rs.getTimestamp("confirmed_at").toInstant());
         }
         event.setResolutionMethod(rs.getString("resolution_method"));
+        Instant cancelledAt = rs.getTimestamp("cancelled_at") != null
+                ? rs.getTimestamp("cancelled_at").toInstant() : null;
+        event.setCancelledAt(cancelledAt);
+        event.setCancelledBy(rs.getString("cancelled_by_name"));
+        event.setArchived("CANCELLED".equals(status) && cancelledAt != null
+                && cancelledAt.isBefore(Instant.now().minus(Duration.ofDays(archiveAfterDays))));
         Integer defaultDateId = rs.getInt("default_date_id");
         event.setDefaultDateId(rs.wasNull() ? null : defaultDateId);
         if (rs.getTimestamp("voting_cutoff") != null) {

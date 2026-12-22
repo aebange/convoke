@@ -338,6 +338,40 @@ class EventResolutionLocalPostgresTest {
         assertThat(historyCount(group.groupId(), "EVENT_DATE_CONFIRMED")).isEqualTo(1);
     }
 
+    @Test
+    void cancelledEventIsNeverAutoResolved() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+        int eventId = createEvent(group, alice, List.of(first, second), null, null);
+        int firstDateId = dateId(eventId, first);
+
+        setCutoffPast(eventId);
+        namedParameterJdbcTemplate.update("""
+                        UPDATE events
+                        SET status = 'CANCELLED',
+                            cancelled_at = now()
+                        WHERE id = :eventId
+                        """,
+                new MapSqlParameterSource("eventId", eventId));
+
+        eventResolutionService.resolveExpired();
+
+        getEvent(group, eventId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(nullValue()))
+                .andExpect(jsonPath("$.confirmedAt").value(nullValue()))
+                .andExpect(jsonPath("$.resolutionMethod").value(nullValue()));
+        assertThat(historyCount(group.groupId(), "EVENT_DATE_CONFIRMED")).isZero();
+
+        putVote(group, alice, eventId, firstDateId, optionIdAtPosition(eventId, 0))
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Event is cancelled"));
+        assertThat(historyCount(group.groupId(), "EVENT_DATE_CONFIRMED")).isZero();
+    }
+
     private ResultActions getEvent(GroupFixture group, int eventId) throws Exception {
         return mockMvc.perform(get("/api/groups/{name}/events/{eventId}",
                         group.groupName(), eventId)

@@ -120,4 +120,17 @@ public class EventController {
                 principal.getId(), eventId, body != null ? body.getDateId() : null, actor);
         return ResponseEntity.ok(updated);
     }
+
+    @ResponseBody
+    @RequestMapping(value = "/api/groups/{name}/events/{eventId}/cancel",
+            method = RequestMethod.POST)
+    public ResponseEntity<GetEventDTO> cancel(
+            @PathVariable("name") String name,
+            @PathVariable("eventId") int eventId,
+            @ActingMemberParam ActingMember actor,
+            @AuthenticationPrincipal GroupPrincipal principal) {
+        eventService.assertGroupAccess(name, principal.getId());
+        GetEventDTO cancelled = eventService.cancel(principal.getId(), actor, eventId);
+        return ResponseEntity.ok(cancelled);
+    }
 }

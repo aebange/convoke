@@ -1549,6 +1549,192 @@ class EventsApiLocalPostgresTest {
         assertThat(historyCount(groupA.groupId(), "EVENT_RSVP_SET")).isZero();
     }
 
+    @Test
+    void nonProposerCancelsEventAndHistoryHasOneCancelledEntry() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\","
+                        + "\"resolutionMode\":\"MANUAL\"}}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        postCancel(group, bob, eventId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.cancelledAt").value(notNullValue()))
+                .andExpect(jsonPath("$.cancelledBy").value(bob.name()))
+                .andExpect(jsonPath("$.archived").value(false));
+
+        assertThat(historyCount(group.groupId(), "EVENT_CANCELLED")).isEqualTo(1);
+        mockMvc.perform(get("/api/groups/{name}/history", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action=='EVENT_CANCELLED')]", hasSize(1)))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_CANCELLED')].actorName",
+                        contains(bob.name())))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_CANCELLED')].details",
+                        contains("Games night")));
+
+        postCancel(group, bob, eventId)
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Event is already cancelled"));
+        assertThat(historyCount(group.groupId(), "EVENT_CANCELLED")).isEqualTo(1);
+    }
+
+    @Test
+    void cancellingConfirmedEventKeepsConfirmationFields() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+
+        MvcResult created = postEvent(group, alice,
+                "{\"title\":\"Games night\",\"dates\":[\"" + dateInDays(5) + "\"]}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        int confirmedDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.confirmedDateId");
+
+        postCancel(group, bob, eventId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(confirmedDateId))
+                .andExpect(jsonPath("$.resolutionMethod").value("SINGLE_DATE"))
+                .andExpect(jsonPath("$.cancelledBy").value(bob.name()));
+    }
+
+    @Test
+    void cancelledEventRejectsVoteAddDateConfirmAndRsvp() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + futureCutoff() + "\","
+                        + "\"resolutionMode\":\"MANUAL\"}}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        int firstDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[0].id");
+        int yesOption = optionId(eventId, "Yes");
+
+        postCancel(group, bob, eventId).andExpect(status().isOk());
+
+        putVote(group, bob, eventId, firstDateId, "{\"optionId\":" + yesOption + "}")
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Event is cancelled"));
+        postDate(group, bob, eventId, "{\"date\":\"" + dateInDays(7) + "\"}")
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Event is cancelled"));
+        postConfirm(group, alice, eventId, firstDateId)
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Event is cancelled"));
+        putRsvp(group, bob, eventId, "{\"status\":\"GOING\",\"guestCount\":1}")
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Event is cancelled"));
+
+        assertThat(voteRowsForDate(firstDateId)).isZero();
+        assertThat(dateCount(eventId)).isEqualTo(2);
+        assertThat(historyCount(group.groupId(), "EVENT_VOTE_CAST")).isZero();
+        assertThat(historyCount(group.groupId(), "EVENT_DATE_ADDED")).isZero();
+        assertThat(historyCount(group.groupId(), "EVENT_DATE_CONFIRMED")).isZero();
+        assertThat(historyCount(group.groupId(), "EVENT_RSVP_SET")).isZero();
+    }
+
+    @Test
+    void cancelIsScopedToGroupAndEventOwner() throws Exception {
+        GroupFixture groupA = createGroup("Alice");
+        GroupFixture groupB = createGroup("Bob");
+        Member alice = groupA.members().get(0);
+        Member bob = groupB.members().get(0);
+        String tokenA = tokenFor(groupA.groupId(), groupA.groupName());
+        String tokenB = tokenFor(groupB.groupId(), groupB.groupName());
+
+        int eventInA = createEvent(groupA, alice, "Event A");
+        int eventInB = createEvent(groupB, bob, "Event B");
+
+        mockMvc.perform(post("/api/groups/{name}/events/{eventId}/cancel",
+                        groupA.groupName(), eventInA)
+                        .header("Authorization", "Bearer " + tokenB)
+                        .header("X-Convoke-Member", String.valueOf(bob.id())))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Group not found"));
+
+        mockMvc.perform(post("/api/groups/{name}/events/{eventId}/cancel",
+                        groupA.groupName(), eventInB)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .header("X-Convoke-Member", String.valueOf(alice.id())))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Event not found"));
+
+        assertThat(historyCount(groupA.groupId(), "EVENT_CANCELLED")).isZero();
+        assertThat(historyCount(groupB.groupId(), "EVENT_CANCELLED")).isZero();
+    }
+
+    @Test
+    void archivedIsFalseForFreshCancelAndTrueAfterCancellationAges() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        int eventId = createEvent(group, alice, "Games night");
+        postCancel(group, bob, eventId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.archived").value(false));
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.archived").value(false));
+
+        namedParameterJdbcTemplate.update("""
+                        UPDATE events
+                        SET cancelled_at = now() - interval '8 days'
+                        WHERE id = :eventId
+                          AND group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", group.groupId()));
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.archived").value(true));
+
+        mockMvc.perform(get("/api/groups/{name}/events", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].id").value(eventId))
+                .andExpect(jsonPath("$[0].status").value("CANCELLED"))
+                .andExpect(jsonPath("$[0].archived").value(true));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions postCancel(GroupFixture group,
+                                                                          Member actor,
+                                                                          int eventId) throws Exception {
+        return mockMvc.perform(post("/api/groups/{name}/events/{eventId}/cancel",
+                        group.groupName(), eventId)
+                .header("Authorization", "Bearer " + tokenFor(group.groupId(), group.groupName()))
+                .header("X-Convoke-Member", String.valueOf(actor.id())));
+    }
+
     private org.springframework.test.web.servlet.ResultActions putRsvp(GroupFixture group,
                                                                       Member actor,
                                                                       int eventId,
