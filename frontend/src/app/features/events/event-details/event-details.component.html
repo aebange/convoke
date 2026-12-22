@@ -38,6 +38,45 @@
         </span>
       </div>
 
+      <div *ngIf="event.status === 'CANCELLED'" data-testid="event-details-cancelled-banner"
+           class="rounded-lg border border-gray-300 bg-gray-100 p-3 text-sm text-gray-700">
+        Cancelled<ng-container *ngIf="event.cancelledBy"> by <span class="font-semibold">{{ event.cancelledBy }}</span></ng-container><ng-container *ngIf="event.cancelledAt"> on {{ event.cancelledAt | date: 'medium' }}</ng-container>.
+      </div>
+
+      <div *ngIf="event.status !== 'CANCELLED'" class="flex flex-wrap gap-2">
+        <a *ngIf="groupId !== null" [routerLink]="['/page', groupId, 'events', event.id, 'edit']"
+           data-testid="event-details-edit"
+           class="rounded-lg bg-primary px-3 py-1 text-sm font-semibold text-white">
+          Edit
+        </a>
+        <button type="button" data-testid="event-details-cancel-event"
+                [disabled]="cancelInFlight" (click)="openCancelDialog()"
+                class="rounded-lg border border-gray-400 px-3 py-1 text-sm font-semibold text-gray-700 disabled:opacity-60">
+          Cancel event
+        </button>
+      </div>
+
+      <div *ngIf="cancelDialogOpen" data-testid="event-details-cancel-dialog"
+           class="flex flex-col gap-3 rounded-lg border border-gray-400 bg-gray-50 p-4 text-sm">
+        <p class="font-semibold">Cancel "{{ event.title }}"?</p>
+        <p>This event will be marked as cancelled. It cannot be edited or reopened.</p>
+        <p *ngIf="cancelError" data-testid="event-details-cancel-error" class="text-red-600">
+          {{ cancelError }}
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" data-testid="event-details-cancel-confirm"
+                  [disabled]="cancelInFlight" (click)="confirmCancel(event)"
+                  class="rounded-lg bg-primary px-3 py-1 text-sm font-semibold text-white disabled:opacity-60">
+            {{ cancelInFlight ? 'Cancelling...' : 'Cancel event' }}
+          </button>
+          <button type="button" data-testid="event-details-cancel-dismiss"
+                  [disabled]="cancelInFlight" (click)="dismissCancelDialog()"
+                  class="rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary disabled:opacity-60">
+            Keep event
+          </button>
+        </div>
+      </div>
+
       <p *ngIf="event.description" data-testid="event-details-description" class="whitespace-pre-line text-sm">
         {{ event.description }}
       </p>
@@ -84,7 +123,13 @@
           </div>
         </ng-container>
 
-        <ng-container *ngIf="event.status !== 'CONFIRMED'">
+        <ng-container *ngIf="event.status === 'CANCELLED'">
+          <div data-testid="event-details-scheduled-date" class="font-semibold">
+            {{ scheduledDateLabel(event) }}
+          </div>
+        </ng-container>
+
+        <ng-container *ngIf="event.status === 'PROPOSED'">
           <ul data-testid="event-details-candidate-dates" class="flex flex-col gap-3">
             <li *ngFor="let date of event.dates; trackBy: trackByDateId"
                 data-testid="event-details-candidate-date"
@@ -189,7 +234,7 @@
         </ng-container>
       </section>
 
-      <p *ngIf="event.status !== 'CONFIRMED'" data-testid="event-details-rsvp-locked"
+      <p *ngIf="event.status === 'PROPOSED'" data-testid="event-details-rsvp-locked"
          class="text-sm text-gray-500 border-t border-border-primary pt-3">
         RSVPs open once the date is locked.
       </p>
@@ -278,40 +323,42 @@
         </div>
       </section>
 
-      <section *ngIf="event.votingConfig as votingConfig" data-testid="event-details-voting"
-               class="flex flex-col gap-3 border-t border-border-primary pt-3 text-sm">
-        <h2 class="text-lg font-semibold">Voting</h2>
-        <dl class="flex flex-wrap gap-x-8 gap-y-2">
-          <div class="flex flex-col">
-            <dt class="text-gray-500">Voting cutoff</dt>
-            <dd data-testid="event-details-voting-cutoff" class="font-semibold">
-              {{ votingCutoffLabel(event) }}
-            </dd>
+      <ng-container *ngIf="event.status !== 'CANCELLED'">
+          <section *ngIf="event.votingConfig as votingConfig" data-testid="event-details-voting"
+                 class="flex flex-col gap-3 border-t border-border-primary pt-3 text-sm">
+          <h2 class="text-lg font-semibold">Voting</h2>
+          <dl class="flex flex-wrap gap-x-8 gap-y-2">
+            <div class="flex flex-col">
+              <dt class="text-gray-500">Voting cutoff</dt>
+              <dd data-testid="event-details-voting-cutoff" class="font-semibold">
+                {{ votingCutoffLabel(event) }}
+              </dd>
+            </div>
+            <div class="flex flex-col">
+              <dt class="text-gray-500">Resolution</dt>
+              <dd data-testid="event-details-voting-resolution" class="font-semibold">
+                {{ resolutionModeLabel(votingConfig.resolutionMode) }}
+              </dd>
+            </div>
+            <div class="flex flex-col">
+              <dt class="text-gray-500">Members can add dates</dt>
+              <dd data-testid="event-details-voting-members-can-add" class="font-semibold">
+                {{ votingConfig.membersCanAddDates ? 'Yes' : 'No' }}
+              </dd>
+            </div>
+          </dl>
+          <div class="flex flex-col gap-1">
+            <span class="text-gray-500">Response options</span>
+            <ul data-testid="event-details-voting-options" class="flex flex-wrap gap-2">
+              <li *ngFor="let option of votingConfig.responseOptions; let i = index"
+                  [attr.data-testid]="'event-details-voting-option-' + i"
+                  class="rounded-full bg-primary-50 px-3 py-1 text-xxs font-bold uppercase tracking-wider text-primary">
+                {{ option }}
+              </li>
+            </ul>
           </div>
-          <div class="flex flex-col">
-            <dt class="text-gray-500">Resolution</dt>
-            <dd data-testid="event-details-voting-resolution" class="font-semibold">
-              {{ resolutionModeLabel(votingConfig.resolutionMode) }}
-            </dd>
-          </div>
-          <div class="flex flex-col">
-            <dt class="text-gray-500">Members can add dates</dt>
-            <dd data-testid="event-details-voting-members-can-add" class="font-semibold">
-              {{ votingConfig.membersCanAddDates ? 'Yes' : 'No' }}
-            </dd>
-          </div>
-        </dl>
-        <div class="flex flex-col gap-1">
-          <span class="text-gray-500">Response options</span>
-          <ul data-testid="event-details-voting-options" class="flex flex-wrap gap-2">
-            <li *ngFor="let option of votingConfig.responseOptions; let i = index"
-                [attr.data-testid]="'event-details-voting-option-' + i"
-                class="rounded-full bg-primary-50 px-3 py-1 text-xxs font-bold uppercase tracking-wider text-primary">
-              {{ option }}
-            </li>
-          </ul>
-        </div>
-      </section>
+        </section>
+      </ng-container>
     </article>
   </ng-container>
 </div>

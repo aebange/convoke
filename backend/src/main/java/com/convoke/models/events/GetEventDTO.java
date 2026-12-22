@@ -22,6 +22,9 @@ public class GetEventDTO {
     private Integer confirmedDateId;
     private Instant confirmedAt;
     private String resolutionMethod;
+    private Instant cancelledAt;
+    private String cancelledBy;
+    private boolean archived;
     private List<GetEventDateDTO> dates;
     private List<GetEventRsvpDTO> rsvps;
 
@@ -72,6 +75,15 @@ public class GetEventDTO {
 
     public String getResolutionMethod() { return resolutionMethod; }
     public void setResolutionMethod(String resolutionMethod) { this.resolutionMethod = resolutionMethod; }
+
+    public Instant getCancelledAt() { return cancelledAt; }
+    public void setCancelledAt(Instant cancelledAt) { this.cancelledAt = cancelledAt; }
+
+    public String getCancelledBy() { return cancelledBy; }
+    public void setCancelledBy(String cancelledBy) { this.cancelledBy = cancelledBy; }
+
+    public boolean isArchived() { return archived; }
+    public void setArchived(boolean archived) { this.archived = archived; }
 
     public List<GetEventDateDTO> getDates() { return dates; }
     public void setDates(List<GetEventDateDTO> dates) { this.dates = dates; }

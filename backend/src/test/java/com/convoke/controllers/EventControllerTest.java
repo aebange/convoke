@@ -9,6 +9,7 @@ import com.convoke.models.events.GetEventDateDTO;
 import com.convoke.models.events.GetEventRsvpDTO;
 import com.convoke.models.events.SaveEventDTO;
 import com.convoke.models.events.SaveRsvpDTO;
+import com.convoke.models.events.UpdateEventDTO;
 import com.convoke.models.events.VotingConfigDTO;
 import com.convoke.models.members.ActingMember;
 import com.convoke.security.JwtService;
@@ -19,6 +20,7 @@ import com.convoke.services.EventService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
 import com.convoke.services.GroupSessionService;
+import com.convoke.services.VoteResetRequiredException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -313,6 +315,75 @@ class EventControllerTest {
 
 
     @Test
+    void updateReturnsOkAndUsesActingMember() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        GetEventDTO updated = event(42, "Games night 2");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.update(eq(7), eq(actor), eq(42), any(UpdateEventDTO.class)))
+                .thenReturn(updated);
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night 2\",\"description\":\"Bring snacks\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(42))
+                .andExpect(jsonPath("$.title").value("Games night 2"))
+                .andExpect(jsonPath("$.description").value("Bring snacks"));
+
+        verify(eventService).assertGroupAccess("MyGroup", 7);
+        verify(eventService).update(eq(7), eq(actor), eq(42),
+                argThat(dto -> "Games night 2".equals(dto.getTitle())
+                        && "Bring snacks".equals(dto.getDescription())));
+    }
+
+    @Test
+    void updateRequiresAuthentication() throws Exception {
+        mockMvc.perform(put("/api/groups/MyGroup/events/42")
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\"}"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(eventService);
+    }
+
+    @Test
+    void updateWithoutActingMemberHeaderReturnsBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Acting member is required")));
+
+        verifyNoInteractions(eventService);
+    }
+
+    @Test
+    void updateMapsVoteResetConflictToJsonBody() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.update(eq(7), eq(actor), eq(42), any(UpdateEventDTO.class)))
+                .thenThrow(new VoteResetRequiredException(3));
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.code").value("VOTE_RESET_REQUIRED"))
+                .andExpect(jsonPath("$.voteCount").value(3));
+    }
+
+    @Test
     void addDateReturnsCreatedAndUsesActingMember() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
         ActingMember actor = new ActingMember(5, "Alice");
@@ -464,6 +535,68 @@ class EventControllerTest {
 
         verify(eventService).assertGroupAccess("MyGroup", 7);
         verify(eventService).confirmDate(7, 42, 11, actor);
+    }
+
+    @Test
+    void cancelReturnsOkAndUsesActingMember() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        GetEventDTO cancelled = event(42, "Games night");
+        cancelled.setStatus("CANCELLED");
+        cancelled.setCancelledAt(Instant.parse("2026-12-14T10:15:30Z"));
+        cancelled.setCancelledBy("Alice");
+        cancelled.setArchived(false);
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.cancel(7, actor, 42)).thenReturn(cancelled);
+
+        mockMvc.perform(post("/api/groups/MyGroup/events/42/cancel")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.cancelledAt").value("2026-12-14T10:15:30Z"))
+                .andExpect(jsonPath("$.cancelledBy").value("Alice"))
+                .andExpect(jsonPath("$.archived").value(false));
+
+        verify(eventService).assertGroupAccess("MyGroup", 7);
+        verify(eventService).cancel(7, actor, 42);
+    }
+
+    @Test
+    void cancelRequiresAuthentication() throws Exception {
+        mockMvc.perform(post("/api/groups/MyGroup/events/42/cancel")
+                        .header("X-Convoke-Member", "5"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(eventService);
+    }
+
+    @Test
+    void cancelWithoutActingMemberHeaderReturnsBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(post("/api/groups/MyGroup/events/42/cancel")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Acting member is required")));
+
+        verifyNoInteractions(eventService);
+    }
+
+    @Test
+    void cancelMapsConflictTo409() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.cancel(7, actor, 42))
+                .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Event is already cancelled"));
+
+        mockMvc.perform(post("/api/groups/MyGroup/events/42/cancel")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5"))
+                .andExpect(status().isConflict())
+                .andExpect(content().string("Event is already cancelled"));
     }
 
     @Test

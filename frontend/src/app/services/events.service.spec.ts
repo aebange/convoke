@@ -7,7 +7,7 @@ import {AuthService, TOKEN_KEY} from './auth.service';
 import {MemberSessionService} from './member-session.service';
 import {AuthInterceptor} from '../interceptors/auth.interceptor';
 import {ActiveMember} from '../models/groups/group.models';
-import {EventSummary} from '../models/events/event.models';
+import {EventSummary, UpdateEventRequest} from '../models/events/event.models';
 import {environment} from '../../environments/environment';
 
 describe('EventsService', () => {
@@ -54,6 +54,9 @@ describe('EventsService', () => {
     confirmedDateId: null,
     confirmedAt: null,
     resolutionMethod: null,
+    cancelledAt: null,
+    cancelledBy: null,
+    archived: false,
     rsvps: []
   };
 
@@ -246,5 +249,81 @@ describe('EventsService', () => {
     request.flush(confirmed);
 
     expect(result).toEqual(confirmed);
+  });
+
+  it('updates an event with the request body and acknowledgement through the interceptor', () => {
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    memberSession.setActiveMember(zoe);
+    const request: UpdateEventRequest = {
+      title: 'Games night 2',
+      description: 'Bring snacks',
+      location: 'The Blue Door',
+      allDay: true,
+      votingConfig: {
+        votingCutoff: '2027-12-20T18:00:00Z',
+        responseOptions: ['In', 'Out'],
+        resolutionMode: 'MANUAL',
+        membersCanAddDates: false
+      },
+      acknowledgeVoteReset: true
+    };
+    let result: EventSummary | undefined;
+
+    service.update('MyGroup', event.id, request).subscribe(value => {
+      result = value;
+    });
+
+    const httpRequest = httpMock.expectOne(`${groupBase('MyGroup')}/events/12`);
+    expect(httpRequest.request.method).toBe('PUT');
+    expect(httpRequest.request.headers.get('X-Convoke-Member')).toBe(String(MEMBER_ID));
+    expect(httpRequest.request.body).toEqual(request);
+    httpRequest.flush(event);
+
+    expect(result).toEqual(event);
+  });
+
+  it('updates details without an acknowledgement when none was requested', () => {
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    memberSession.setActiveMember(zoe);
+    const request: UpdateEventRequest = {
+      title: 'Games night 2',
+      description: null,
+      location: null,
+      allDay: true,
+      startTime: null,
+      endTime: null
+    };
+
+    service.update('My Group', event.id, request).subscribe();
+
+    const httpRequest = httpMock.expectOne(`${groupBase('My Group')}/events/12`);
+    expect(httpRequest.request.method).toBe('PUT');
+    expect(httpRequest.request.body).toEqual(request);
+    expect(httpRequest.request.body.acknowledgeVoteReset).toBeUndefined();
+    httpRequest.flush(event);
+  });
+
+  it('cancels an event with the acting member through the interceptor', () => {
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    memberSession.setActiveMember(zoe);
+    const cancelled: EventSummary = {
+      ...event,
+      status: 'CANCELLED',
+      cancelledAt: '2026-12-14T10:15:00Z',
+      cancelledBy: 'Zoe',
+      archived: false
+    };
+    let result: EventSummary | undefined;
+
+    service.cancel('MyGroup', event.id).subscribe(value => {
+      result = value;
+    });
+
+    const request = httpMock.expectOne(`${groupBase('MyGroup')}/events/12/cancel`);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('X-Convoke-Member')).toBe(String(MEMBER_ID));
+    request.flush(cancelled);
+
+    expect(result).toEqual(cancelled);
   });
 });

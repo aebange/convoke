@@ -128,6 +128,46 @@ describe('HistoryComponent', () => {
     expect(renderedEntries()[1].textContent).toContain('2026-12-20');
   });
 
+  it('renders Event updated and votes reset entries with the editor name', () => {
+    configure(of([
+      entry({id: 6, actorName: 'Bob', action: 'EVENT_VOTES_RESET', details: '3 votes'}),
+      entry({
+        id: 5,
+        actorName: 'Bob',
+        action: 'EVENT_UPDATED',
+        details: 'title "Games night" -> "Games night 2"'
+      })
+    ]));
+
+    const actionElements: HTMLElement[] = Array.from(
+      fixture.nativeElement.querySelectorAll('[data-testid="history-action"]') as NodeListOf<HTMLElement>
+    );
+    expect(actionElements.map(element => element.textContent?.trim()))
+      .toEqual(['Event votes reset', 'Event updated']);
+    const rendered = renderedEntries();
+    expect(rendered[0].textContent).toContain('Bob');
+    expect(rendered[0].textContent).toContain('3 votes');
+    expect(rendered[1].textContent).toContain('Bob');
+    expect(rendered[1].textContent).toContain('Games night');
+  });
+
+  it('renders a cancelled event entry with the actor name', () => {
+    configure(of([
+      entry({
+        id: 4,
+        actorName: 'Bob',
+        action: 'EVENT_CANCELLED',
+        details: 'Games night'
+      })
+    ]));
+
+    const rendered = renderedEntries();
+    expect(rendered.length).toBe(1);
+    expect(byTestId('history-actor')?.textContent).toContain('Bob');
+    expect(byTestId('history-action')?.textContent?.trim()).toBe('Event cancelled');
+    expect(byTestId('history-details')?.textContent).toContain('Games night');
+  });
+
   it('shows a friendly label and details for an RSVP history entry', () => {
     configure(of([
       entry({

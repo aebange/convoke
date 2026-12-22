@@ -1,4 +1,4 @@
-export type EventStatus = 'PROPOSED' | 'CONFIRMED';
+export type EventStatus = 'PROPOSED' | 'CONFIRMED' | 'CANCELLED';
 
 export type ResolutionMode = 'AUTOMATIC' | 'MANUAL';
 
@@ -52,6 +52,9 @@ export interface EventSummary {
   confirmedDateId: number | null;
   confirmedAt: string | null;
   resolutionMethod: ResolutionMethod | null;
+  cancelledAt: string | null;
+  cancelledBy: string | null;
+  archived: boolean;
   rsvps: EventRsvp[];
 }
 
@@ -65,6 +68,17 @@ export interface CreateEventRequest {
   dates?: string[];
   defaultDate?: string | null;
   votingConfig?: VotingConfig;
+}
+
+export interface UpdateEventRequest {
+  title: string;
+  description?: string | null;
+  location?: string | null;
+  allDay?: boolean;
+  startTime?: string | null;
+  endTime?: string | null;
+  votingConfig?: VotingConfig;
+  acknowledgeVoteReset?: boolean;
 }
 
 export interface AddEventDateRequest {

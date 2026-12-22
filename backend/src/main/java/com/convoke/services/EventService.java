@@ -8,9 +8,11 @@ import com.convoke.models.events.GetEventDateVoteDTO;
 import com.convoke.models.events.GetEventRsvpDTO;
 import com.convoke.models.events.SaveEventDTO;
 import com.convoke.models.events.SaveRsvpDTO;
+import com.convoke.models.events.UpdateEventDTO;
 import com.convoke.models.events.VotingConfigDTO;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.ActingMember;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -20,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -32,6 +35,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 @Service
@@ -53,14 +57,19 @@ public class EventService {
                    e.location, e.all_day, e.start_time, e.end_time,
                    e.voting_cutoff, e.resolution_mode, e.members_can_add_dates,
                    e.confirmed_date_id, e.confirmed_at, e.resolution_method,
-                   e.default_date_id, e.created_by, m.display_name, e.created_at
+                   e.default_date_id, e.created_by, m.display_name, e.created_at,
+                   e.cancelled_at, cm.display_name AS cancelled_by_name
             FROM events e
             JOIN members m ON m.id = e.created_by
+            LEFT JOIN members cm ON cm.id = e.cancelled_by_member_id
             """;
 
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final GroupHistoryService groupHistoryService;
     private final EventResolutionService eventResolutionService;
+
+    @Value("${app.events.archive-after-days:7}")
+    private int archiveAfterDays = 7;
 
     record ValidatedEvent(String title, String description, String location,
                           boolean allDay, LocalTime startTime, LocalTime endTime,
@@ -69,10 +78,30 @@ public class EventService {
                           List<LocalDate> dates, LocalDate defaultDate) {
     }
 
+    record ValidatedEventDetails(String title, String description, String location,
+                                 boolean allDay, LocalTime startTime, LocalTime endTime) {
+    }
+
+    record ValidatedVotingConfig(Instant votingCutoff, List<String> responseOptions,
+                                 String resolutionMode, boolean membersCanAddDates) {
+    }
+
+    record EventFields(String title, String description, String location,
+                       boolean allDay, LocalTime startTime, LocalTime endTime,
+                       Instant votingCutoff, String resolutionMode,
+                       boolean membersCanAddDates, List<String> responseOptions) {
+    }
+
     record ValidatedRsvp(String status, int guestCount) {
     }
 
-    private record EventVotingState(int id, String status, Instant votingCutoff,
+    private record LockedEventUpdate(int id, String status, String title, String description,
+                                     String location, boolean allDay, LocalTime startTime,
+                                     LocalTime endTime, Instant votingCutoff,
+                                     String resolutionMode, boolean membersCanAddDates) {
+    }
+
+    private record EventVotingState(int id, String status, String title, Instant votingCutoff,
                                     boolean membersCanAddDates) {
     }
 
@@ -224,6 +253,9 @@ public class EventService {
         LocalDate date = validateCandidateDate(dto != null ? dto.getDate() : null);
         EventVotingState event = fetchEventVotingState(groupId, eventId, true);
 
+        if ("CANCELLED".equals(event.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is cancelled");
+        }
         if (!"PROPOSED".equals(event.status()) || event.votingCutoff() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Voting is not open for this event");
@@ -275,6 +307,9 @@ public class EventService {
         }
 
         EventVotingState event = fetchEventVotingState(groupId, eventId, true);
+        if ("CANCELLED".equals(event.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is cancelled");
+        }
         if (!"PROPOSED".equals(event.status()) || event.votingCutoff() == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Voting is not open for this event");
@@ -370,7 +405,11 @@ public class EventService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found");
         }
         String eventTitle = eventRs.getString("title");
-        if (!"CONFIRMED".equals(eventRs.getString("status"))) {
+        String eventStatus = eventRs.getString("status");
+        if ("CANCELLED".equals(eventStatus)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is cancelled");
+        }
+        if (!"CONFIRMED".equals(eventStatus)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "RSVPs open once the date is confirmed");
         }
@@ -433,6 +472,9 @@ public class EventService {
         if (!eventRs.next()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found");
         }
+        if ("CANCELLED".equals(eventRs.getString("status"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is cancelled");
+        }
         if (!"PROPOSED".equals(eventRs.getString("status"))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is already confirmed");
         }
@@ -484,9 +526,237 @@ public class EventService {
         return findById(groupId, eventId);
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    public GetEventDTO update(int groupId, ActingMember actor, int eventId, UpdateEventDTO dto) {
+        if (dto == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Event details are required");
+        }
+
+        LockedEventUpdate locked = lockEventForUpdate(groupId, eventId);
+        if ("CANCELLED".equals(locked.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is cancelled");
+        }
+
+        ValidatedEventDetails details = validateDetails(dto.getTitle(), dto.getDescription(),
+                dto.getLocation(), dto.getAllDay(), dto.getStartTime(), dto.getEndTime());
+
+        boolean confirmed = "CONFIRMED".equals(locked.status());
+        ValidatedVotingConfig config;
+        List<String> oldOptions;
+        if (confirmed) {
+            if (dto.getVotingConfig() != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Voting settings are read-only for a confirmed event");
+            }
+            config = new ValidatedVotingConfig(locked.votingCutoff(), List.of(),
+                    locked.resolutionMode(), locked.membersCanAddDates());
+            oldOptions = List.of();
+        } else {
+            if (dto.getVotingConfig() == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "A proposed event requires voting settings");
+            }
+            config = validateVotingConfig(dto.getVotingConfig(), locked.votingCutoff());
+            oldOptions = new ArrayList<>();
+            for (VoteOption option : loadVoteOptions(eventId)) {
+                oldOptions.add(option.label());
+            }
+        }
+
+        EventFields before = new EventFields(locked.title(), locked.description(),
+                locked.location(), locked.allDay(), locked.startTime(), locked.endTime(),
+                locked.votingCutoff(), locked.resolutionMode(), locked.membersCanAddDates(),
+                oldOptions);
+        EventFields after = confirmed
+                ? new EventFields(details.title(), details.description(), details.location(),
+                        details.allDay(), details.startTime(), details.endTime(),
+                        locked.votingCutoff(), locked.resolutionMode(),
+                        locked.membersCanAddDates(), oldOptions)
+                : new EventFields(details.title(), details.description(), details.location(),
+                        details.allDay(), details.startTime(), details.endTime(),
+                        config.votingCutoff(), config.resolutionMode(),
+                        config.membersCanAddDates(), config.responseOptions());
+
+        String changes = describeChanges(before, after);
+        if (changes.isEmpty()) {
+            return findById(groupId, eventId);
+        }
+
+        boolean optionsChanged = !Objects.equals(before.responseOptions(), after.responseOptions());
+        int voteCount = 0;
+        if (optionsChanged) {
+            voteCount = countVotes(eventId);
+            if (voteCount > 0 && !dto.isAcknowledgeVoteReset()) {
+                throw new VoteResetRequiredException(voteCount);
+            }
+        }
+
+        namedParameterJdbcTemplate.update("""
+                        UPDATE events
+                        SET title = :title,
+                            description = :description,
+                            location = :location,
+                            all_day = :allDay,
+                            start_time = :startTime,
+                            end_time = :endTime,
+                            voting_cutoff = :votingCutoff,
+                            resolution_mode = :resolutionMode,
+                            members_can_add_dates = :membersCanAddDates,
+                            updated_at = now()
+                        WHERE id = :eventId
+                          AND group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId)
+                        .addValue("title", after.title())
+                        .addValue("description", after.description())
+                        .addValue("location", after.location())
+                        .addValue("allDay", after.allDay())
+                        .addValue("startTime", after.startTime())
+                        .addValue("endTime", after.endTime())
+                        .addValue("votingCutoff", after.votingCutoff() != null
+                                ? OffsetDateTime.ofInstant(after.votingCutoff(), ZoneOffset.UTC) : null)
+                        .addValue("resolutionMode", after.resolutionMode())
+                        .addValue("membersCanAddDates", after.membersCanAddDates()));
+
+        if (optionsChanged) {
+            if (voteCount > 0) {
+                namedParameterJdbcTemplate.update("""
+                                DELETE FROM event_date_votes
+                                WHERE event_date_id IN (
+                                    SELECT d.id
+                                    FROM event_dates d
+                                    WHERE d.event_id = :eventId
+                                )
+                                """,
+                        new MapSqlParameterSource("eventId", eventId));
+            }
+            namedParameterJdbcTemplate.update(
+                    "DELETE FROM event_vote_options WHERE event_id = :eventId",
+                    new MapSqlParameterSource("eventId", eventId));
+            insertVoteOptions(eventId, after.responseOptions());
+        }
+
+        groupHistoryService.record(groupId, actor, GroupHistoryAction.EVENT_UPDATED, changes);
+        if (optionsChanged && voteCount > 0) {
+            groupHistoryService.record(groupId, actor, GroupHistoryAction.EVENT_VOTES_RESET,
+                    voteCount + (voteCount == 1 ? " vote" : " votes"));
+        }
+
+        if (!confirmed) {
+            eventResolutionService.resolveEarlyEnd(groupId, eventId, actor);
+        }
+
+        return findById(groupId, eventId);
+    }
+
+    private LockedEventUpdate lockEventForUpdate(int groupId, int eventId) {
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT e.id, e.status, e.title, e.description, e.location,
+                               e.all_day, e.start_time, e.end_time, e.voting_cutoff,
+                               e.resolution_mode, e.members_can_add_dates
+                        FROM events e
+                        WHERE e.id = :eventId
+                          AND e.group_id = :groupId
+                        FOR UPDATE
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId));
+        if (!rs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found");
+        }
+        Instant cutoff = rs.getTimestamp("voting_cutoff") != null
+                ? rs.getTimestamp("voting_cutoff").toInstant() : null;
+        return new LockedEventUpdate(
+                rs.getInt("id"),
+                rs.getString("status"),
+                rs.getString("title"),
+                rs.getString("description"),
+                rs.getString("location"),
+                rs.getBoolean("all_day"),
+                rs.getTime("start_time") != null ? rs.getTime("start_time").toLocalTime() : null,
+                rs.getTime("end_time") != null ? rs.getTime("end_time").toLocalTime() : null,
+                cutoff,
+                rs.getString("resolution_mode"),
+                rs.getBoolean("members_can_add_dates"));
+    }
+
+    private int countVotes(int eventId) {
+        Integer count = namedParameterJdbcTemplate.queryForObject("""
+                        SELECT count(*)
+                        FROM event_date_votes v
+                        JOIN event_dates d ON d.id = v.event_date_id
+                        WHERE d.event_id = :eventId
+                        """,
+                new MapSqlParameterSource("eventId", eventId),
+                Integer.class);
+        return count != null ? count : 0;
+    }
+
+    static String describeChanges(EventFields before, EventFields after) {
+        List<String> changes = new ArrayList<>();
+        if (!Objects.equals(before.title(), after.title())) {
+            changes.add("title \"" + before.title() + "\" -> \"" + after.title() + "\"");
+        }
+        if (!Objects.equals(before.description(), after.description())) {
+            changes.add("description");
+        }
+        if (!Objects.equals(before.location(), after.location())) {
+            changes.add("location");
+        }
+        if (before.allDay() != after.allDay()
+                || !Objects.equals(before.startTime(), after.startTime())
+                || !Objects.equals(before.endTime(), after.endTime())) {
+            changes.add("time");
+        }
+        if (!Objects.equals(before.votingCutoff(), after.votingCutoff())) {
+            changes.add("voting cutoff");
+        }
+        if (!Objects.equals(before.responseOptions(), after.responseOptions())) {
+            changes.add("response options");
+        }
+        if (!Objects.equals(before.resolutionMode(), after.resolutionMode())) {
+            changes.add("resolution mode");
+        }
+        if (before.membersCanAddDates() != after.membersCanAddDates()) {
+            changes.add("members can add dates");
+        }
+        return String.join("; ", changes);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public GetEventDTO cancel(int groupId, ActingMember actor, int eventId) {
+        EventVotingState event = fetchEventVotingState(groupId, eventId, true);
+        if ("CANCELLED".equals(event.status())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Event is already cancelled");
+        }
+
+        namedParameterJdbcTemplate.update("""
+                        UPDATE events
+                        SET status = 'CANCELLED',
+                            cancelled_at = now(),
+                            cancelled_by_member_id = :memberId,
+                            updated_at = now()
+                        WHERE id = :eventId
+                          AND group_id = :groupId
+                          AND status <> 'CANCELLED'
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", groupId)
+                        .addValue("memberId", actor.memberId()));
+
+        groupHistoryService.record(
+                groupId, actor, GroupHistoryAction.EVENT_CANCELLED, event.title());
+
+        return findById(groupId, eventId);
+    }
+
     private EventVotingState fetchEventVotingState(int groupId, int eventId, boolean forUpdate) {
         String sql = """
-                SELECT e.id, e.status, e.voting_cutoff, e.members_can_add_dates
+                SELECT e.id, e.status, e.title, e.voting_cutoff, e.members_can_add_dates
                 FROM events e
                 WHERE e.id = :eventId
                   AND e.group_id = :groupId
@@ -502,6 +772,7 @@ public class EventService {
         return new EventVotingState(
                 rs.getInt("id"),
                 rs.getString("status"),
+                rs.getString("title"),
                 rs.getTimestamp("voting_cutoff") != null
                         ? rs.getTimestamp("voting_cutoff").toInstant() : null,
                 rs.getBoolean("members_can_add_dates"));
@@ -829,7 +1100,8 @@ public class EventService {
         event.setId(rs.getInt("id"));
         event.setTitle(rs.getString("title"));
         event.setDescription(rs.getString("description"));
-        event.setStatus(rs.getString("status"));
+        String status = rs.getString("status");
+        event.setStatus(status);
         event.setLocation(rs.getString("location"));
         event.setAllDay(rs.getBoolean("all_day"));
         event.setStartTime(rs.getTime("start_time") != null
@@ -845,6 +1117,12 @@ public class EventService {
             event.setConfirmedAt(rs.getTimestamp("confirmed_at").toInstant());
         }
         event.setResolutionMethod(rs.getString("resolution_method"));
+        Instant cancelledAt = rs.getTimestamp("cancelled_at") != null
+                ? rs.getTimestamp("cancelled_at").toInstant() : null;
+        event.setCancelledAt(cancelledAt);
+        event.setCancelledBy(rs.getString("cancelled_by_name"));
+        event.setArchived("CANCELLED".equals(status) && cancelledAt != null
+                && cancelledAt.isBefore(Instant.now().minus(Duration.ofDays(archiveAfterDays))));
         Integer defaultDateId = rs.getInt("default_date_id");
         event.setDefaultDateId(rs.wasNull() ? null : defaultDateId);
         if (rs.getTimestamp("voting_cutoff") != null) {
@@ -862,64 +1140,16 @@ public class EventService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Event details are required");
         }
 
-        String title = dto.getTitle() != null ? dto.getTitle().trim() : "";
-        if (title.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A title is required");
-        }
-        if (title.length() > MAX_TITLE_LENGTH) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "The title must be " + MAX_TITLE_LENGTH + " characters or fewer");
-        }
-
-        String description = dto.getDescription() != null ? dto.getDescription().trim() : "";
-        if (description.isEmpty()) {
-            description = null;
-        }
-        if (description != null && description.length() > MAX_DESCRIPTION_LENGTH) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "The description must be " + MAX_DESCRIPTION_LENGTH + " characters or fewer");
-        }
-
-        String location = dto.getLocation() != null ? dto.getLocation().trim() : "";
-        if (location.isEmpty()) {
-            location = null;
-        }
-        if (location != null && location.length() > MAX_LOCATION_LENGTH) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "The location must be " + MAX_LOCATION_LENGTH + " characters or fewer");
-        }
+        ValidatedEventDetails details = validateDetails(dto.getTitle(), dto.getDescription(),
+                dto.getLocation(), dto.getAllDay(), dto.getStartTime(), dto.getEndTime());
 
         List<LocalDate> dates = validateDates(dto.getDates());
         LocalDate defaultDate = validateDefaultDate(dto.getDefaultDate(), dates);
 
-        boolean allDay = dto.getAllDay() == null || dto.getAllDay();
-        LocalTime startTime = dto.getStartTime();
-        LocalTime endTime = dto.getEndTime();
-
-        if (allDay) {
-            if (startTime != null || endTime != null) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "An all-day event cannot have a start or end time");
-            }
-        } else {
-            if (startTime == null) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "A start time is required unless the event is all day");
-            }
-            if (endTime != null && !endTime.isAfter(startTime)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "The end time must be after the start time");
-            }
-            if (dates.isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "A start time requires at least one candidate date");
-            }
+        if (!details.allDay() && dates.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "A start time requires at least one candidate date");
         }
-
-        Instant votingCutoff = null;
-        List<String> responseOptions = List.of();
-        String resolutionMode = "AUTOMATIC";
-        boolean membersCanAddDates = true;
 
         VotingConfigDTO votingConfig = dto.getVotingConfig();
         if (votingConfig != null && dates.size() < 2) {
@@ -930,35 +1160,100 @@ public class EventService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "More than one candidate date requires voting settings");
         }
-        if (votingConfig != null) {
-            votingCutoff = votingConfig.getVotingCutoff();
-            if (votingCutoff == null) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A voting cutoff is required");
-            }
-            if (!votingCutoff.isAfter(Instant.now())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "The voting cutoff must be in the future");
-            }
-            responseOptions = validateResponseOptions(votingConfig.getResponseOptions());
 
-            String requestedMode = votingConfig.getResolutionMode();
-            if (requestedMode == null) {
-                resolutionMode = "AUTOMATIC";
-            } else if ("AUTOMATIC".equals(requestedMode) || "MANUAL".equals(requestedMode)) {
-                resolutionMode = requestedMode;
-            } else {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "The resolution mode must be AUTOMATIC or MANUAL");
-            }
+        ValidatedVotingConfig config = validateVotingConfig(votingConfig, null);
 
-            if (votingConfig.getMembersCanAddDates() != null) {
-                membersCanAddDates = votingConfig.getMembersCanAddDates();
+        return new ValidatedEvent(details.title(), details.description(), details.location(),
+                details.allDay(), details.startTime(), details.endTime(),
+                config.votingCutoff(), config.responseOptions(), config.resolutionMode(),
+                config.membersCanAddDates(), dates, defaultDate);
+    }
+
+    ValidatedEventDetails validateDetails(String requestedTitle, String requestedDescription,
+                                          String requestedLocation, Boolean requestedAllDay,
+                                          LocalTime requestedStartTime,
+                                          LocalTime requestedEndTime) {
+        String title = requestedTitle != null ? requestedTitle.trim() : "";
+        if (title.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A title is required");
+        }
+        if (title.length() > MAX_TITLE_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The title must be " + MAX_TITLE_LENGTH + " characters or fewer");
+        }
+
+        String description = requestedDescription != null ? requestedDescription.trim() : "";
+        if (description.isEmpty()) {
+            description = null;
+        }
+        if (description != null && description.length() > MAX_DESCRIPTION_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The description must be " + MAX_DESCRIPTION_LENGTH + " characters or fewer");
+        }
+
+        String location = requestedLocation != null ? requestedLocation.trim() : "";
+        if (location.isEmpty()) {
+            location = null;
+        }
+        if (location != null && location.length() > MAX_LOCATION_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The location must be " + MAX_LOCATION_LENGTH + " characters or fewer");
+        }
+
+        boolean allDay = requestedAllDay == null || requestedAllDay;
+        if (allDay) {
+            if (requestedStartTime != null || requestedEndTime != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "An all-day event cannot have a start or end time");
+            }
+        } else {
+            if (requestedStartTime == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "A start time is required unless the event is all day");
+            }
+            if (requestedEndTime != null && !requestedEndTime.isAfter(requestedStartTime)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "The end time must be after the start time");
             }
         }
 
-        return new ValidatedEvent(title, description, location, allDay, startTime, endTime,
-                votingCutoff, responseOptions, resolutionMode, membersCanAddDates,
-                dates, defaultDate);
+        return new ValidatedEventDetails(title, description, location, allDay,
+                allDay ? null : requestedStartTime, allDay ? null : requestedEndTime);
+    }
+
+    ValidatedVotingConfig validateVotingConfig(VotingConfigDTO votingConfig,
+                                                Instant unchangedCutoff) {
+        if (votingConfig == null) {
+            return new ValidatedVotingConfig(null, List.of(), "AUTOMATIC", true);
+        }
+        Instant votingCutoff = votingConfig.getVotingCutoff();
+        if (votingCutoff == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A voting cutoff is required");
+        }
+        boolean cutoffUnchanged = unchangedCutoff != null && unchangedCutoff.equals(votingCutoff);
+        if (!cutoffUnchanged && !votingCutoff.isAfter(Instant.now())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The voting cutoff must be in the future");
+        }
+        List<String> responseOptions = validateResponseOptions(votingConfig.getResponseOptions());
+
+        String requestedMode = votingConfig.getResolutionMode();
+        String resolutionMode;
+        if (requestedMode == null) {
+            resolutionMode = "AUTOMATIC";
+        } else if ("AUTOMATIC".equals(requestedMode) || "MANUAL".equals(requestedMode)) {
+            resolutionMode = requestedMode;
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The resolution mode must be AUTOMATIC or MANUAL");
+        }
+
+        boolean membersCanAddDates = true;
+        if (votingConfig.getMembersCanAddDates() != null) {
+            membersCanAddDates = votingConfig.getMembersCanAddDates();
+        }
+        return new ValidatedVotingConfig(votingCutoff, responseOptions, resolutionMode,
+                membersCanAddDates);
     }
 
     private List<LocalDate> validateDates(List<LocalDate> requestedDates) {
