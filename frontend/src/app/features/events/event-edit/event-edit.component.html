@@ -158,7 +158,14 @@
                      class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
             </label>
           </div>
-          <span class="text-xs text-gray-500">Leave the time blank to close voting at the end of the selected day.</span>
+          <span class="text-xs text-gray-500">
+            Leave the time blank to close voting at the end of the selected day.
+            Times are in {{ memberZone$ | async }}.
+          </span>
+          <span *ngIf="cutoffAbsoluteLabel() as cutoffAbsolute"
+                data-testid="event-edit-voting-cutoff-absolute" class="text-xs text-gray-500">
+            Voting closes {{ cutoffAbsolute }}
+          </span>
           <span *ngIf="cutoffErrorMessage() as cutoffError"
                 data-testid="event-edit-voting-cutoff-error" class="text-sm text-red-600">
             {{ cutoffError }}

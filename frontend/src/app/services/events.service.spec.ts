@@ -45,6 +45,7 @@ describe('EventsService', () => {
     allDay: false,
     startTime: '19:30:00',
     endTime: '22:00:00',
+    timeZone: 'UTC',
     createdById: MEMBER_ID,
     createdByName: 'Zoe',
     createdAt: '2026-12-13T18:30:00',

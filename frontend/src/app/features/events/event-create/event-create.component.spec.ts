@@ -11,6 +11,9 @@ import {InfoTooltipComponent} from '../info-tooltip/info-tooltip.component';
 import {EventsService} from '../../../services/events.service';
 import {AvailabilityService} from '../../../services/availability.service';
 import {AuthService} from '../../../services/auth.service';
+import {MemberSessionService} from '../../../services/member-session.service';
+import {browserTimeZone} from '../../../utilities/timezones';
+import {dateValueInZone, timeValueInZone} from '../../../utilities/event-time';
 import {AvailabilitySummary} from '../../../models/availability/availability.models';
 import {CreateEventRequest, EventSummary} from '../../../models/events/event.models';
 
@@ -29,6 +32,7 @@ describe('EventCreateComponent', () => {
     allDay: true,
     startTime: null,
     endTime: null,
+    timeZone: 'UTC',
     createdById: 5,
     createdByName: 'Alice',
     createdAt: '2026-12-13T18:30:00',
@@ -57,7 +61,7 @@ describe('EventCreateComponent', () => {
     return {from: '', to: '', members: []};
   }
 
-  function configure(): void {
+  function configure(memberZone: string = browserTimeZone()): void {
     eventsService = jasmine.createSpyObj<EventsService>('EventsService', ['create']);
     availabilityService = jasmine.createSpyObj<AvailabilityService>('AvailabilityService', ['summary']);
     availabilityService.summary.and.returnValue(of(emptySummary()));
@@ -71,6 +75,13 @@ describe('EventCreateComponent', () => {
         {
           provide: AuthService,
           useValue: {claims: () => ({groupName: 'MyGroup', groupId: 7})} as unknown as AuthService
+        },
+        {
+          provide: MemberSessionService,
+          useValue: {
+            activeMember$: of({id: 5, groupId: 7, displayName: 'Alice', timeZone: memberZone}),
+            currentMember: () => ({id: 5, groupId: 7, displayName: 'Alice', timeZone: memberZone})
+          }
         }
       ]
     });
@@ -961,5 +972,46 @@ describe('EventCreateComponent', () => {
     fixture.detectChanges();
 
     expect(button.disabled).toBeFalse();
+  });
+
+  it('interprets the voting cutoff in the member timezone', () => {
+    configure('Asia/Tokyo');
+    eventsService.create.and.returnValue(of(event({id: 42})));
+    const cutoffDate = dateInDays(3);
+
+    typeInto('event-create-title', 'Games night');
+    pickDates(dateInDays(5), dateInDays(6));
+    typeInto('event-create-voting-cutoff', cutoffDate);
+    typeInto('event-create-voting-cutoff-time', '18:00');
+    submit();
+
+    const request = eventsService.create.calls.mostRecent().args[1] as CreateEventRequest;
+    expect(request.votingConfig?.votingCutoff)
+      .toBe(new Date(`${cutoffDate}T18:00:00+09:00`).toISOString());
+  });
+
+  it('validates the voting cutoff against the member timezone', () => {
+    configure('Asia/Tokyo');
+    eventsService.create.and.returnValue(of(event({id: 42})));
+
+    typeInto('event-create-title', 'Games night');
+    pickDates(dateInDays(5), dateInDays(6));
+    const past = new Date(Date.now() - 30 * 60 * 1000);
+    typeInto('event-create-voting-cutoff', dateValueInZone(past, 'Asia/Tokyo'));
+    typeInto('event-create-voting-cutoff-time', timeValueInZone(past, 'Asia/Tokyo'));
+    submit();
+
+    expect(eventsService.create).not.toHaveBeenCalled();
+    expect(byTestId('event-create-voting-cutoff-error')?.textContent)
+      .toContain('The voting cutoff must be in the future');
+
+    const upcoming = new Date(Date.now() + 30 * 60 * 1000);
+    typeInto('event-create-voting-cutoff', dateValueInZone(upcoming, 'Asia/Tokyo'));
+    typeInto('event-create-voting-cutoff-time', timeValueInZone(upcoming, 'Asia/Tokyo'));
+    submit();
+
+    expect(eventsService.create).toHaveBeenCalledTimes(1);
+    const request = eventsService.create.calls.mostRecent().args[1] as CreateEventRequest;
+    expect(new Date(request.votingConfig?.votingCutoff ?? '').getTime()).toBeGreaterThan(Date.now());
   });
 });

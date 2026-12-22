@@ -10,6 +10,9 @@ import {EventEditComponent} from './event-edit.component';
 import {InfoTooltipComponent} from '../info-tooltip/info-tooltip.component';
 import {EventsService} from '../../../services/events.service';
 import {AuthService} from '../../../services/auth.service';
+import {MemberSessionService} from '../../../services/member-session.service';
+import {browserTimeZone} from '../../../utilities/timezones';
+import {dateValueInZone, timeValueInZone} from '../../../utilities/event-time';
 import {EventSummary, UpdateEventRequest, VotingConfig} from '../../../models/events/event.models';
 
 @Component({template: ''})
@@ -28,6 +31,7 @@ describe('EventEditComponent', () => {
     allDay: true,
     startTime: null,
     endTime: null,
+    timeZone: 'UTC',
     createdById: 5,
     createdByName: 'Alice',
     createdAt: '2026-12-13T18:30:00',
@@ -82,7 +86,8 @@ describe('EventEditComponent', () => {
     };
   }
 
-  function render(result: Observable<EventSummary>): Promise<RouterTestingHarness> {
+  function render(result: Observable<EventSummary>,
+                  memberZone: string = browserTimeZone()): Promise<RouterTestingHarness> {
     eventsService = jasmine.createSpyObj<EventsService>('EventsService', ['get', 'update']);
     eventsService.get.and.returnValue(result);
     eventsService.update.and.returnValue(of(event()));
@@ -102,6 +107,13 @@ describe('EventEditComponent', () => {
         {
           provide: AuthService,
           useValue: {claims: () => ({groupName: 'MyGroup', groupId: 7})} as unknown as AuthService
+        },
+        {
+          provide: MemberSessionService,
+          useValue: {
+            activeMember$: of({id: 5, groupId: 7, displayName: 'Alice', timeZone: memberZone}),
+            currentMember: () => ({id: 5, groupId: 7, displayName: 'Alice', timeZone: memberZone})
+          }
         }
       ]
     });
@@ -603,5 +615,48 @@ describe('EventEditComponent', () => {
 
     expect(byTestId(harness, 'event-edit-not-found')).not.toBeNull();
     expect(byTestId(harness, 'event-edit-form')).toBeNull();
+  });
+
+  it('prefills the voting cutoff in the member timezone and saves the entered instant', async () => {
+    const cutoffInstant = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+    const harness = await render(of(event({
+      allDay: false,
+      startTime: '19:00:00',
+      endTime: '21:00:00',
+      votingConfig: votingConfig({votingCutoff: cutoffInstant.toISOString()})
+    })), 'Asia/Tokyo');
+    const expectedDate = dateValueInZone(cutoffInstant, 'Asia/Tokyo');
+    const expectedTime = timeValueInZone(cutoffInstant, 'Asia/Tokyo');
+
+    expect(inputValue(harness, 'event-edit-voting-cutoff')).toBe(expectedDate);
+    expect(inputValue(harness, 'event-edit-voting-cutoff-time')).toBe(expectedTime);
+
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigate').and.resolveTo(true);
+    typeInto(harness, 'event-edit-voting-cutoff-time', '18:00');
+    save(harness);
+
+    expect(eventsService.update).toHaveBeenCalledTimes(1);
+    const request = eventsService.update.calls.mostRecent().args[2] as UpdateEventRequest;
+    expect(request.votingConfig?.votingCutoff)
+      .toBe(new Date(`${expectedDate}T18:00:00+09:00`).toISOString());
+  });
+
+  it('validates a changed voting cutoff against the member timezone', async () => {
+    const harness = await render(of(event({
+      allDay: false,
+      startTime: '19:00:00',
+      endTime: '21:00:00',
+      votingConfig: votingConfig({votingCutoff: new Date(Date.now() + 4 * 24 * 60 * 60 * 1000).toISOString()})
+    })), 'Asia/Tokyo');
+    const past = new Date(Date.now() - 30 * 60 * 1000);
+
+    typeInto(harness, 'event-edit-voting-cutoff', dateValueInZone(past, 'Asia/Tokyo'));
+    typeInto(harness, 'event-edit-voting-cutoff-time', timeValueInZone(past, 'Asia/Tokyo'));
+    save(harness);
+
+    expect(eventsService.update).not.toHaveBeenCalled();
+    expect(byTestId(harness, 'event-edit-voting-cutoff-error')?.textContent)
+      .toContain('The voting cutoff must be in the future.');
   });
 });

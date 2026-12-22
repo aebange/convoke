@@ -15,6 +15,7 @@ import {combineLatest, Observable, of, Subject} from 'rxjs';
 import {catchError, map, shareReplay, startWith, switchMap, tap} from 'rxjs/operators';
 import {AuthService} from '../../../services/auth.service';
 import {EventsService} from '../../../services/events.service';
+import {MemberSessionService} from '../../../services/member-session.service';
 import {
   ConsensusRule,
   EventSummary,
@@ -22,6 +23,13 @@ import {
   TieBreak,
   UpdateEventRequest
 } from '../../../models/events/event.models';
+import {
+  cutoffDateTimeFor,
+  dateValueInZone,
+  formatVotingCutoffAbsolute,
+  timeValueInZone
+} from '../../../utilities/event-time';
+import {browserTimeZone} from '../../../utilities/timezones';
 import {nonBlank} from '../../../utilities/validators';
 
 const TITLE_MAX_LENGTH = 200;
@@ -54,43 +62,6 @@ function timeShapeValidator(group: AbstractControl): ValidationErrors | null {
     return {endTimeNotAfterStart: true};
   }
   return null;
-}
-
-function cutoffDateTimeFor(dateValue: string, timeValue: string): Date | null {
-  const trimmedDate = dateValue.trim();
-  if (trimmedDate.length === 0) {
-    return null;
-  }
-  const dateParts = trimmedDate.split('-').map(Number);
-  if (dateParts.length !== 3 || dateParts.some(part => Number.isNaN(part))) {
-    return null;
-  }
-  const [year, month, day] = dateParts;
-  const trimmedTime = timeValue.trim();
-  if (trimmedTime.length === 0) {
-    return new Date(year, month - 1, day, 23, 59, 59, 999);
-  }
-  const timeParts = trimmedTime.split(':').map(Number);
-  if (timeParts.length !== 2 || timeParts.some(part => Number.isNaN(part))) {
-    return null;
-  }
-  return new Date(year, month - 1, day, timeParts[0], timeParts[1], 0, 0);
-}
-
-function localDateValue(date: Date): string {
-  if (Number.isNaN(date.getTime())) {
-    return '';
-  }
-  const pad = (value: number): string => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-function localTimeValue(date: Date): string {
-  if (Number.isNaN(date.getTime())) {
-    return '';
-  }
-  const pad = (value: number): string => String(value).padStart(2, '0');
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function trimmedMaxLength(max: number): ValidatorFn {
@@ -131,6 +102,7 @@ export class EventEditComponent {
   public readonly form: FormGroup;
   public readonly state$: Observable<EventEditLoadState>;
   public readonly groupId: number | null;
+  public readonly memberZone$: Observable<string>;
   public saving = false;
   public saveError: string | null = null;
   public pendingVoteResetCount: number | null = null;
@@ -148,10 +120,14 @@ export class EventEditComponent {
     private route: ActivatedRoute,
     private eventsService: EventsService,
     private authService: AuthService,
-    private router: Router
+    private router: Router,
+    private memberSessionService: MemberSessionService
   ) {
     const claims = this.authService.claims();
     this.groupId = claims && typeof claims.groupId === 'number' ? claims.groupId : null;
+    this.memberZone$ = this.memberSessionService.activeMember$.pipe(
+      map(member => member?.timeZone ?? browserTimeZone())
+    );
 
     this.form = this.formBuilder.group({
       title: ['', [Validators.required, nonBlank(), trimmedMaxLength(TITLE_MAX_LENGTH)]],
@@ -256,7 +232,7 @@ export class EventEditComponent {
   }
 
   public get minDate(): string {
-    return localDateValue(new Date());
+    return dateValueInZone(new Date(), this.currentMemberZone());
   }
 
   public get descriptionLength(): number {
@@ -272,6 +248,19 @@ export class EventEditComponent {
     return this.titleControl.hasError('maxlength')
       ? `The title must be ${TITLE_MAX_LENGTH} characters or fewer.`
       : 'A title is required.';
+  }
+
+  public cutoffAbsoluteLabel(): string {
+    const cutoffDate = typeof this.votingCutoffControl.value === 'string'
+      ? this.votingCutoffControl.value : '';
+    const cutoffTime = typeof this.votingCutoffTimeControl.value === 'string'
+      ? this.votingCutoffTimeControl.value : '';
+    if (!cutoffDate.trim()) {
+      return '';
+    }
+    const zone = this.currentMemberZone();
+    const cutoff = cutoffDateTimeFor(cutoffDate, cutoffTime, zone);
+    return cutoff ? formatVotingCutoffAbsolute(cutoff.toISOString(), zone) : '';
   }
 
   public cutoffErrorMessage(): string | null {
@@ -428,6 +417,10 @@ export class EventEditComponent {
     this.pendingVoteResetCount = null;
   }
 
+  private currentMemberZone(): string {
+    return this.memberSessionService.currentMember()?.timeZone ?? browserTimeZone();
+  }
+
   private loadEvent(rawEventId: string | null): Observable<EventEditLoadState> {
     const groupName = this.authService.claims()?.groupName;
     const eventId = rawEventId !== null ? Number(rawEventId) : NaN;
@@ -457,9 +450,9 @@ export class EventEditComponent {
       .map(label => label.trim());
     this.savedCutoffIso = event.votingConfig?.votingCutoff ?? null;
     if (this.savedCutoffIso !== null) {
-      const cutoffDate = new Date(this.savedCutoffIso);
-      this.baselineCutoffDate = localDateValue(cutoffDate);
-      this.baselineCutoffTime = localTimeValue(cutoffDate);
+      const zone = this.currentMemberZone();
+      this.baselineCutoffDate = dateValueInZone(this.savedCutoffIso, zone);
+      this.baselineCutoffTime = timeValueInZone(this.savedCutoffIso, zone);
     } else {
       this.baselineCutoffDate = null;
       this.baselineCutoffTime = null;
@@ -532,7 +525,7 @@ export class EventEditComponent {
     if (this.isCutoffInputUnchanged(dateValue, timeValue)) {
       return null;
     }
-    const cutoff = cutoffDateTimeFor(dateValue, timeValue);
+    const cutoff = cutoffDateTimeFor(dateValue, timeValue, this.currentMemberZone());
     if (cutoff === null || Number.isNaN(cutoff.getTime())) {
       return {cutoffNotInFuture: true};
     }
@@ -602,7 +595,7 @@ export class EventEditComponent {
       if (this.isCutoffInputUnchanged(cutoffDate, cutoffTime) && this.savedCutoffIso !== null) {
         votingCutoff = this.savedCutoffIso;
       } else {
-        const cutoff = cutoffDateTimeFor(cutoffDate, cutoffTime);
+        const cutoff = cutoffDateTimeFor(cutoffDate, cutoffTime, this.currentMemberZone());
         votingCutoff = cutoff !== null ? cutoff.toISOString() : '';
       }
       request.votingConfig = {

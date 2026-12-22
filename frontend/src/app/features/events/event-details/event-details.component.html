@@ -108,13 +108,13 @@
         </div>
       </dl>
 
-      <section *ngIf="showDatesSection(event)" data-testid="event-details-dates"
+      <section *ngIf="showDatesSection(event, state.viewerZone)" data-testid="event-details-dates"
                class="flex flex-col gap-3 border-t border-border-primary pt-3 text-sm">
         <h2 class="text-lg font-semibold">Dates</h2>
 
         <ng-container *ngIf="event.status === 'CONFIRMED'">
           <div data-testid="event-details-scheduled-date" class="font-semibold">
-            {{ scheduledDateLabel(event) }}
+            {{ scheduledDateLabel(event, state.viewerZone) }}
           </div>
           <div *ngIf="resolutionMethodLabel(event.resolutionMethod) as methodLabel"
                data-testid="event-details-resolution-method"
@@ -125,7 +125,7 @@
 
         <ng-container *ngIf="event.status === 'CANCELLED'">
           <div data-testid="event-details-scheduled-date" class="font-semibold">
-            {{ scheduledDateLabel(event) }}
+            {{ scheduledDateLabel(event, state.viewerZone) }}
           </div>
         </ng-container>
 
@@ -138,7 +138,7 @@
               <div class="flex flex-wrap items-start justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2">
                   <span data-testid="event-details-candidate-date-label" class="font-semibold">
-                    {{ candidateDateLabel(event, date) }}
+                    {{ candidateDateLabel(event, date, state.viewerZone) }}
                   </span>
                   <span *ngIf="isLeadingDate(event, date)" data-testid="event-details-leading-badge"
                         class="rounded-full bg-secondary-50 px-2 py-0.5 text-xxs font-bold uppercase tracking-wider text-secondary-700">
@@ -337,7 +337,7 @@
             <div class="flex flex-col">
               <dt class="text-gray-500">Voting cutoff</dt>
               <dd data-testid="event-details-voting-cutoff" class="font-semibold">
-                {{ votingCutoffLabel(event) }}
+                {{ votingCutoffLabel(event, state.viewerZone) }}
               </dd>
             </div>
             <div class="flex flex-col">

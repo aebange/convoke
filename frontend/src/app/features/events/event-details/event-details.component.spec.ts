@@ -12,6 +12,7 @@ import {AuthService} from '../../../services/auth.service';
 import {MemberSessionService} from '../../../services/member-session.service';
 import {AvailabilitySummary} from '../../../models/availability/availability.models';
 import {EventSummary, VotingConfig} from '../../../models/events/event.models';
+import {ActiveMember} from '../../../models/groups/group.models';
 import {formatVotingCutoff} from '../../../utilities/event-time';
 
 @Component({template: ''})
@@ -33,6 +34,7 @@ describe('EventDetailsComponent', () => {
     allDay: true,
     startTime: null,
     endTime: null,
+    timeZone: 'UTC',
     createdById: 5,
     createdByName: 'Alice',
     createdAt: '2026-12-13T18:30:00',
@@ -84,7 +86,8 @@ describe('EventDetailsComponent', () => {
   async function render(
     result: Observable<EventSummary>,
     url = '/page/7/events/12',
-    availability: Observable<AvailabilitySummary> = of(emptySummary())
+    availability: Observable<AvailabilitySummary> = of(emptySummary()),
+    activeMember: ActiveMember = ACTIVE_MEMBER
   ): Promise<RouterTestingHarness> {
     eventsService = jasmine.createSpyObj<EventsService>('EventsService', ['get', 'vote', 'addDate', 'confirm', 'rsvp', 'cancel']);
     eventsService.get.and.returnValue(result);
@@ -107,8 +110,8 @@ describe('EventDetailsComponent', () => {
         {
           provide: MemberSessionService,
           useValue: {
-            activeMember$: of(ACTIVE_MEMBER),
-            currentMember: () => ACTIVE_MEMBER
+            activeMember$: of(activeMember),
+            currentMember: () => activeMember
           } as unknown as MemberSessionService
         }
       ]
@@ -1292,5 +1295,85 @@ describe('EventDetailsComponent', () => {
     expect(byTestId(harness, 'event-details-rsvp')).toBeNull();
     expect(byTestId(harness, 'event-details-rsvp-locked')).toBeNull();
     expect(byTestId(harness, 'event-details-scheduled-date')?.textContent).toContain('All day');
+  });
+
+  it('shows a confirmed timed event in the viewer timezone with date rollover', async () => {
+    const harness = await render(of(event({
+      status: 'CONFIRMED',
+      allDay: false,
+      startTime: '19:30:00',
+      endTime: '22:00:00',
+      timeZone: 'America/New_York',
+      confirmedDateId: 11,
+      dates: [{id: 11, date: '2026-01-15', addedByName: 'Alice', votes: []}]
+    })), undefined, undefined, {...ACTIVE_MEMBER, timeZone: 'Europe/London'});
+
+    expect(byTestId(harness, 'event-details-scheduled-date')?.textContent)
+      .toContain('Fri 16 Jan 2026 · 00:30 – 03:00');
+  });
+
+  it('shows the same confirmed timed event unchanged in its own timezone', async () => {
+    const harness = await render(of(event({
+      status: 'CONFIRMED',
+      allDay: false,
+      startTime: '19:30:00',
+      endTime: '22:00:00',
+      timeZone: 'America/New_York',
+      confirmedDateId: 11,
+      dates: [{id: 11, date: '2026-01-15', addedByName: 'Alice', votes: []}]
+    })), undefined, undefined, {...ACTIVE_MEMBER, timeZone: 'America/New_York'});
+
+    expect(byTestId(harness, 'event-details-scheduled-date')?.textContent)
+      .toContain('Thu 15 Jan 2026 · 19:30 – 22:00');
+  });
+
+  it('shows an all-day event as all-day on its original date for every viewer zone', async () => {
+    for (const zone of ['Europe/London', 'Asia/Tokyo']) {
+      TestBed.resetTestingModule();
+      const harness = await render(of(event({
+        status: 'CONFIRMED',
+        allDay: true,
+        timeZone: null,
+        confirmedDateId: 11,
+        dates: [{id: 11, date: '2026-01-15', addedByName: 'Alice', votes: []}]
+      })), undefined, undefined, {...ACTIVE_MEMBER, timeZone: zone});
+
+      expect(byTestId(harness, 'event-details-scheduled-date')?.textContent)
+        .toContain('Thu 15 Jan 2026 · All day');
+    }
+  });
+
+  it('shows a proposed candidate date converted into the viewer timezone', async () => {
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      allDay: false,
+      startTime: '19:30:00',
+      endTime: '22:00:00',
+      timeZone: 'America/New_York',
+      dates: [{id: 11, date: '2026-01-15', addedByName: 'Alice', votes: []}]
+    })), undefined, undefined, {...ACTIVE_MEMBER, timeZone: 'Europe/London'});
+
+    expect(byTestId(harness, 'event-details-candidate-date-label')?.textContent)
+      .toContain('Fri 16 Jan 2026 · 00:30 – 03:00');
+  });
+
+  it('shows the voting cutoff absolute in the Europe/London viewer zone', async () => {
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig({votingCutoff: '2026-12-20T18:00:00Z'})
+    })), undefined, undefined, {...ACTIVE_MEMBER, timeZone: 'Europe/London'});
+
+    expect(byTestId(harness, 'event-details-voting-cutoff')?.textContent)
+      .toContain('Sun 20 Dec 2026, 18:00');
+  });
+
+  it('shows the voting cutoff absolute in the America/New_York viewer zone', async () => {
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig({votingCutoff: '2026-12-20T18:00:00Z'})
+    })), undefined, undefined, {...ACTIVE_MEMBER, timeZone: 'America/New_York'});
+
+    expect(byTestId(harness, 'event-details-voting-cutoff')?.textContent)
+      .toContain('Sun 20 Dec 2026, 13:00');
   });
 });

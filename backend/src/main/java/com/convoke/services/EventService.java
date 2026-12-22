@@ -54,7 +54,7 @@ public class EventService {
 
     private static final String SELECT_COLUMNS = """
             SELECT e.id, e.title, e.description, e.status,
-                   e.location, e.all_day, e.start_time, e.end_time,
+                   e.location, e.all_day, e.start_time, e.end_time, e.time_zone,
                    e.voting_cutoff, e.resolution_mode, e.members_can_add_dates,
                    e.consensus_rule, e.early_end_enabled, e.tie_break,
                    e.confirmed_date_id, e.confirmed_at, e.resolution_method,
@@ -1293,6 +1293,7 @@ public class EventService {
                 ? rs.getTime("start_time").toLocalTime() : null);
         event.setEndTime(rs.getTime("end_time") != null
                 ? rs.getTime("end_time").toLocalTime() : null);
+        event.setTimeZone(rs.getString("time_zone"));
         event.setCreatedById(rs.getInt("created_by"));
         event.setCreatedByName(rs.getString("display_name"));
         event.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());

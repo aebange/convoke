@@ -3,13 +3,16 @@ import {BehaviorSubject, combineLatest, Observable, of} from 'rxjs';
 import {catchError, map, startWith, switchMap} from 'rxjs/operators';
 import {AuthService} from '../../services/auth.service';
 import {EventsService} from '../../services/events.service';
+import {MemberSessionService} from '../../services/member-session.service';
 import {EventStatus, EventSummary} from '../../models/events/event.models';
 import {
   findConfirmedDate,
   formatEventDateAndTime,
   formatEventTime,
-  formatVotingCutoff
+  formatVotingCutoff,
+  formatVotingCutoffAbsolute
 } from '../../utilities/event-time';
+import {browserTimeZone} from '../../utilities/timezones';
 
 interface EventsLoadState {
   groupId: number | null;
@@ -21,6 +24,7 @@ interface EventsLoadState {
 interface EventsState extends EventsLoadState {
   archivedCount: number;
   showArchived: boolean;
+  viewerZone: string;
 }
 
 @Component({
@@ -37,18 +41,24 @@ export class EventsComponent {
   public constructor(
     private eventsService: EventsService,
     private authService: AuthService,
+    private memberSessionService: MemberSessionService,
   ) {
     const load$ = this.reloadRequests$.pipe(
       switchMap(() => this.requestEvents())
     );
-    this.state$ = combineLatest([load$, this.showArchived$]).pipe(
-      map(([state, showArchived]) => {
+    this.state$ = combineLatest([
+      load$,
+      this.showArchived$,
+      this.memberSessionService.activeMember$
+    ]).pipe(
+      map(([state, showArchived, member]) => {
         const archivedCount = state.events.filter(event => event.archived).length;
         return {
           ...state,
           events: showArchived ? state.events : state.events.filter(event => !event.archived),
           archivedCount,
-          showArchived
+          showArchived,
+          viewerZone: member?.timeZone ?? browserTimeZone()
         };
       })
     );
@@ -66,29 +76,33 @@ export class EventsComponent {
     return event.id;
   }
 
-  public scheduleLabel(event: EventSummary): string {
+  public scheduleLabel(event: EventSummary, viewerZone: string): string {
     if (event.status === 'CANCELLED') {
       return '';
     }
     if (event.votingConfig && event.dates.length > 0) {
-      return `${event.dates.length} dates proposed · ${formatEventTime(event)}`;
+      return `${event.dates.length} dates proposed · ${formatEventTime(event, viewerZone)}`;
     }
     if (event.status === 'CONFIRMED') {
       const date = findConfirmedDate(event);
       if (date) {
-        return formatEventDateAndTime(event, date.date);
+        return formatEventDateAndTime(event, date.date, viewerZone);
       }
     }
     return '';
   }
 
-  public votingCutoffLabel(event: EventSummary): string {
-    return event.votingConfig
-      ? formatVotingCutoff(
-        event.votingConfig.votingCutoff,
-        new Date(),
-        event.status === 'CONFIRMED' ? event.confirmedAt : null)
-      : '';
+  public votingCutoffLabel(event: EventSummary, viewerZone: string): string {
+    if (!event.votingConfig) {
+      return '';
+    }
+    const cutoff = event.votingConfig.votingCutoff;
+    const relative = formatVotingCutoff(
+      cutoff,
+      new Date(),
+      event.status === 'CONFIRMED' ? event.confirmedAt : null);
+    const absolute = formatVotingCutoffAbsolute(cutoff, viewerZone);
+    return absolute ? `${relative} · ${absolute}` : relative;
   }
 
   public statusLabel(status: EventStatus): string {

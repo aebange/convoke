@@ -50,6 +50,7 @@ export interface EventSummary {
   allDay: boolean;
   startTime: string | null;
   endTime: string | null;
+  timeZone: string | null;
   createdById: number;
   createdByName: string;
   createdAt: string;

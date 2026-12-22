@@ -14,6 +14,7 @@ public class GetEventDTO {
     private boolean allDay;
     private LocalTime startTime;
     private LocalTime endTime;
+    private String timeZone;
     private int createdById;
     private String createdByName;
     private LocalDateTime createdAt;
@@ -52,6 +53,9 @@ public class GetEventDTO {
 
     public LocalTime getEndTime() { return endTime; }
     public void setEndTime(LocalTime endTime) { this.endTime = endTime; }
+
+    public String getTimeZone() { return timeZone; }
+    public void setTimeZone(String timeZone) { this.timeZone = timeZone; }
 
     public int getCreatedById() { return createdById; }
     public void setCreatedById(int createdById) { this.createdById = createdById; }
