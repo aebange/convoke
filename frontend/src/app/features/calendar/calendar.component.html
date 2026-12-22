@@ -1,0 +1,100 @@
+<div data-testid="calendar-page" class="calendar-page flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto">
+  <div class="flex flex-col gap-1">
+    <span class="text-3xl font-semibold text-primary tracking-tight">Calendar</span>
+    <span class="text-primary text-sm tracking-wider">Events and everyone's availability in one place.</span>
+  </div>
+
+  <ng-container *ngIf="state$ | async as state">
+    <section data-testid="calendar-controls"
+             class="flex flex-col gap-3 rounded-lg border border-border-primary bg-white p-4 text-primary">
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" data-testid="calendar-previous" aria-label="Previous month"
+                class="rounded-lg border border-border-primary px-3 py-1"
+                (click)="previous()">
+          <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
+        </button>
+        <span data-testid="calendar-month" aria-live="polite"
+              class="min-w-[9rem] text-center text-lg font-semibold">{{ monthLabel(state.visibleMonth) }}</span>
+        <button type="button" data-testid="calendar-next" aria-label="Next month"
+                class="rounded-lg border border-border-primary px-3 py-1"
+                (click)="next()">
+          <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+        </button>
+        <button type="button" data-testid="calendar-today"
+                class="rounded-lg border border-border-primary px-3 py-1 text-sm font-semibold"
+                (click)="today()">Today</button>
+      </div>
+      <span *ngIf="!state.loading && !state.failed" data-testid="calendar-zone-note"
+            class="text-sm text-gray-500">
+        Times shown in {{ state.viewerZone }}.
+      </span>
+    </section>
+
+    <div *ngIf="state.loading" data-testid="calendar-loading"
+         class="flex items-center justify-center gap-3 rounded-lg border border-border-primary bg-white p-6 text-primary">
+      <i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i>
+      <span>Loading calendar...</span>
+    </div>
+
+    <div *ngIf="!state.loading && state.failed" data-testid="calendar-error"
+         class="flex flex-col items-start gap-3 rounded-lg border border-border-primary bg-white p-6 text-primary">
+      <span>Unable to load the calendar.</span>
+      <button type="button" data-testid="calendar-retry" (click)="retry()"
+              class="rounded-lg bg-primary px-4 py-2 font-semibold text-white">
+        Try again
+      </button>
+    </div>
+
+    <ng-container *ngIf="!state.loading && !state.failed">
+      <div *ngIf="state.isEmpty" data-testid="calendar-empty"
+           class="flex flex-col gap-1 rounded-lg border border-dashed border-border-primary bg-white p-4 text-primary">
+        <span class="text-lg font-semibold">Nothing on the calendar yet.</span>
+        <span class="text-sm">Events and member availability will show up here as they are added.</span>
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <div class="grid grid-cols-7 gap-1 text-center text-xs font-semibold uppercase tracking-wide text-gray-500">
+          <span *ngFor="let weekday of weekdayLabels">{{ weekday }}</span>
+        </div>
+        <div data-testid="calendar-grid" class="grid grid-cols-7 gap-1">
+          <button *ngFor="let cell of state.grid; trackBy: trackByDate"
+                  type="button"
+                  [attr.data-testid]="'calendar-day-' + cell.date"
+                  [attr.data-date]="cell.date"
+                  [attr.aria-label]="cellAriaLabel(cell)"
+                  [ngClass]="{
+                    'bg-primary-50 ring-1 ring-primary-200': cell.isToday,
+                    'bg-white': cell.inMonth && !cell.isToday,
+                    'bg-gray-50 text-gray-400': !cell.inMonth,
+                    'opacity-70': cell.isPast && !cell.isToday
+                  }"
+                  class="calendar-cell flex min-h-[5.5rem] min-w-0 flex-col items-stretch gap-1 overflow-hidden rounded-lg border border-border-primary p-1 text-left align-top">
+            <span class="text-xs font-semibold" [ngClass]="{'text-primary': cell.isToday}">{{ cell.day }}</span>
+            <span *ngIf="cell.isToday" class="sr-only">Today</span>
+            <ng-container *ngFor="let event of visibleEvents(cell); trackBy: trackByEventId">
+              <span data-testid="calendar-event-chip"
+                    [attr.data-event-id]="event.id"
+                    [attr.data-tentative]="event.tentative"
+                    [attr.title]="event.title + (event.timeLabel ? ' · ' + event.timeLabel : '')"
+                    [ngClass]="event.tentative
+                      ? 'border border-dashed border-primary-300 bg-white text-primary'
+                      : 'border border-primary-100 bg-primary-50 text-primary'"
+                    class="flex min-w-0 flex-col rounded px-1 py-0.5 text-xxs leading-tight">
+                <span class="truncate font-semibold">{{ event.title }}</span>
+                <span *ngIf="event.timeLabel" class="truncate opacity-75">{{ event.timeLabel }}</span>
+              </span>
+            </ng-container>
+            <span *ngIf="moreCount(cell) > 0" data-testid="calendar-more"
+                  class="text-xxs font-semibold text-gray-500">+{{ moreCount(cell) }} more</span>
+            <span *ngIf="cell.availability.total > 0"
+                  data-testid="calendar-availability"
+                  class="mt-auto w-full truncate rounded px-1 py-0.5 text-center text-xxs font-semibold"
+                  [ngClass]="availabilityClass(cell.availability)">
+              {{ availabilityLabel(cell.availability) }}
+            </span>
+          </button>
+        </div>
+      </div>
+    </ng-container>
+  </ng-container>
+</div>

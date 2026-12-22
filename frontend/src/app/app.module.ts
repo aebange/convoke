@@ -64,6 +64,7 @@ import { ProfileComponent } from './features/profile/profile.component';
 import { HistoryComponent } from './features/history/history.component';
 import { AvailabilityComponent } from './features/availability/availability.component';
 import { AvailabilitySummaryComponent } from './features/availability-summary/availability-summary.component';
+import { CalendarComponent } from './features/calendar/calendar.component';
 import { AdminComponent } from './features/admin/admin.component';
 
 // Set up the routes.  If no route is found, then take the user to the NotFoundComponent
@@ -83,6 +84,7 @@ export const appRoutes: Routes = [
       { path: 'events/:eventId/edit', component: EventEditComponent, data: { animation: 'event-edit' } },
       { path: 'events/:eventId', component: EventDetailsComponent, data: { animation: 'event-details' } },
       { path: 'events',  component: EventsComponent, data: { animation: 'events' } },
+      { path: 'calendar', component: CalendarComponent, data: { animation: 'calendar' } },
       { path: 'members', component: MembersComponent, data: { animation: 'members' } },
       { path: 'votes',   component: VotesComponent, data: { animation: 'votes' } },
       { path: 'history', component: HistoryComponent, data: { animation: 'history' } },
@@ -130,6 +132,7 @@ export const appRoutes: Routes = [
     HistoryComponent,
     AvailabilityComponent,
     AvailabilitySummaryComponent,
+    CalendarComponent,
     AdminComponent,
     ProfileComponent,
   ],
