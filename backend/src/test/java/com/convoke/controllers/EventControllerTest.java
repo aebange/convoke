@@ -276,6 +276,123 @@ class EventControllerTest {
     }
 
     @Test
+    void createWithResolutionSettingsBindsThem() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        Instant cutoff = Instant.parse("2027-01-15T18:00:00Z");
+        GetEventDTO withVoting = event(42, "Games night");
+        VotingConfigDTO config = new VotingConfigDTO();
+        config.setVotingCutoff(cutoff);
+        config.setResponseOptions(List.of("Yes", "No"));
+        config.setResolutionMode("AUTOMATIC");
+        config.setMembersCanAddDates(true);
+        config.setConsensusRule("ALL_YES");
+        config.setEarlyEndEnabled(false);
+        config.setTieBreak("LATEST");
+        withVoting.setVotingConfig(config);
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
+                .thenReturn(withVoting);
+
+        mockMvc.perform(post("/api/groups/MyGroup/events")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\","
+                                + "\"dates\":[\"2027-01-10\",\"2027-01-11\"],"
+                                + "\"votingConfig\":{"
+                                + "\"votingCutoff\":\"2027-01-15T18:00:00Z\","
+                                + "\"consensusRule\":\"ALL_YES\","
+                                + "\"earlyEndEnabled\":false,"
+                                + "\"tieBreak\":\"LATEST\"}}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.votingConfig.consensusRule").value("ALL_YES"))
+                .andExpect(jsonPath("$.votingConfig.earlyEndEnabled").value(false))
+                .andExpect(jsonPath("$.votingConfig.tieBreak").value("LATEST"));
+
+        verify(eventService).create(eq(7), eq(actor), argThat(dto ->
+                dto.getVotingConfig() != null
+                        && "ALL_YES".equals(dto.getVotingConfig().getConsensusRule())
+                        && Boolean.FALSE.equals(dto.getVotingConfig().getEarlyEndEnabled())
+                        && "LATEST".equals(dto.getVotingConfig().getTieBreak())));
+    }
+
+    @Test
+    void updateWithResolutionSettingsBindsThem() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        Instant cutoff = Instant.parse("2027-01-15T18:00:00Z");
+        GetEventDTO updated = event(42, "Games night");
+        VotingConfigDTO config = new VotingConfigDTO();
+        config.setVotingCutoff(cutoff);
+        config.setResponseOptions(List.of("Yes", "No"));
+        config.setResolutionMode("AUTOMATIC");
+        config.setMembersCanAddDates(true);
+        config.setConsensusRule("ALL_YES");
+        config.setEarlyEndEnabled(false);
+        config.setTieBreak("LATEST");
+        updated.setVotingConfig(config);
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.update(eq(7), eq(actor), eq(42), any(UpdateEventDTO.class)))
+                .thenReturn(updated);
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\",\"allDay\":true,"
+                                + "\"votingConfig\":{"
+                                + "\"votingCutoff\":\"2027-01-15T18:00:00Z\","
+                                + "\"consensusRule\":\"ALL_YES\","
+                                + "\"earlyEndEnabled\":false,"
+                                + "\"tieBreak\":\"LATEST\"}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.votingConfig.consensusRule").value("ALL_YES"))
+                .andExpect(jsonPath("$.votingConfig.earlyEndEnabled").value(false))
+                .andExpect(jsonPath("$.votingConfig.tieBreak").value("LATEST"));
+
+        verify(eventService).update(eq(7), eq(actor), eq(42), argThat(dto ->
+                dto.getVotingConfig() != null
+                        && "ALL_YES".equals(dto.getVotingConfig().getConsensusRule())
+                        && Boolean.FALSE.equals(dto.getVotingConfig().getEarlyEndEnabled())
+                        && "LATEST".equals(dto.getVotingConfig().getTieBreak())));
+    }
+
+    @Test
+    void invalidResolutionSettingsMapToBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "The consensus rule must be MOST_VOTES or ALL_YES"));
+        when(eventService.update(eq(7), eq(actor), eq(42), any(UpdateEventDTO.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "The tie-break must be EARLIEST or LATEST"));
+
+        mockMvc.perform(post("/api/groups/MyGroup/events")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\",\"votingConfig\":{"
+                                + "\"votingCutoff\":\"2027-01-15T18:00:00Z\","
+                                + "\"consensusRule\":\"MAJORITY\"}}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("The consensus rule must be MOST_VOTES or ALL_YES"));
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\",\"allDay\":true,"
+                                + "\"votingConfig\":{"
+                                + "\"votingCutoff\":\"2027-01-15T18:00:00Z\","
+                                + "\"tieBreak\":\"MIDDLE\"}}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("The tie-break must be EARLIEST or LATEST"));
+    }
+
+    @Test
     void createWithBlankTitleReturnsBadRequest() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
         ActingMember actor = new ActingMember(5, "Alice");

@@ -22,6 +22,7 @@ public class GetEventDTO {
     private Integer confirmedDateId;
     private Instant confirmedAt;
     private String resolutionMethod;
+    private Integer leadingDateId;
     private Instant cancelledAt;
     private String cancelledBy;
     private boolean archived;
@@ -75,6 +76,9 @@ public class GetEventDTO {
 
     public String getResolutionMethod() { return resolutionMethod; }
     public void setResolutionMethod(String resolutionMethod) { this.resolutionMethod = resolutionMethod; }
+
+    public Integer getLeadingDateId() { return leadingDateId; }
+    public void setLeadingDateId(Integer leadingDateId) { this.leadingDateId = leadingDateId; }
 
     public Instant getCancelledAt() { return cancelledAt; }
     public void setCancelledAt(Instant cancelledAt) { this.cancelledAt = cancelledAt; }

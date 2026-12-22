@@ -1879,6 +1879,382 @@ class EventsApiLocalPostgresTest {
     }
 
     @Test
+    void createEventStoresDefaultResolutionSettingsWhenOmitted() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+        String cutoff = futureCutoff();
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\"}}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.votingConfig.consensusRule").value("MOST_VOTES"))
+                .andExpect(jsonPath("$.votingConfig.earlyEndEnabled").value(true))
+                .andExpect(jsonPath("$.votingConfig.tieBreak").value("EARLIEST"))
+                .andExpect(jsonPath("$.leadingDateId").value(nullValue()))
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.votingConfig.consensusRule").value("MOST_VOTES"))
+                .andExpect(jsonPath("$.votingConfig.earlyEndEnabled").value(true))
+                .andExpect(jsonPath("$.votingConfig.tieBreak").value("EARLIEST"));
+    }
+
+    @Test
+    void createEventStoresCustomResolutionSettings() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String token = tokenFor(group.groupId(), group.groupName());
+        String cutoff = futureCutoff();
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"consensusRule\":\"ALL_YES\",\"earlyEndEnabled\":false,"
+                        + "\"tieBreak\":\"LATEST\"}}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.votingConfig.consensusRule").value("ALL_YES"))
+                .andExpect(jsonPath("$.votingConfig.earlyEndEnabled").value(false))
+                .andExpect(jsonPath("$.votingConfig.tieBreak").value("LATEST"))
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.votingConfig.consensusRule").value("ALL_YES"))
+                .andExpect(jsonPath("$.votingConfig.earlyEndEnabled").value(false))
+                .andExpect(jsonPath("$.votingConfig.tieBreak").value("LATEST"));
+    }
+
+    @Test
+    void updateChangesResolutionSettingsAndLogsEachChangeInHistory() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+        String cutoff = futureCutoffInDays(2);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"resolutionMode\":\"MANUAL\"}}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        String updateJson = "{\"title\":\"Games night\",\"allDay\":true,"
+                + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                + "\"responseOptions\":[\"Yes\",\"No\"],"
+                + "\"resolutionMode\":\"MANUAL\",\"membersCanAddDates\":true,"
+                + "\"consensusRule\":\"ALL_YES\",\"earlyEndEnabled\":false,"
+                + "\"tieBreak\":\"LATEST\"}}";
+        putEvent(group, bob, eventId, updateJson)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.votingConfig.consensusRule").value("ALL_YES"))
+                .andExpect(jsonPath("$.votingConfig.earlyEndEnabled").value(false))
+                .andExpect(jsonPath("$.votingConfig.tieBreak").value("LATEST"));
+
+        assertThat(historyCount(group.groupId(), "EVENT_UPDATED")).isEqualTo(1);
+        mockMvc.perform(get("/api/groups/{name}/history", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.action=='EVENT_UPDATED')]", hasSize(1)))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_UPDATED')].actorName",
+                        contains(bob.name())))
+                .andExpect(jsonPath("$[?(@.action=='EVENT_UPDATED')].details", contains(
+                        "consensus rule \"Most votes\" -> \"Everyone says yes\"; "
+                                + "early end on -> off; tie-break \"Earliest date\" -> \"Latest date\"")));
+
+        putEvent(group, bob, eventId, updateJson).andExpect(status().isOk());
+        assertThat(historyCount(group.groupId(), "EVENT_UPDATED")).isEqualTo(1);
+    }
+
+    @Test
+    void updateWithInvalidConsensusRuleOrTieBreakReturns400() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        String cutoff = futureCutoffInDays(2);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"resolutionMode\":\"AUTOMATIC\"}}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+
+        String base = "\"allDay\":true,\"votingConfig\":{\"votingCutoff\":\"" + cutoff
+                + "\",\"responseOptions\":[\"Yes\",\"No\"],\"resolutionMode\":\"AUTOMATIC\","
+                + "\"membersCanAddDates\":true,";
+        putEvent(group, alice, eventId, "{\"title\":\"Games night\"," + base
+                        + "\"consensusRule\":\"MAJORITY\"}}")
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("The consensus rule must be MOST_VOTES or ALL_YES"));
+        putEvent(group, alice, eventId, "{\"title\":\"Games night\"," + base
+                        + "\"tieBreak\":\"MIDDLE\"}}")
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("The tie-break must be EARLIEST or LATEST"));
+        assertThat(historyCount(group.groupId(), "EVENT_UPDATED")).isZero();
+
+        postEvent(group, alice, "{\"title\":\"New event\",\"dates\":[\""
+                        + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"consensusRule\":\"MAJORITY\"}}")
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("The consensus rule must be MOST_VOTES or ALL_YES"));
+        postEvent(group, alice, "{\"title\":\"New event\",\"dates\":[\""
+                        + dateInDays(5) + "\",\"" + dateInDays(6) + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"tieBreak\":\"MIDDLE\"}}")
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("The tie-break must be EARLIEST or LATEST"));
+        assertThat(eventCount(group.groupId())).isEqualTo(1);
+    }
+
+    @Test
+    void changingSettingsKeepsVotesAndDoesNotRequireAcknowledgement() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+        String cutoff = futureCutoffInDays(2);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"responseOptions\":[\"In\",\"Out\"],"
+                        + "\"resolutionMode\":\"MANUAL\"}}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        int firstDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[0].id");
+        int secondDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[1].id");
+        int inOption = optionId(eventId, "In");
+
+        putVote(group, alice, eventId, firstDateId, "{\"optionId\":" + inOption + "}")
+                .andExpect(status().isOk());
+        putVote(group, bob, eventId, secondDateId, "{\"optionId\":" + inOption + "}")
+                .andExpect(status().isOk());
+        assertThat(voteCountForEvent(eventId)).isEqualTo(2);
+
+        putEvent(group, bob, eventId, "{\"title\":\"Games night\",\"allDay\":true,"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"responseOptions\":[\"In\",\"Out\"],"
+                        + "\"resolutionMode\":\"MANUAL\",\"membersCanAddDates\":true,"
+                        + "\"consensusRule\":\"ALL_YES\",\"earlyEndEnabled\":false,"
+                        + "\"tieBreak\":\"LATEST\"}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.votingConfig.consensusRule").value("ALL_YES"))
+                .andExpect(jsonPath("$.votingConfig.earlyEndEnabled").value(false))
+                .andExpect(jsonPath("$.votingConfig.tieBreak").value("LATEST"))
+                .andExpect(jsonPath("$.dates[0].votes", hasSize(1)))
+                .andExpect(jsonPath("$.dates[1].votes", hasSize(1)));
+
+        assertThat(voteCountForEvent(eventId)).isEqualTo(2);
+        assertThat(historyCount(group.groupId(), "EVENT_VOTES_RESET")).isZero();
+        assertThat(historyCount(group.groupId(), "EVENT_UPDATED")).isEqualTo(1);
+    }
+
+    @Test
+    void turningEarlyEndOnWhenEveryoneAlreadyVotedYesConfirmsImmediately() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+        String cutoff = futureCutoffInDays(2);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"resolutionMode\":\"AUTOMATIC\",\"earlyEndEnabled\":false}}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        int firstDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[0].id");
+        int yes = optionId(eventId, "Yes");
+
+        putVote(group, alice, eventId, firstDateId, "{\"optionId\":" + yes + "}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PROPOSED"));
+        putVote(group, bob, eventId, firstDateId, "{\"optionId\":" + yes + "}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PROPOSED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(nullValue()));
+        assertThat(dateConfirmation(group.groupId(), eventId)).isZero();
+
+        putEvent(group, bob, eventId, "{\"title\":\"Games night\",\"allDay\":true,"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"responseOptions\":[\"Yes\",\"No\"],"
+                        + "\"resolutionMode\":\"AUTOMATIC\",\"membersCanAddDates\":true,"
+                        + "\"consensusRule\":\"MOST_VOTES\",\"earlyEndEnabled\":true,"
+                        + "\"tieBreak\":\"EARLIEST\"}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(firstDateId))
+                .andExpect(jsonPath("$.confirmedAt").value(notNullValue()))
+                .andExpect(jsonPath("$.resolutionMethod").value("CONSENSUS"))
+                .andExpect(jsonPath("$.votingConfig.earlyEndEnabled").value(true));
+        assertThat(historyCount(group.groupId(), "EVENT_DATE_CONFIRMED")).isEqualTo(1);
+    }
+
+    @Test
+    void switchingToAllYesAfterPartialVotesThenCutoffUsesNewRule() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob", "Carol");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        Member carol = group.members().get(2);
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+        String cutoff = futureCutoffInDays(2);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"defaultDate\":\"" + second + "\","
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"resolutionMode\":\"AUTOMATIC\"}}")
+                .andExpect(status().isCreated())
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        int firstDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[0].id");
+        int secondDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[1].id");
+        int yes = optionId(eventId, "Yes");
+
+        putVote(group, alice, eventId, firstDateId, "{\"optionId\":" + yes + "}")
+                .andExpect(status().isOk());
+        putVote(group, bob, eventId, firstDateId, "{\"optionId\":" + yes + "}")
+                .andExpect(status().isOk());
+        putVote(group, carol, eventId, secondDateId, "{\"optionId\":" + yes + "}")
+                .andExpect(status().isOk());
+
+        putEvent(group, alice, eventId, "{\"title\":\"Games night\",\"allDay\":true,"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"responseOptions\":[\"Yes\",\"No\"],"
+                        + "\"resolutionMode\":\"AUTOMATIC\",\"membersCanAddDates\":true,"
+                        + "\"consensusRule\":\"ALL_YES\",\"earlyEndEnabled\":true,"
+                        + "\"tieBreak\":\"EARLIEST\"}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PROPOSED"))
+                .andExpect(jsonPath("$.votingConfig.consensusRule").value("ALL_YES"));
+
+        namedParameterJdbcTemplate.update("""
+                        UPDATE events
+                        SET voting_cutoff = now() - interval '1 hour'
+                        WHERE id = :eventId
+                          AND group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("groupId", group.groupId()));
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + tokenFor(group.groupId(),
+                                group.groupName())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(secondDateId))
+                .andExpect(jsonPath("$.resolutionMethod").value("NO_CONSENSUS"));
+    }
+
+    @Test
+    void manualEventExposesLeadingDateFromRuleAndTieBreak() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+        String cutoff = futureCutoffInDays(2);
+
+        MvcResult created = postEvent(group, alice, "{\"title\":\"Games night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"resolutionMode\":\"MANUAL\"}}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.leadingDateId").value(nullValue()))
+                .andReturn();
+        int eventId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        int firstDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[0].id");
+        int secondDateId = JsonPath.read(created.getResponse().getContentAsString(),
+                "$.dates[1].id");
+        int yes = optionId(eventId, "Yes");
+
+        putVote(group, alice, eventId, firstDateId, "{\"optionId\":" + yes + "}")
+                .andExpect(status().isOk());
+        putVote(group, bob, eventId, secondDateId, "{\"optionId\":" + yes + "}")
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.leadingDateId").value(firstDateId));
+        mockMvc.perform(get("/api/groups/{name}/events", group.groupName())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id==" + eventId + ")].leadingDateId",
+                        contains(firstDateId)));
+
+        putEvent(group, alice, eventId, "{\"title\":\"Games night\",\"allDay\":true,"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"responseOptions\":[\"Yes\",\"No\"],"
+                        + "\"resolutionMode\":\"MANUAL\",\"membersCanAddDates\":true,"
+                        + "\"consensusRule\":\"MOST_VOTES\",\"earlyEndEnabled\":true,"
+                        + "\"tieBreak\":\"LATEST\"}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.leadingDateId").value(secondDateId));
+
+        putEvent(group, alice, eventId, "{\"title\":\"Games night\",\"allDay\":true,"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\","
+                        + "\"responseOptions\":[\"Yes\",\"No\"],"
+                        + "\"resolutionMode\":\"MANUAL\",\"membersCanAddDates\":true,"
+                        + "\"consensusRule\":\"ALL_YES\",\"earlyEndEnabled\":true,"
+                        + "\"tieBreak\":\"LATEST\"}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.leadingDateId").value(nullValue()));
+
+        putVote(group, alice, eventId, secondDateId, "{\"optionId\":" + yes + "}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PROPOSED"))
+                .andExpect(jsonPath("$.leadingDateId").value(secondDateId));
+
+        MvcResult autoCreated = postEvent(group, alice, "{\"title\":\"Automatic night\","
+                        + "\"dates\":[\"" + first + "\",\"" + second + "\"],"
+                        + "\"votingConfig\":{\"votingCutoff\":\"" + cutoff + "\"}}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.leadingDateId").value(nullValue()))
+                .andReturn();
+        int autoEventId = JsonPath.read(autoCreated.getResponse().getContentAsString(), "$.id");
+        int autoFirstDateId = JsonPath.read(autoCreated.getResponse().getContentAsString(),
+                "$.dates[0].id");
+        int autoYes = optionId(autoEventId, "Yes");
+        putVote(group, alice, autoEventId, autoFirstDateId, "{\"optionId\":" + autoYes + "}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.leadingDateId").value(nullValue()));
+
+        postConfirm(group, alice, eventId, secondDateId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.leadingDateId").value(nullValue()));
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), eventId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.leadingDateId").value(nullValue()));
+    }
+
+    @Test
     void unchangedPastCutoffIsAcceptedOnUpdate() throws Exception {
         GroupFixture group = createGroup("Alice");
         Member alice = group.members().get(0);
