@@ -103,7 +103,7 @@ class GroupSessionInvalidationLocalPostgresTest {
                                 "name", groupName,
                                 "password", GROUP_PASSWORD,
                                 "adminPassphrase", ADMIN_PASSPHRASE,
-                                "memberNames", List.of(memberName)))))
+                                "members", List.of(Map.of("displayName", memberName, "timeZone", "Europe/London"))))))
                 .andExpect(status().isCreated())
                 .andReturn();
 

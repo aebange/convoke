@@ -5,5 +5,5 @@ package com.convoke.models.members;
  * {@code X-Convoke-Member} header and validated against the authenticated group. It is
  * used for attribution only and must never grant or widen authorization.
  */
-public record ActingMember(int memberId, String displayName) {
+public record ActingMember(int memberId, String displayName, String timeZone) {
 }

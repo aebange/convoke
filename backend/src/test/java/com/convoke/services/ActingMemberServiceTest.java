@@ -52,6 +52,7 @@ class ActingMemberServiceTest {
 
         assertEquals(101, actor.memberId());
         assertEquals("Alice", actor.displayName());
+        assertEquals("Europe/London", actor.timeZone());
 
         ArgumentCaptor<SqlParameterSource> params = ArgumentCaptor.forClass(SqlParameterSource.class);
         verify(namedParameterJdbcTemplate).queryForRowSet(contains("FROM members"), params.capture());
@@ -79,6 +80,7 @@ class ActingMemberServiceTest {
         when(row.next()).thenReturn(true);
         when(row.getInt("id")).thenReturn(id);
         when(row.getString("display_name")).thenReturn(displayName);
+        when(row.getString("time_zone")).thenReturn("Europe/London");
         return row;
     }
 }

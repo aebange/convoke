@@ -162,7 +162,7 @@ class EventControllerTest {
     @Test
     void createWithValidBodyReturnsCreated() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
                 .thenReturn(event(42, "Games night"));
@@ -186,7 +186,7 @@ class EventControllerTest {
     @Test
     void createWithTimedEventReturnsCreated() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         GetEventDTO timed = event(42, "Games night");
         timed.setLocation("The Blue Door");
         timed.setAllDay(false);
@@ -215,7 +215,7 @@ class EventControllerTest {
     @Test
     void createWithVotingConfigReturnsCreated() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         Instant cutoff = Instant.parse("2027-01-15T18:00:00Z");
         GetEventDTO withVoting = event(42, "Games night");
         VotingConfigDTO config = new VotingConfigDTO();
@@ -259,7 +259,7 @@ class EventControllerTest {
     @Test
     void createWithInvalidVotingConfigReturnsBadRequest() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
                 .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST, "A voting cutoff is required"));
@@ -278,7 +278,7 @@ class EventControllerTest {
     @Test
     void createWithResolutionSettingsBindsThem() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         Instant cutoff = Instant.parse("2027-01-15T18:00:00Z");
         GetEventDTO withVoting = event(42, "Games night");
         VotingConfigDTO config = new VotingConfigDTO();
@@ -320,7 +320,7 @@ class EventControllerTest {
     @Test
     void updateWithResolutionSettingsBindsThem() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         Instant cutoff = Instant.parse("2027-01-15T18:00:00Z");
         GetEventDTO updated = event(42, "Games night");
         VotingConfigDTO config = new VotingConfigDTO();
@@ -361,7 +361,7 @@ class EventControllerTest {
     @Test
     void invalidResolutionSettingsMapToBadRequest() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
                 .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -395,7 +395,7 @@ class EventControllerTest {
     @Test
     void createWithBlankTitleReturnsBadRequest() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.create(eq(7), eq(actor), any(SaveEventDTO.class)))
                 .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST, "A title is required"));
@@ -434,7 +434,7 @@ class EventControllerTest {
     @Test
     void updateReturnsOkAndUsesActingMember() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         GetEventDTO updated = event(42, "Games night 2");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.update(eq(7), eq(actor), eq(42), any(UpdateEventDTO.class)))
@@ -484,7 +484,7 @@ class EventControllerTest {
     @Test
     void updateMapsVoteResetConflictToJsonBody() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.update(eq(7), eq(actor), eq(42), any(UpdateEventDTO.class)))
                 .thenThrow(new VoteResetRequiredException(3));
@@ -503,7 +503,7 @@ class EventControllerTest {
     @Test
     void addDateReturnsCreatedAndUsesActingMember() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         GetEventDTO updated = event(42, "Games night");
         updated.setDates(List.of(date(12, LocalDate.of(2027, 1, 12))));
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
@@ -541,7 +541,7 @@ class EventControllerTest {
     @Test
     void addDateMapsForbiddenTo403() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.addDate(eq(7), eq(42), eq(actor), any(AddEventDateDTO.class)))
                 .thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN,
@@ -559,7 +559,7 @@ class EventControllerTest {
     @Test
     void castVoteReturnsOkAndUsesActingMember() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         GetEventDTO updated = event(42, "Games night");
         updated.setDates(List.of(date(11, LocalDate.of(2027, 1, 11))));
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
@@ -596,7 +596,7 @@ class EventControllerTest {
     @Test
     void castVoteMapsConflictTo409() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.castVote(eq(7), eq(42), eq(11), eq(actor), any(CastVoteDTO.class)))
                 .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT,
@@ -614,7 +614,7 @@ class EventControllerTest {
     @Test
     void castVoteMapsValidationErrorTo400() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.castVote(eq(7), eq(42), eq(11), eq(actor), any(CastVoteDTO.class)))
                 .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -632,7 +632,7 @@ class EventControllerTest {
     @Test
     void confirmDateReturnsOkAndUsesActingMember() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         GetEventDTO confirmed = event(42, "Games night");
         confirmed.setStatus("CONFIRMED");
         confirmed.setConfirmedDateId(11);
@@ -657,7 +657,7 @@ class EventControllerTest {
     @Test
     void cancelReturnsOkAndUsesActingMember() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         GetEventDTO cancelled = event(42, "Games night");
         cancelled.setStatus("CANCELLED");
         cancelled.setCancelledAt(Instant.parse("2026-12-14T10:15:30Z"));
@@ -703,7 +703,7 @@ class EventControllerTest {
     @Test
     void cancelMapsConflictTo409() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.cancel(7, actor, 42))
                 .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT,
@@ -733,7 +733,7 @@ class EventControllerTest {
     @Test
     void confirmDateMapsForbiddenAndConflict() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.confirmDate(7, 42, 11, actor))
                 .thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN,
@@ -761,7 +761,7 @@ class EventControllerTest {
     @Test
     void rsvpReturnsOkAndUsesActingMember() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         GetEventDTO updated = event(42, "Games night");
         updated.setStatus("CONFIRMED");
         GetEventRsvpDTO rsvp = new GetEventRsvpDTO();
@@ -795,7 +795,7 @@ class EventControllerTest {
     @Test
     void rsvpDefaultsGuestCountToZero() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         GetEventDTO updated = event(42, "Games night");
         updated.setStatus("CONFIRMED");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
@@ -872,7 +872,7 @@ class EventControllerTest {
     @Test
     void rsvpMapsConflictTo409() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.setRsvp(eq(7), eq(42), eq(actor), any(SaveRsvpDTO.class)))
                 .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT,
@@ -890,7 +890,7 @@ class EventControllerTest {
     @Test
     void rsvpMapsInvalidStatusErrorTo400() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
         when(eventService.setRsvp(eq(7), eq(42), eq(actor), any(SaveRsvpDTO.class)))
                 .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST,

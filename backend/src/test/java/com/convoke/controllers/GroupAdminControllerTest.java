@@ -224,7 +224,7 @@ class GroupAdminControllerTest {
                         .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"adminPassphrase\":\"admin456\",\"actorMemberId\":101,"
-                                + "\"displayName\":\"Dana\"}"))
+                                + "\"displayName\":\"Dana\",\"timeZone\":\"Europe/London\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(202))
                 .andExpect(jsonPath("$.displayName").value("Dana"));

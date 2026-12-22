@@ -153,7 +153,7 @@ class AvailabilityLocalPostgresTest {
                 group.groupId(), group.memberId(), dayDto(day, AvailabilityStatus.FREE), actor(group));
         availabilityService.create(
                 group.groupId(), bobId, weeklyDto(1, LocalTime.of(18, 0), LocalTime.of(20, 0), AvailabilityStatus.BUSY),
-                new ActingMember(bobId, bobName));
+                new ActingMember(bobId, bobName, "Europe/London"));
 
         List<GetAvailabilityDTO> entries = availabilityService.list(
                 group.groupId(), day.minusDays(1), day.plusDays(1));
@@ -219,7 +219,7 @@ class AvailabilityLocalPostgresTest {
 
         assertThatThrownBy(() -> availabilityService.create(
                 groupA.groupId(), groupA.memberId(), dayDto(day, AvailabilityStatus.FREE),
-                new ActingMember(groupB.memberId(), groupB.memberName())))
+                new ActingMember(groupB.memberId(), groupB.memberName(), "Europe/London")))
                 .isInstanceOf(ResponseStatusException.class);
 
         assertThat(availabilityCount(groupA.groupId(), groupA.memberId())).isZero();
@@ -268,10 +268,10 @@ class AvailabilityLocalPostgresTest {
 
         assertStatus(() -> availabilityService.update(
                 group.groupId(), bobId, aliceEntry.getId(), dayDto(day, AvailabilityStatus.BUSY),
-                new ActingMember(bobId, bobName)),
+                new ActingMember(bobId, bobName, "Europe/London")),
                 404);
         assertStatus(() -> availabilityService.delete(
-                group.groupId(), bobId, aliceEntry.getId(), new ActingMember(bobId, bobName)),
+                group.groupId(), bobId, aliceEntry.getId(), new ActingMember(bobId, bobName, "Europe/London")),
                 404);
         assertStatus(() -> availabilityService.update(
                 group.groupId(), group.memberId(), otherGroupEntryId, dayDto(day, AvailabilityStatus.BUSY),
@@ -397,7 +397,7 @@ class AvailabilityLocalPostgresTest {
     }
 
     private ActingMember actor(GroupFixture group) {
-        return new ActingMember(group.memberId(), group.memberName());
+        return new ActingMember(group.memberId(), group.memberName(), "Europe/London");
     }
 
     private void assertStatus(ThrowingCall call, int expectedStatus) {
@@ -462,8 +462,8 @@ class AvailabilityLocalPostgresTest {
 
     private int addMember(int groupId, String displayName) {
         Integer memberId = namedParameterJdbcTemplate.queryForObject("""
-                        INSERT INTO members (group_id, display_name, avatar)
-                        VALUES (:groupId, :displayName, 'default')
+                        INSERT INTO members (group_id, display_name, avatar, time_zone)
+                        VALUES (:groupId, :displayName, 'default', 'UTC')
                         RETURNING id
                         """,
                 new MapSqlParameterSource()

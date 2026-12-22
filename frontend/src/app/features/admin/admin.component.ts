@@ -574,11 +574,12 @@ export class AdminComponent implements OnDestroy {
     }
 
     const displayName = String(this.addMemberForm.value.displayName ?? '').trim();
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     this.setBusy(true);
     this.setStatus(null);
     this.openPopover = null;
 
-    this.groupService.addMemberAsAdmin(this.currentGroupName, {...request, displayName}).subscribe({
+    this.groupService.addMemberAsAdmin(this.currentGroupName, {...request, displayName, timeZone}).subscribe({
       next: () => {
         this.addMemberForm.reset();
         this.reloadRoster();

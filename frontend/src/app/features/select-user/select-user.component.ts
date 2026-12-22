@@ -195,6 +195,7 @@ export class SelectUserComponent implements OnDestroy {
       groupId: 0,
       displayName: candidate.displayName,
       avatar: 'default',
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       createdAt: ''
     };
   }
@@ -224,7 +225,8 @@ export class SelectUserComponent implements OnDestroy {
       );
     }
 
-    return this.groupService.createMember(groupName, {displayName: candidate.displayName}).pipe(
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    return this.groupService.createMember(groupName, {displayName: candidate.displayName, timeZone}).pipe(
       tap(member => {
         this.memberSessionService.setActiveMember(member);
         this.candidateSubject.next({kind: 'existing', member});

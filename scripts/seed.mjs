@@ -118,6 +118,29 @@ function memberKey(name) {
   return String(name ?? '').trim().toLowerCase();
 }
 
+function memberDisplayName(member) {
+  if (member && typeof member === 'object' && !Array.isArray(member)) {
+    return member.displayName;
+  }
+  return member;
+}
+
+function memberTimeZone(member) {
+  if (member && typeof member === 'object' && !Array.isArray(member)) {
+    return member.timeZone;
+  }
+  return undefined;
+}
+
+function supportedTimeZones() {
+  if (typeof Intl.supportedValuesOf === 'function') {
+    return new Set(['UTC', ...Intl.supportedValuesOf('timeZone')]);
+  }
+  return new Set(['UTC', 'Europe/London', 'America/New_York', 'Asia/Tokyo', 'America/Los_Angeles']);
+}
+
+const TIME_ZONES = supportedTimeZones();
+
 function canonicalMember(group, name) {
   if (name === null || name === undefined || !Array.isArray(group.members)) {
     return null;
@@ -126,8 +149,8 @@ function canonicalMember(group, name) {
   if (!key) {
     return null;
   }
-  const found = group.members.find((member) => memberKey(member) === key);
-  return found === undefined ? null : String(found).trim();
+  const found = group.members.find((member) => memberKey(memberDisplayName(member)) === key);
+  return found === undefined ? null : String(memberDisplayName(found)).trim();
 }
 
 function pad2(value) {
@@ -276,7 +299,8 @@ function validateScenarios() {
       continue;
     }
     const seen = new Set();
-    for (const name of group.members) {
+    for (const member of group.members) {
+      const name = memberDisplayName(member);
       const key = String(name ?? '').trim().toLowerCase();
       if (!key) {
         problems.push(`${group.name} (blank member name)`);
@@ -284,6 +308,11 @@ function validateScenarios() {
         problems.push(`${group.name} (duplicate member "${name}")`);
       } else {
         seen.add(key);
+      }
+      const timeZone = String(memberTimeZone(member) ?? '').trim();
+      if (!timeZone || timeZone.length > 64
+        || (timeZone !== 'UTC' && (!timeZone.includes('/') || !TIME_ZONES.has(timeZone)))) {
+        problems.push(`${group.name} (invalid timezone "${timeZone}" for "${name}")`);
       }
     }
 
@@ -812,7 +841,10 @@ async function apiSeed() {
           name: group.name,
           password: group.password,
           adminPassphrase: group.adminPassphrase,
-          memberNames: group.members,
+          members: group.members.map((member) => ({
+            displayName: String(memberDisplayName(member)).trim(),
+            timeZone: String(memberTimeZone(member)).trim(),
+          })),
         }),
       });
       const body = await response.text();
@@ -965,6 +997,12 @@ function sqlMemberId(group, memberName) {
     `and lower(m.display_name) = lower(${quote(memberName)}))`;
 }
 
+function sqlMemberTimeZone(group, memberName) {
+  return `(select m.time_zone from members m join groups g on g.id = m.group_id ` +
+    `where lower(g.name) = lower(${quote(group.name)}) ` +
+    `and lower(m.display_name) = lower(${quote(memberName)}))`;
+}
+
 function sqlEventId(group, title) {
   return `(select e.id from events e join groups g on g.id = e.group_id ` +
     `where lower(g.name) = lower(${quote(group.name)}) ` +
@@ -1103,12 +1141,13 @@ function appendEventSql(group, event, now, dbStatements, historyStatements) {
   // Create the event as PROPOSED first (single-date confirmations are updated after dates exist).
   dbStatements.push(
     'insert into events (group_id, created_by, title, description, status, ' +
-    'location, all_day, start_time, end_time, voting_cutoff, resolution_mode, ' +
+    'location, all_day, start_time, end_time, time_zone, voting_cutoff, resolution_mode, ' +
     'members_can_add_dates) ' +
     'values (' +
     `${sqlGroupId(group)}, ${sqlMemberId(group, proposer)}, ${quote(state.title)}, ` +
     `${sqlTextOrNull(state.description)}, 'PROPOSED', ${sqlTextOrNull(state.location)}, ` +
     `${state.allDay}, ${sqlTimeOrNull(state.startTime)}, ${sqlTimeOrNull(state.endTime)}, ` +
+    `${state.allDay ? 'null' : sqlMemberTimeZone(group, proposer)}, ` +
     `${sqlInstantOrNull(state.votingConfig?.votingCutoff ?? null)}, ` +
     `${quote(state.votingConfig?.resolutionMode ?? 'AUTOMATIC')}, ` +
     `${state.votingConfig ? state.votingConfig.membersCanAddDates : true});`
@@ -1297,6 +1336,7 @@ function appendEventSql(group, event, now, dbStatements, historyStatements) {
         `all_day = ${after.allDay}, ` +
         `start_time = ${sqlTimeOrNull(after.startTime)}, ` +
         `end_time = ${sqlTimeOrNull(after.endTime)}, ` +
+        `time_zone = ${after.allDay ? 'null' : `coalesce(time_zone, ${sqlMemberTimeZone(group, member)})`}, ` +
         `voting_cutoff = ${sqlInstantOrNull(effectiveVoting?.votingCutoff ?? null)}, ` +
         `resolution_mode = ${quote(effectiveVoting?.resolutionMode ?? 'AUTOMATIC')}, ` +
         `members_can_add_dates = ${effectiveVoting ? effectiveVoting.membersCanAddDates : true}, ` +
@@ -1383,7 +1423,9 @@ function sqlSeed(psql) {
   }
 
   const memberRows = groups.flatMap((group) =>
-    (group.members || []).map((name) => `  (${quote(group.name)}, ${quote(name)})`));
+    (group.members || []).map((member) => `  (${quote(group.name)}, ` +
+      `${quote(String(memberDisplayName(member)).trim())}, ` +
+      `${quote(String(memberTimeZone(member)).trim())})`));
 
   const now = new Date();
   const dbStatements = [
@@ -1394,11 +1436,11 @@ function sqlSeed(psql) {
     groups.map((group) =>
       `  (${quote(group.name)}, ${quote(group.passwordHash)}, ${quote(group.adminPassphraseHash)})`).join(',\n') + ';',
     ...(memberRows.length > 0 ? [
-      'insert into members (group_id, display_name, avatar)',
-      'select g.id, v.display_name, \'default\'',
+      'insert into members (group_id, display_name, avatar, time_zone)',
+      'select g.id, v.display_name, \'default\', v.time_zone',
       'from (values',
       memberRows.join(',\n'),
-      ') as v(group_name, display_name)',
+      ') as v(group_name, display_name, time_zone)',
       'join groups g on lower(g.name) = lower(v.group_name);',
     ] : []),
   ];

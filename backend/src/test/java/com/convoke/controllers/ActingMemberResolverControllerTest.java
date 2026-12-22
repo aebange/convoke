@@ -73,7 +73,7 @@ class ActingMemberResolverControllerTest {
 
     @Test
     void resolvesTheActingMemberFromTheHeader() throws Exception {
-        when(actingMemberService.resolve(7, 101)).thenReturn(new ActingMember(101, "Alice"));
+        when(actingMemberService.resolve(7, 101)).thenReturn(new ActingMember(101, "Alice", "Europe/London"));
 
         mockMvc.perform(post("/api/test/acting-member")
                         .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION))
@@ -129,7 +129,7 @@ class ActingMemberResolverControllerTest {
 
     @Test
     void validatesAgainstTheGroupInTheJwt() throws Exception {
-        when(actingMemberService.resolve(8, 101)).thenReturn(new ActingMember(101, "Alice"));
+        when(actingMemberService.resolve(8, 101)).thenReturn(new ActingMember(101, "Alice", "Europe/London"));
 
         mockMvc.perform(post("/api/test/acting-member")
                         .header("Authorization", "Bearer " + jwtService.issue(8, "OtherGroup", SESSION_VERSION))

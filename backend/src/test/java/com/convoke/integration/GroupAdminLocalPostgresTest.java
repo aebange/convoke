@@ -524,13 +524,33 @@ class GroupAdminLocalPostgresTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(adminCreateMemberBody(ADMIN_PASSPHRASE, groupA.memberId(), addedName)))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.displayName").value(addedName));
+                .andExpect(jsonPath("$.displayName").value(addedName))
+                .andExpect(jsonPath("$.timeZone").value("Europe/London"));
 
         assertThat(memberCount(groupA.groupId())).isEqualTo(2);
         Map<String, Object> entry = onlyHistoryEntry(groupA.groupId());
         assertThat(entry.get("actor_name")).isEqualTo(groupA.memberName());
         assertThat(entry.get("action")).isEqualTo("MEMBER_ADDED");
         assertThat(entry.get("details")).isEqualTo("Added " + addedName);
+    }
+
+    @Test
+    void adminAddMemberRejectsInvalidTimeZone() throws Exception {
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
+
+        mockMvc.perform(post("/api/groups/{name}/admin/members", groupA.groupName())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "adminPassphrase", ADMIN_PASSPHRASE,
+                                "actorMemberId", groupA.memberId(),
+                                "displayName", "Dana-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8),
+                                "timeZone", "GMT+2"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Invalid timezone"));
+
+        assertThat(memberCount(groupA.groupId())).isEqualTo(1);
+        assertThat(historyCount(groupA.groupId())).isZero();
     }
 
     @Test
@@ -645,7 +665,8 @@ class GroupAdminLocalPostgresTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "actorMemberId", groupA.memberId(),
-                                "displayName", "NeverAdded"))))
+                                "displayName", "NeverAdded",
+                                "timeZone", "Europe/London"))))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(delete("/api/groups/{name}/admin/members/{memberId}", groupA.groupName(), targetId)
@@ -716,7 +737,7 @@ class GroupAdminLocalPostgresTest {
                                 "name", groupName,
                                 "password", GROUP_PASSWORD,
                                 "adminPassphrase", ADMIN_PASSPHRASE,
-                                "memberNames", List.of(memberName)))))
+                                "members", List.of(Map.of("displayName", memberName, "timeZone", "Europe/London"))))))
                 .andExpect(status().isCreated())
                 .andReturn();
 
@@ -766,7 +787,8 @@ class GroupAdminLocalPostgresTest {
         return objectMapper.writeValueAsString(Map.of(
                 "adminPassphrase", adminPassphrase,
                 "actorMemberId", actorMemberId,
-                "displayName", displayName));
+                "displayName", displayName,
+                "timeZone", "Europe/London"));
     }
 
     private int createEventDirect(int groupId, int createdBy, String title) {
@@ -833,8 +855,8 @@ class GroupAdminLocalPostgresTest {
 
     private int addMemberDirect(int groupId, String displayName) {
         Integer memberId = namedParameterJdbcTemplate.queryForObject("""
-                        INSERT INTO members (group_id, display_name, avatar)
-                        VALUES (:groupId, :displayName, 'default')
+                        INSERT INTO members (group_id, display_name, avatar, time_zone)
+                        VALUES (:groupId, :displayName, 'default', 'UTC')
                         RETURNING id
                         """,
                 new MapSqlParameterSource()

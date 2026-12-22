@@ -248,8 +248,8 @@ class GroupHistoryLocalPostgresTest {
 
         assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
             namedParameterJdbcTemplate.update("""
-                            INSERT INTO members (group_id, display_name, avatar)
-                            VALUES (:groupId, :displayName, 'default')
+                            INSERT INTO members (group_id, display_name, avatar, time_zone)
+                            VALUES (:groupId, :displayName, 'default', 'UTC')
                             """,
                     new MapSqlParameterSource()
                             .addValue("groupId", groupA.groupId())
@@ -297,8 +297,8 @@ class GroupHistoryLocalPostgresTest {
 
     private int addMember(int groupId, String displayName) {
         Integer memberId = namedParameterJdbcTemplate.queryForObject("""
-                        INSERT INTO members (group_id, display_name, avatar)
-                        VALUES (:groupId, :displayName, 'default')
+                        INSERT INTO members (group_id, display_name, avatar, time_zone)
+                        VALUES (:groupId, :displayName, 'default', 'UTC')
                         RETURNING id
                         """,
                 new MapSqlParameterSource()

@@ -153,7 +153,8 @@ class AdminThrottleLocalPostgresTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
                                 "actorMemberId", groupA.memberId(),
-                                "displayName", "NeverAdded"))))
+                                "displayName", "NeverAdded",
+                                "timeZone", "Europe/London"))))
                 .andExpect(status().isForbidden())
                 .andExpect(content().string("Incorrect admin passphrase"));
 
@@ -418,7 +419,7 @@ class AdminThrottleLocalPostgresTest {
                                 "name", groupName,
                                 "password", GROUP_PASSWORD,
                                 "adminPassphrase", ADMIN_PASSPHRASE,
-                                "memberNames", List.of(memberName)))))
+                                "members", List.of(Map.of("displayName", memberName, "timeZone", "Europe/London"))))))
                 .andExpect(status().isCreated())
                 .andReturn();
 
@@ -464,7 +465,8 @@ class AdminThrottleLocalPostgresTest {
         return objectMapper.writeValueAsString(Map.of(
                 "adminPassphrase", adminPassphrase,
                 "actorMemberId", actorMemberId,
-                "displayName", displayName));
+                "displayName", displayName,
+                "timeZone", "Europe/London"));
     }
 
     private String tokenFor(GroupFixture group) {

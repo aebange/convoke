@@ -255,7 +255,7 @@ class EventServiceTest {
                 anyString(), any(SqlParameterSource.class))).thenReturn(eventRow);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> eventService().setRsvp(7, 42, new ActingMember(5, "Alice"), dto));
+                () -> eventService().setRsvp(7, 42, new ActingMember(5, "Alice", "Europe/London"), dto));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         assertEquals("RSVPs open once the date is confirmed", ex.getReason());
@@ -273,7 +273,7 @@ class EventServiceTest {
                 anyString(), any(SqlParameterSource.class))).thenReturn(eventRow);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> eventService().setRsvp(7, 99, new ActingMember(5, "Alice"), dto));
+                () -> eventService().setRsvp(7, 99, new ActingMember(5, "Alice", "Europe/London"), dto));
 
         assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
         assertEquals("Event not found", ex.getReason());
@@ -297,7 +297,7 @@ class EventServiceTest {
                 anyString(), any(SqlParameterSource.class))).thenReturn(eventRow);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> eventService().cancel(7, new ActingMember(5, "Alice"), 42));
+                () -> eventService().cancel(7, new ActingMember(5, "Alice", "Europe/London"), 42));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         assertEquals("Event is already cancelled", ex.getReason());
@@ -335,7 +335,7 @@ class EventServiceTest {
                 contains("FROM event_rsvps r"), any(SqlParameterSource.class)))
                 .thenReturn(emptyRsvps);
 
-        GetEventDTO cancelled = eventService().cancel(7, new ActingMember(5, "Alice"), 42);
+        GetEventDTO cancelled = eventService().cancel(7, new ActingMember(5, "Alice", "Europe/London"), 42);
 
         assertEquals("CANCELLED", cancelled.getStatus());
         assertEquals("Games night", cancelled.getTitle());
@@ -358,7 +358,7 @@ class EventServiceTest {
         dto.setOptionId(3);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> eventService().castVote(7, 42, 11, new ActingMember(5, "Alice"), dto));
+                () -> eventService().castVote(7, 42, 11, new ActingMember(5, "Alice", "Europe/London"), dto));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         assertEquals("Event is cancelled", ex.getReason());
@@ -376,7 +376,7 @@ class EventServiceTest {
         dto.setDate(LocalDate.now().plusDays(2));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> eventService().addDate(7, 42, new ActingMember(5, "Alice"), dto));
+                () -> eventService().addDate(7, 42, new ActingMember(5, "Alice", "Europe/London"), dto));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         assertEquals("Event is cancelled", ex.getReason());
@@ -392,7 +392,7 @@ class EventServiceTest {
                 anyString(), any(SqlParameterSource.class))).thenReturn(eventRow);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> eventService().confirmDate(7, 42, 11, new ActingMember(5, "Alice")));
+                () -> eventService().confirmDate(7, 42, 11, new ActingMember(5, "Alice", "Europe/London")));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
         assertEquals("Event is cancelled", ex.getReason());
@@ -408,7 +408,7 @@ class EventServiceTest {
                 anyString(), any(SqlParameterSource.class))).thenReturn(eventRow);
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> eventService().setRsvp(7, 42, new ActingMember(5, "Alice"),
+                () -> eventService().setRsvp(7, 42, new ActingMember(5, "Alice", "Europe/London"),
                         rsvpDto("GOING", 0)));
 
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());

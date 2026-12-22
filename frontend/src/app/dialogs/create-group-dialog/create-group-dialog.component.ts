@@ -502,9 +502,11 @@ export class CreateGroupDialogComponent implements OnInit {
     const name = this.trimmedValue(this.groupNameControl);
     const password = this.groupPasswordControl.value;
     const adminPassphrase = this.adminPassphraseControl.value;
-    const memberNames = [this.trimmedValue(this.yourNameControl)];
+    const displayName = this.trimmedValue(this.yourNameControl);
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const members = [{displayName, timeZone}];
 
-    this.groupService.createGroup({name, password, adminPassphrase, memberNames}).subscribe({
+    this.groupService.createGroup({name, password, adminPassphrase, members}).subscribe({
       next: (created: GroupDetail) => {
         this.createdGroup = created;
 

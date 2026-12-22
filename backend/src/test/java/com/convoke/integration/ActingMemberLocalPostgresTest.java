@@ -180,8 +180,8 @@ class ActingMemberLocalPostgresTest {
         createdGroupIds.add(groupId);
 
         Integer memberId = namedParameterJdbcTemplate.queryForObject("""
-                        INSERT INTO members (group_id, display_name, avatar)
-                        VALUES (:groupId, :displayName, 'default')
+                        INSERT INTO members (group_id, display_name, avatar, time_zone)
+                        VALUES (:groupId, :displayName, 'default', 'UTC')
                         RETURNING id
                         """,
                 new MapSqlParameterSource()
