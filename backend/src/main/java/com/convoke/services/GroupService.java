@@ -8,6 +8,7 @@ import com.convoke.models.members.GetMemberDTO;
 import com.convoke.models.members.UpdateMemberTimeZoneDTO;
 import com.convoke.security.AdminThrottle;
 import com.convoke.security.AdminThrottledException;
+import com.convoke.utilities.TimeZones;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -20,7 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -38,8 +38,6 @@ public class GroupService {
     private static final int SECRET_MAX_BYTES = 72;
     private static final int MEMBER_NAME_MAX_LENGTH = 50;
     private static final int MEMBER_MAX_COUNT = 50;
-    private static final int TIME_ZONE_MAX_LENGTH = 64;
-    private static final Set<String> VALID_TIME_ZONES = Set.copyOf(ZoneId.getAvailableZoneIds());
 
     // Avatars are not collected at creation; CON-20 owns avatar selection.
     // "default" is a reserved sentinel meaning "no avatar chosen"; CON-20 must special-case it.
@@ -353,23 +351,13 @@ public class GroupService {
         Set<String> seen = new HashSet<>();
         for (CreateGroupMemberDTO rawMember : members) {
             String name = normalizeMemberName(rawMember != null ? rawMember.getDisplayName() : null);
-            String timeZone = validateTimeZone(rawMember != null ? rawMember.getTimeZone() : null);
+            String timeZone = TimeZones.validate(rawMember != null ? rawMember.getTimeZone() : null);
             if (!seen.add(name.toLowerCase(Locale.ROOT))) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Member names must be unique");
             }
             normalized.add(new CreateGroupMemberDTO(name, timeZone));
         }
         return normalized;
-    }
-
-    String validateTimeZone(String rawTimeZone) {
-        String timeZone = rawTimeZone != null ? rawTimeZone.trim() : "";
-        if (timeZone.isEmpty() || timeZone.length() > TIME_ZONE_MAX_LENGTH
-                || !VALID_TIME_ZONES.contains(timeZone)
-                || (!timeZone.equals("UTC") && !timeZone.contains("/"))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid timezone");
-        }
-        return timeZone;
     }
 
     String normalizeMemberName(String rawName) {
@@ -510,7 +498,7 @@ public class GroupService {
     public GetMemberDTO addMember(String name, int authenticatedGroupId, CreateMemberDTO createMemberDTO) {
         GetGroupDetailDTO group = fetchGroupForUpdate(name, authenticatedGroupId);
         String displayName = normalizeMemberName(createMemberDTO != null ? createMemberDTO.getDisplayName() : null);
-        String timeZone = validateTimeZone(createMemberDTO != null ? createMemberDTO.getTimeZone() : null);
+        String timeZone = TimeZones.validate(createMemberDTO != null ? createMemberDTO.getTimeZone() : null);
 
         if (fetchMemberCount(group.getId()) >= MEMBER_MAX_COUNT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -536,7 +524,7 @@ public class GroupService {
 
         String displayName = normalizeMemberName(
                 adminCreateMemberDTO != null ? adminCreateMemberDTO.getDisplayName() : null);
-        String timeZone = validateTimeZone(
+        String timeZone = TimeZones.validate(
                 adminCreateMemberDTO != null ? adminCreateMemberDTO.getTimeZone() : null);
         if (fetchMemberCount(group.id()) >= MEMBER_MAX_COUNT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -559,7 +547,7 @@ public class GroupService {
                                              UpdateMemberTimeZoneDTO updateMemberTimeZoneDTO,
                                              ActingMember actor) {
         GetGroupDetailDTO group = fetchGroupForUpdate(name, authenticatedGroupId);
-        String timeZone = validateTimeZone(
+        String timeZone = TimeZones.validate(
                 updateMemberTimeZoneDTO != null ? updateMemberTimeZoneDTO.getTimeZone() : null);
 
         SqlRowSet rs;

@@ -29,6 +29,7 @@ import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -144,6 +145,75 @@ class AvailabilityApiLocalPostgresTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.action=='AVAILABILITY_ADDED')]", hasSize(3)))
                 .andExpect(jsonPath("$[0].actorName").value(bob.name()));
+    }
+
+    @Test
+    void storesActorTimeZoneForTimedEntriesAndNullForWholeDayEntries() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+        LocalDate day = LocalDate.now().plusDays(10);
+
+        setMemberTimeZone(alice.id(), "America/New_York");
+        setMemberTimeZone(bob.id(), "Asia/Tokyo");
+
+        int dayEntryId = createEntry(group, alice, alice, token,
+                "{\"kind\":\"DAY\",\"date\":\"" + day + "\"}");
+        int blockEntryId = createEntry(group, alice, alice, token,
+                "{\"kind\":\"BLOCK\",\"date\":\"" + day
+                        + "\",\"startTime\":\"09:00\",\"endTime\":\"10:00\"}");
+        int weeklyDayEntryId = createEntry(group, alice, alice, token,
+                "{\"kind\":\"WEEKLY\",\"dayOfWeek\":3}");
+        int weeklyTimedEntryId = createEntry(group, alice, alice, token,
+                "{\"kind\":\"WEEKLY\",\"dayOfWeek\":3,\"startTime\":\"18:00\",\"endTime\":\"20:00\"}");
+
+        assertThat(entryTimeZone(dayEntryId)).isNull();
+        assertThat(entryTimeZone(blockEntryId)).isEqualTo("America/New_York");
+        assertThat(entryTimeZone(weeklyDayEntryId)).isNull();
+        assertThat(entryTimeZone(weeklyTimedEntryId)).isEqualTo("America/New_York");
+
+        mockMvc.perform(put("/api/groups/{name}/members/{memberId}/availability/{entryId}",
+                        group.groupName(), alice.id(), blockEntryId)
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", String.valueOf(bob.id()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"kind\":\"BLOCK\",\"date\":\"" + day
+                                + "\",\"startTime\":\"11:00\",\"endTime\":\"12:00\"}"))
+                .andExpect(status().isOk());
+
+        assertThat(entryTimeZone(blockEntryId)).isEqualTo("Asia/Tokyo");
+    }
+
+    private int createEntry(GroupFixture group,
+                            Member target,
+                            Member actor,
+                            String token,
+                            String body) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/groups/{name}/members/{memberId}/availability",
+                        group.groupName(), target.id())
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", String.valueOf(actor.id()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return JsonPath.read(result.getResponse().getContentAsString(), "$.id");
+    }
+
+    private void setMemberTimeZone(int memberId, String timeZone) {
+        namedParameterJdbcTemplate.update(
+                "UPDATE members SET time_zone = :timeZone WHERE id = :memberId",
+                new MapSqlParameterSource()
+                        .addValue("timeZone", timeZone)
+                        .addValue("memberId", memberId));
+    }
+
+    private String entryTimeZone(int entryId) {
+        return namedParameterJdbcTemplate.queryForObject(
+                "SELECT time_zone FROM member_availability WHERE id = :entryId",
+                new MapSqlParameterSource("entryId", entryId),
+                String.class);
     }
 
     @Test

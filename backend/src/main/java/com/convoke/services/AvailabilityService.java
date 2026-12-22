@@ -8,6 +8,7 @@ import com.convoke.models.availability.SaveAvailabilityDTO;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.ActingMember;
 import com.convoke.models.members.GetMemberDTO;
+import com.convoke.utilities.TimeZones;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -46,7 +47,8 @@ public class AvailabilityService {
                               LocalDate date,
                               Integer dayOfWeek,
                               LocalTime startTime,
-                              LocalTime endTime) {
+                              LocalTime endTime,
+                              String timeZone) {
     }
 
     public record DateRange(LocalDate from, LocalDate to) {
@@ -179,7 +181,7 @@ public class AvailabilityService {
     @Transactional(rollbackFor = Exception.class)
     public GetAvailabilityDTO create(int groupId, int targetMemberId, SaveAvailabilityDTO dto, ActingMember actor) {
         String memberName = fetchMemberName(groupId, targetMemberId);
-        EntryShape shape = validateShape(dto);
+        EntryShape shape = validateShape(dto, actor);
         assertEntryLimitNotReached(groupId, targetMemberId);
 
         int entryId;
@@ -204,7 +206,7 @@ public class AvailabilityService {
                                      SaveAvailabilityDTO dto,
                                      ActingMember actor) {
         String memberName = fetchMemberName(groupId, targetMemberId);
-        EntryShape shape = validateShape(dto);
+        EntryShape shape = validateShape(dto, actor);
 
         try {
             updateRow(groupId, targetMemberId, entryId, shape);
@@ -248,9 +250,9 @@ public class AvailabilityService {
     private int insert(int groupId, int memberId, EntryShape shape) {
         String sql = """
                 INSERT INTO member_availability
-                    (group_id, member_id, kind, status, on_date, day_of_week, start_time, end_time)
+                    (group_id, member_id, kind, status, on_date, day_of_week, start_time, end_time, time_zone)
                 VALUES
-                    (:groupId, :memberId, :kind, :status, :date, :dayOfWeek, :startTime, :endTime)
+                    (:groupId, :memberId, :kind, :status, :date, :dayOfWeek, :startTime, :endTime, :timeZone)
                 RETURNING id
                 """;
 
@@ -269,7 +271,8 @@ public class AvailabilityService {
                     on_date = :date,
                     day_of_week = :dayOfWeek,
                     start_time = :startTime,
-                    end_time = :endTime
+                    end_time = :endTime,
+                    time_zone = :timeZone
                 WHERE id = :entryId
                   AND member_id = :memberId
                   AND group_id = :groupId
@@ -293,12 +296,13 @@ public class AvailabilityService {
                 .addValue("date", shape.date())
                 .addValue("dayOfWeek", shape.dayOfWeek())
                 .addValue("startTime", shape.startTime())
-                .addValue("endTime", shape.endTime());
+                .addValue("endTime", shape.endTime())
+                .addValue("timeZone", shape.timeZone());
     }
 
     private EntryShape fetchEntryShape(int groupId, int memberId, int entryId) {
         String sql = """
-                SELECT kind, status, on_date, day_of_week, start_time, end_time
+                SELECT kind, status, on_date, day_of_week, start_time, end_time, time_zone
                 FROM member_availability
                 WHERE id = :entryId
                   AND member_id = :memberId
@@ -320,6 +324,7 @@ public class AvailabilityService {
         Integer dayOfWeekValue = rs.wasNull() ? null : dayOfWeek;
         LocalTime startTime = rs.getTime("start_time") != null ? rs.getTime("start_time").toLocalTime() : null;
         LocalTime endTime = rs.getTime("end_time") != null ? rs.getTime("end_time").toLocalTime() : null;
+        String timeZone = rs.getString("time_zone");
 
         return new EntryShape(
                 AvailabilityKind.valueOf(rs.getString("kind")),
@@ -327,7 +332,8 @@ public class AvailabilityService {
                 date,
                 dayOfWeekValue,
                 startTime,
-                endTime);
+                endTime,
+                timeZone);
     }
 
     private GetAvailabilityDTO findById(int groupId, int memberId, int entryId) {
@@ -410,7 +416,7 @@ public class AvailabilityService {
         }
     }
 
-    private EntryShape validateShape(SaveAvailabilityDTO dto) {
+    private EntryShape validateShape(SaveAvailabilityDTO dto, ActingMember actor) {
         if (dto == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Availability is required");
         }
@@ -476,7 +482,8 @@ public class AvailabilityService {
             validateDateRange(date);
         }
 
-        return new EntryShape(kind, status, date, dayOfWeek, startTime, endTime);
+        String timeZone = startTime != null ? TimeZones.validate(actor.timeZone()) : null;
+        return new EntryShape(kind, status, date, dayOfWeek, startTime, endTime, timeZone);
     }
 
     private void validateDateRange(LocalDate date) {

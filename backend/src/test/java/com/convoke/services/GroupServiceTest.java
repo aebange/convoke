@@ -15,6 +15,7 @@ import com.convoke.models.members.GetMemberDTO;
 import com.convoke.models.members.UpdateMemberTimeZoneDTO;
 import com.convoke.security.AdminThrottle;
 import com.convoke.security.AdminThrottledException;
+import com.convoke.utilities.TimeZones;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -255,16 +256,16 @@ class GroupServiceTest {
 
     @Test
     void validatesTimeZones() {
-        assertEquals("Europe/London", groupService.validateTimeZone(" Europe/London "));
-        assertEquals("UTC", groupService.validateTimeZone("UTC"));
-        assertEquals("Etc/UTC", groupService.validateTimeZone("Etc/UTC"));
+        assertEquals("Europe/London", TimeZones.validate(" Europe/London "));
+        assertEquals("UTC", TimeZones.validate("UTC"));
+        assertEquals("Etc/UTC", TimeZones.validate("Etc/UTC"));
     }
 
     @Test
     void rejectsBlankUnknownAndOffsetTimeZones() {
         for (String zone : new String[]{null, "", "   ", "Not/AZone", "+02:00", "GMT+2", "GMT"}) {
             ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                    () -> groupService.validateTimeZone(zone));
+                    () -> TimeZones.validate(zone));
             assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
             assertEquals("Invalid timezone", ex.getReason());
         }
