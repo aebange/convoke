@@ -103,6 +103,22 @@ convoke.auth.login-throttle:
 
 
 ##########################################################
+# Admin Throttle Settings
+#
+# 3 free failed attempts per group across all admin
+# endpoints, then an exponential lockout (60s, 120s, ...,
+# capped at 3600s). Idle entries are forgotten after 3600s.
+# The in-memory map is bounded to protect the JVM.
+##########################################################
+convoke.auth.admin-throttle:
+  free-attempts: 3
+  base-lockout-seconds: 60
+  max-lockout-seconds: 3600
+  reset-after-seconds: 3600
+  max-entries: 10000
+
+
+##########################################################
 # File Upload Settings
 ##########################################################
 spring.servlet.multipart.enabled: true

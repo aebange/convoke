@@ -1,7 +1,7 @@
 import {TestBed} from '@angular/core/testing';
 import {HttpClientTestingModule, HttpTestingController} from '@angular/common/http/testing';
 import {HttpErrorResponse} from '@angular/common/http';
-import {GroupService} from './group.service';
+import {AdminThrottledError, GroupService} from './group.service';
 import {environment} from '../../environments/environment';
 import {
   AdminActionRequest,
@@ -303,5 +303,87 @@ describe('GroupService', () => {
     expect(httpRequest.request.method).toBe('DELETE');
     expect(httpRequest.request.body).toEqual(request);
     httpRequest.flush(null);
+  });
+
+  it('maps a 429 admin response to AdminThrottledError with the Retry-After seconds', () => {
+    let caught: unknown;
+
+    service.verifyAdmin('My Group', {adminPassphrase: 'admin456', actorMemberId: 101}).subscribe({
+      error: error => {
+        caught = error;
+      }
+    });
+
+    httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/admin/verify`).flush('', {
+      status: 429,
+      statusText: 'Too Many Requests',
+      headers: {'Retry-After': '45'}
+    });
+
+    expect(caught).toBeInstanceOf(AdminThrottledError);
+    if (caught instanceof AdminThrottledError) {
+      expect(caught.retryAfterSeconds).toBe(45);
+    }
+  });
+
+  it('defaults the admin throttle wait when Retry-After is missing or invalid', () => {
+    let missing: unknown;
+    let invalid: unknown;
+
+    service.deleteGroupAsAdmin('My Group', {adminPassphrase: 'admin456', actorMemberId: 101}).subscribe({
+      error: error => {
+        missing = error;
+      }
+    });
+    httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/admin`).flush('', {
+      status: 429,
+      statusText: 'Too Many Requests'
+    });
+
+    service.addMemberAsAdmin('My Group', {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101,
+      displayName: 'Dana'
+    }).subscribe({
+      error: error => {
+        invalid = error;
+      }
+    });
+    httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/admin/members`).flush('', {
+      status: 429,
+      statusText: 'Too Many Requests',
+      headers: {'Retry-After': 'soon'}
+    });
+
+    expect(missing).toBeInstanceOf(AdminThrottledError);
+    if (missing instanceof AdminThrottledError) {
+      expect(missing.retryAfterSeconds).toBe(60);
+    }
+    expect(invalid).toBeInstanceOf(AdminThrottledError);
+    if (invalid instanceof AdminThrottledError) {
+      expect(invalid.retryAfterSeconds).toBe(60);
+    }
+  });
+
+  it('leaves non-throttle admin errors as plain HttpErrorResponse', () => {
+    let caught: unknown;
+
+    service.renameGroup('My Group', {
+      adminPassphrase: 'admin456',
+      actorMemberId: 101,
+      newName: 'Another'
+    }).subscribe({
+      error: error => {
+        caught = error;
+      }
+    });
+
+    httpMock.expectOne(`${environment.baseUrl}/api/groups/My%20Group/admin/name`).flush(
+      'Incorrect admin passphrase',
+      {status: 403, statusText: 'Forbidden'}
+    );
+
+    expect(caught).toBeInstanceOf(HttpErrorResponse);
+    expect((caught as HttpErrorResponse).status).toBe(403);
   });
 });
