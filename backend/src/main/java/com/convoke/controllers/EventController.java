@@ -6,6 +6,7 @@ import com.convoke.models.events.ConfirmEventDateDTO;
 import com.convoke.models.events.GetEventDTO;
 import com.convoke.models.events.SaveEventDTO;
 import com.convoke.models.events.SaveRsvpDTO;
+import com.convoke.models.events.UpdateEventDTO;
 import com.convoke.models.members.ActingMember;
 import com.convoke.security.ActingMemberParam;
 import com.convoke.security.GroupPrincipal;
@@ -61,6 +62,19 @@ public class EventController {
         eventService.assertGroupAccess(name, principal.getId());
         GetEventDTO created = eventService.create(principal.getId(), actor, body);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
+    }
+
+    @ResponseBody
+    @RequestMapping(value = "/api/groups/{name}/events/{eventId}", method = RequestMethod.PUT)
+    public ResponseEntity<GetEventDTO> update(
+            @PathVariable("name") String name,
+            @PathVariable("eventId") int eventId,
+            @Valid @RequestBody UpdateEventDTO body,
+            @ActingMemberParam ActingMember actor,
+            @AuthenticationPrincipal GroupPrincipal principal) {
+        eventService.assertGroupAccess(name, principal.getId());
+        GetEventDTO updated = eventService.update(principal.getId(), actor, eventId, body);
+        return ResponseEntity.ok(updated);
     }
 
     @ResponseBody

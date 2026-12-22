@@ -9,6 +9,7 @@ import com.convoke.models.events.GetEventDateDTO;
 import com.convoke.models.events.GetEventRsvpDTO;
 import com.convoke.models.events.SaveEventDTO;
 import com.convoke.models.events.SaveRsvpDTO;
+import com.convoke.models.events.UpdateEventDTO;
 import com.convoke.models.events.VotingConfigDTO;
 import com.convoke.models.members.ActingMember;
 import com.convoke.security.JwtService;
@@ -19,6 +20,7 @@ import com.convoke.services.EventService;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.GroupDetailsService;
 import com.convoke.services.GroupSessionService;
+import com.convoke.services.VoteResetRequiredException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -311,6 +313,75 @@ class EventControllerTest {
                 .andExpect(jsonPath("$.dates[0].votes").isEmpty());
     }
 
+
+    @Test
+    void updateReturnsOkAndUsesActingMember() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        GetEventDTO updated = event(42, "Games night 2");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.update(eq(7), eq(actor), eq(42), any(UpdateEventDTO.class)))
+                .thenReturn(updated);
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night 2\",\"description\":\"Bring snacks\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(42))
+                .andExpect(jsonPath("$.title").value("Games night 2"))
+                .andExpect(jsonPath("$.description").value("Bring snacks"));
+
+        verify(eventService).assertGroupAccess("MyGroup", 7);
+        verify(eventService).update(eq(7), eq(actor), eq(42),
+                argThat(dto -> "Games night 2".equals(dto.getTitle())
+                        && "Bring snacks".equals(dto.getDescription())));
+    }
+
+    @Test
+    void updateRequiresAuthentication() throws Exception {
+        mockMvc.perform(put("/api/groups/MyGroup/events/42")
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\"}"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(eventService);
+    }
+
+    @Test
+    void updateWithoutActingMemberHeaderReturnsBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Acting member is required")));
+
+        verifyNoInteractions(eventService);
+    }
+
+    @Test
+    void updateMapsVoteResetConflictToJsonBody() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        ActingMember actor = new ActingMember(5, "Alice");
+        when(actingMemberService.resolve(7, 5)).thenReturn(actor);
+        when(eventService.update(eq(7), eq(actor), eq(42), any(UpdateEventDTO.class)))
+                .thenThrow(new VoteResetRequiredException(3));
+
+        mockMvc.perform(put("/api/groups/MyGroup/events/42")
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", "5")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.code").value("VOTE_RESET_REQUIRED"))
+                .andExpect(jsonPath("$.voteCount").value(3));
+    }
 
     @Test
     void addDateReturnsCreatedAndUsesActingMember() throws Exception {

@@ -22,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -415,5 +416,85 @@ class EventServiceTest {
         verify(namedParameterJdbcTemplate, never())
                 .update(anyString(), any(SqlParameterSource.class));
         verifyNoInteractions(groupHistoryService);
+    }
+
+    private EventService.EventFields fields(String title, String description, String location,
+                                            boolean allDay, LocalTime startTime,
+                                            LocalTime endTime, Instant cutoff, String mode,
+                                            boolean membersCanAddDates, List<String> options) {
+        return new EventService.EventFields(title, description, location, allDay, startTime,
+                endTime, cutoff, mode, membersCanAddDates, options);
+    }
+
+    @Test
+    void describeChangesReturnsEmptyForNoOpEdit() {
+        Instant cutoff = Instant.parse("2027-01-01T10:00:00Z");
+        EventService.EventFields before = fields("Games night", "Bring snacks", "The Blue Door",
+                false, LocalTime.of(19, 0), LocalTime.of(22, 0), cutoff, "AUTOMATIC", true,
+                List.of("Yes", "No"));
+        EventService.EventFields after = fields("Games night", "Bring snacks", "The Blue Door",
+                false, LocalTime.of(19, 0), LocalTime.of(22, 0), cutoff, "AUTOMATIC", true,
+                List.of("Yes", "No"));
+
+        assertEquals("", EventService.describeChanges(before, after));
+    }
+
+    @Test
+    void describeChangesListsTitleWithOldAndNewValuesAndOtherFieldNames() {
+        Instant cutoff = Instant.parse("2027-01-01T10:00:00Z");
+        EventService.EventFields before = fields("A", null, "Old place", true, null, null,
+                cutoff, "AUTOMATIC", true, List.of("Yes", "No"));
+        EventService.EventFields after = fields("B", "New description", "New place", true, null,
+                null, cutoff.plusSeconds(3600), "MANUAL", false, List.of("Yes", "No"));
+
+        assertEquals("title \"A\" -> \"B\"; description; location; voting cutoff; "
+                        + "resolution mode; members can add dates",
+                EventService.describeChanges(before, after));
+    }
+
+    @Test
+    void describeChangesListsResponseOptionsWhenOrderChanges() {
+        Instant cutoff = Instant.parse("2027-01-01T10:00:00Z");
+        EventService.EventFields before = fields("Games night", null, null, true, null, null,
+                cutoff, "AUTOMATIC", true, List.of("Yes", "No"));
+        EventService.EventFields after = fields("Games night", null, null, true, null, null,
+                cutoff, "AUTOMATIC", true, List.of("No", "Yes"));
+
+        assertEquals("response options", EventService.describeChanges(before, after));
+    }
+
+    @Test
+    void describeChangesListsTimeWhenShapeChanges() {
+        EventService.EventFields before = fields("Games night", null, null, true, null, null,
+                null, "AUTOMATIC", true, List.of());
+        EventService.EventFields after = fields("Games night", null, null, false,
+                LocalTime.of(19, 0), null, null, "AUTOMATIC", true, List.of());
+
+        assertEquals("time", EventService.describeChanges(before, after));
+    }
+
+    @Test
+    void validateVotingConfigAllowsUnchangedPastCutoff() {
+        Instant past = Instant.now().minus(1, ChronoUnit.HOURS);
+        VotingConfigDTO dto = new VotingConfigDTO();
+        dto.setVotingCutoff(past);
+
+        EventService.ValidatedVotingConfig validated =
+                eventService().validateVotingConfig(dto, past);
+
+        assertEquals(past, validated.votingCutoff());
+    }
+
+    @Test
+    void validateVotingConfigRejectsChangedPastCutoff() {
+        Instant past = Instant.now().minus(1, ChronoUnit.HOURS);
+        VotingConfigDTO dto = new VotingConfigDTO();
+        dto.setVotingCutoff(past.plusSeconds(60));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> eventService().validateVotingConfig(dto, past));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        assertEquals("The voting cutoff must be in the future", ex.getReason());
     }
 }
