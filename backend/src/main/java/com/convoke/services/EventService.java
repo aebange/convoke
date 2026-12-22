@@ -56,6 +56,7 @@ public class EventService {
             SELECT e.id, e.title, e.description, e.status,
                    e.location, e.all_day, e.start_time, e.end_time,
                    e.voting_cutoff, e.resolution_mode, e.members_can_add_dates,
+                   e.consensus_rule, e.early_end_enabled, e.tie_break,
                    e.confirmed_date_id, e.confirmed_at, e.resolution_method,
                    e.default_date_id, e.created_by, m.display_name, e.created_at,
                    e.cancelled_at, cm.display_name AS cancelled_by_name
@@ -75,6 +76,7 @@ public class EventService {
                           boolean allDay, LocalTime startTime, LocalTime endTime,
                           Instant votingCutoff, List<String> responseOptions,
                           String resolutionMode, boolean membersCanAddDates,
+                          String consensusRule, boolean earlyEndEnabled, String tieBreak,
                           List<LocalDate> dates, LocalDate defaultDate) {
     }
 
@@ -83,13 +85,15 @@ public class EventService {
     }
 
     record ValidatedVotingConfig(Instant votingCutoff, List<String> responseOptions,
-                                 String resolutionMode, boolean membersCanAddDates) {
+                                 String resolutionMode, boolean membersCanAddDates,
+                                 String consensusRule, boolean earlyEndEnabled, String tieBreak) {
     }
 
     record EventFields(String title, String description, String location,
                        boolean allDay, LocalTime startTime, LocalTime endTime,
                        Instant votingCutoff, String resolutionMode,
-                       boolean membersCanAddDates, List<String> responseOptions) {
+                       boolean membersCanAddDates, List<String> responseOptions,
+                       String consensusRule, boolean earlyEndEnabled, String tieBreak) {
     }
 
     record ValidatedRsvp(String status, int guestCount) {
@@ -98,7 +102,9 @@ public class EventService {
     private record LockedEventUpdate(int id, String status, String title, String description,
                                      String location, boolean allDay, LocalTime startTime,
                                      LocalTime endTime, Instant votingCutoff,
-                                     String resolutionMode, boolean membersCanAddDates) {
+                                     String resolutionMode, boolean membersCanAddDates,
+                                     String consensusRule, boolean earlyEndEnabled,
+                                     String tieBreak) {
     }
 
     private record EventVotingState(int id, String status, String title, Instant votingCutoff,
@@ -170,6 +176,7 @@ public class EventService {
         loadVoteOptionsForList(events);
         loadDatesForList(events);
         loadRsvpsForList(events);
+        applyLeadingDates(events, groupId);
         return events;
     }
 
@@ -549,7 +556,8 @@ public class EventService {
                         "Voting settings are read-only for a confirmed event");
             }
             config = new ValidatedVotingConfig(locked.votingCutoff(), List.of(),
-                    locked.resolutionMode(), locked.membersCanAddDates());
+                    locked.resolutionMode(), locked.membersCanAddDates(),
+                    locked.consensusRule(), locked.earlyEndEnabled(), locked.tieBreak());
             oldOptions = List.of();
         } else {
             if (dto.getVotingConfig() == null) {
@@ -566,16 +574,18 @@ public class EventService {
         EventFields before = new EventFields(locked.title(), locked.description(),
                 locked.location(), locked.allDay(), locked.startTime(), locked.endTime(),
                 locked.votingCutoff(), locked.resolutionMode(), locked.membersCanAddDates(),
-                oldOptions);
+                oldOptions, locked.consensusRule(), locked.earlyEndEnabled(), locked.tieBreak());
         EventFields after = confirmed
                 ? new EventFields(details.title(), details.description(), details.location(),
                         details.allDay(), details.startTime(), details.endTime(),
                         locked.votingCutoff(), locked.resolutionMode(),
-                        locked.membersCanAddDates(), oldOptions)
+                        locked.membersCanAddDates(), oldOptions,
+                        locked.consensusRule(), locked.earlyEndEnabled(), locked.tieBreak())
                 : new EventFields(details.title(), details.description(), details.location(),
                         details.allDay(), details.startTime(), details.endTime(),
                         config.votingCutoff(), config.resolutionMode(),
-                        config.membersCanAddDates(), config.responseOptions());
+                        config.membersCanAddDates(), config.responseOptions(),
+                        config.consensusRule(), config.earlyEndEnabled(), config.tieBreak());
 
         String changes = describeChanges(before, after);
         if (changes.isEmpty()) {
@@ -602,6 +612,9 @@ public class EventService {
                             voting_cutoff = :votingCutoff,
                             resolution_mode = :resolutionMode,
                             members_can_add_dates = :membersCanAddDates,
+                            consensus_rule = :consensusRule,
+                            early_end_enabled = :earlyEndEnabled,
+                            tie_break = :tieBreak,
                             updated_at = now()
                         WHERE id = :eventId
                           AND group_id = :groupId
@@ -618,7 +631,10 @@ public class EventService {
                         .addValue("votingCutoff", after.votingCutoff() != null
                                 ? OffsetDateTime.ofInstant(after.votingCutoff(), ZoneOffset.UTC) : null)
                         .addValue("resolutionMode", after.resolutionMode())
-                        .addValue("membersCanAddDates", after.membersCanAddDates()));
+                        .addValue("membersCanAddDates", after.membersCanAddDates())
+                        .addValue("consensusRule", after.consensusRule())
+                        .addValue("earlyEndEnabled", after.earlyEndEnabled())
+                        .addValue("tieBreak", after.tieBreak()));
 
         if (optionsChanged) {
             if (voteCount > 0) {
@@ -655,7 +671,8 @@ public class EventService {
         SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
                         SELECT e.id, e.status, e.title, e.description, e.location,
                                e.all_day, e.start_time, e.end_time, e.voting_cutoff,
-                               e.resolution_mode, e.members_can_add_dates
+                               e.resolution_mode, e.members_can_add_dates,
+                               e.consensus_rule, e.early_end_enabled, e.tie_break
                         FROM events e
                         WHERE e.id = :eventId
                           AND e.group_id = :groupId
@@ -680,7 +697,10 @@ public class EventService {
                 rs.getTime("end_time") != null ? rs.getTime("end_time").toLocalTime() : null,
                 cutoff,
                 rs.getString("resolution_mode"),
-                rs.getBoolean("members_can_add_dates"));
+                rs.getBoolean("members_can_add_dates"),
+                rs.getString("consensus_rule"),
+                rs.getBoolean("early_end_enabled"),
+                rs.getString("tie_break"));
     }
 
     private int countVotes(int eventId) {
@@ -720,10 +740,46 @@ public class EventService {
         if (!Objects.equals(before.resolutionMode(), after.resolutionMode())) {
             changes.add("resolution mode");
         }
+        if (!Objects.equals(before.consensusRule(), after.consensusRule())) {
+            changes.add("consensus rule \"" + consensusRuleLabel(before.consensusRule())
+                    + "\" -> \"" + consensusRuleLabel(after.consensusRule()) + "\"");
+        }
+        if (before.earlyEndEnabled() != after.earlyEndEnabled()) {
+            changes.add("early end " + onOffLabel(before.earlyEndEnabled())
+                    + " -> " + onOffLabel(after.earlyEndEnabled()));
+        }
+        if (!Objects.equals(before.tieBreak(), after.tieBreak())) {
+            changes.add("tie-break \"" + tieBreakLabel(before.tieBreak())
+                    + "\" -> \"" + tieBreakLabel(after.tieBreak()) + "\"");
+        }
         if (before.membersCanAddDates() != after.membersCanAddDates()) {
             changes.add("members can add dates");
         }
         return String.join("; ", changes);
+    }
+
+    private static String consensusRuleLabel(String value) {
+        if ("MOST_VOTES".equals(value)) {
+            return "Most votes";
+        }
+        if ("ALL_YES".equals(value)) {
+            return "Everyone says yes";
+        }
+        return value;
+    }
+
+    private static String onOffLabel(boolean value) {
+        return value ? "on" : "off";
+    }
+
+    private static String tieBreakLabel(String value) {
+        if ("EARLIEST".equals(value)) {
+            return "Earliest date";
+        }
+        if ("LATEST".equals(value)) {
+            return "Latest date";
+        }
+        return value;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -782,10 +838,12 @@ public class EventService {
         String sql = """
                 INSERT INTO events (group_id, created_by, title, description, status,
                                     location, all_day, start_time, end_time,
-                                    voting_cutoff, resolution_mode, members_can_add_dates)
+                                    voting_cutoff, resolution_mode, members_can_add_dates,
+                                    consensus_rule, early_end_enabled, tie_break)
                 VALUES (:groupId, :createdById, :title, :description, :status,
                         :location, :allDay, :startTime, :endTime,
-                        :votingCutoff, :resolutionMode, :membersCanAddDates)
+                        :votingCutoff, :resolutionMode, :membersCanAddDates,
+                        :consensusRule, :earlyEndEnabled, :tieBreak)
                 RETURNING id
                 """;
 
@@ -803,7 +861,10 @@ public class EventService {
                         .addValue("votingCutoff", event.votingCutoff() != null
                                 ? OffsetDateTime.ofInstant(event.votingCutoff(), ZoneOffset.UTC) : null)
                         .addValue("resolutionMode", event.resolutionMode())
-                        .addValue("membersCanAddDates", event.membersCanAddDates()));
+                        .addValue("membersCanAddDates", event.membersCanAddDates())
+                        .addValue("consensusRule", event.consensusRule())
+                        .addValue("earlyEndEnabled", event.earlyEndEnabled())
+                        .addValue("tieBreak", event.tieBreak()));
 
         if (!rs.next()) {
             throw new RuntimeException("Event insert returned no row");
@@ -870,6 +931,7 @@ public class EventService {
         }
         event.setDates(loadDates(eventId, true));
         event.setRsvps(loadRsvps(eventId));
+        applyLeadingDate(event, groupId);
         return event;
     }
 
@@ -1073,6 +1135,123 @@ public class EventService {
         return rsvps;
     }
 
+    private void applyLeadingDate(GetEventDTO event, int groupId) {
+        if (!needsLeadingDate(event)) {
+            return;
+        }
+        Map<Integer, Integer> affirmativeCounts = loadAffirmativeCounts(event.getId());
+        if (affirmativeCounts.isEmpty()) {
+            return;
+        }
+        int memberCount = loadMemberCount(groupId);
+        ResolutionRules.leadingDate(candidateDates(event.getDates()), affirmativeCounts,
+                        memberCount, settingsFrom(event.getVotingConfig()))
+                .ifPresent(event::setLeadingDateId);
+    }
+
+    private void applyLeadingDates(List<GetEventDTO> events, int groupId) {
+        List<GetEventDTO> manualProposed = new ArrayList<>();
+        for (GetEventDTO event : events) {
+            if (needsLeadingDate(event)) {
+                manualProposed.add(event);
+            }
+        }
+        if (manualProposed.isEmpty()) {
+            return;
+        }
+
+        List<Integer> eventIds = new ArrayList<>();
+        for (GetEventDTO event : manualProposed) {
+            eventIds.add(event.getId());
+        }
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT d.event_id, v.event_date_id, count(*) AS affirmative_count
+                        FROM event_date_votes v
+                        JOIN event_dates d ON d.id = v.event_date_id
+                        JOIN event_vote_options o ON o.id = v.option_id
+                        WHERE d.event_id IN (:eventIds)
+                          AND o.position = :affirmativePosition
+                        GROUP BY d.event_id, v.event_date_id
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventIds", eventIds)
+                        .addValue("affirmativePosition", ResolutionRules.affirmativePosition()));
+
+        Map<Integer, Map<Integer, Integer>> countsByEvent = new HashMap<>();
+        while (rs.next()) {
+            countsByEvent
+                    .computeIfAbsent(rs.getInt("event_id"), id -> new HashMap<>())
+                    .put(rs.getInt("event_date_id"), rs.getInt("affirmative_count"));
+        }
+        if (countsByEvent.isEmpty()) {
+            return;
+        }
+
+        int memberCount = loadMemberCount(groupId);
+        for (GetEventDTO event : manualProposed) {
+            Map<Integer, Integer> counts = countsByEvent.get(event.getId());
+            if (counts == null || counts.isEmpty()) {
+                continue;
+            }
+            ResolutionRules.leadingDate(candidateDates(event.getDates()), counts,
+                            memberCount, settingsFrom(event.getVotingConfig()))
+                    .ifPresent(event::setLeadingDateId);
+        }
+    }
+
+    private boolean needsLeadingDate(GetEventDTO event) {
+        return "PROPOSED".equals(event.getStatus())
+                && event.getVotingConfig() != null
+                && "MANUAL".equals(event.getVotingConfig().getResolutionMode());
+    }
+
+    private List<ResolutionRules.CandidateDate> candidateDates(List<GetEventDateDTO> dates) {
+        List<ResolutionRules.CandidateDate> candidates = new ArrayList<>();
+        if (dates == null) {
+            return candidates;
+        }
+        for (GetEventDateDTO date : dates) {
+            candidates.add(new ResolutionRules.CandidateDate(date.getId(), date.getDate()));
+        }
+        return candidates;
+    }
+
+    private ResolutionRules.Settings settingsFrom(VotingConfigDTO config) {
+        return new ResolutionRules.Settings(
+                ResolutionRules.ConsensusRule.valueOf(config.getConsensusRule()),
+                Boolean.TRUE.equals(config.getEarlyEndEnabled()),
+                ResolutionRules.TieBreak.valueOf(config.getTieBreak()));
+    }
+
+    private Map<Integer, Integer> loadAffirmativeCounts(int eventId) {
+        SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet("""
+                        SELECT v.event_date_id, count(*) AS affirmative_count
+                        FROM event_date_votes v
+                        JOIN event_dates d ON d.id = v.event_date_id
+                        JOIN event_vote_options o ON o.id = v.option_id
+                        WHERE d.event_id = :eventId
+                          AND o.position = :affirmativePosition
+                        GROUP BY v.event_date_id
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("eventId", eventId)
+                        .addValue("affirmativePosition", ResolutionRules.affirmativePosition()));
+
+        Map<Integer, Integer> counts = new HashMap<>();
+        while (rs.next()) {
+            counts.put(rs.getInt("event_date_id"), rs.getInt("affirmative_count"));
+        }
+        return counts;
+    }
+
+    private int loadMemberCount(int groupId) {
+        Integer count = namedParameterJdbcTemplate.queryForObject(
+                "SELECT count(*) FROM members WHERE group_id = :groupId",
+                new MapSqlParameterSource("groupId", groupId),
+                Integer.class);
+        return count != null ? count : 0;
+    }
+
     ValidatedRsvp validateRsvp(SaveRsvpDTO dto) {
         if (dto == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An RSVP status is required");
@@ -1130,6 +1309,9 @@ public class EventService {
             votingConfig.setVotingCutoff(rs.getTimestamp("voting_cutoff").toInstant());
             votingConfig.setResolutionMode(rs.getString("resolution_mode"));
             votingConfig.setMembersCanAddDates(rs.getBoolean("members_can_add_dates"));
+            votingConfig.setConsensusRule(rs.getString("consensus_rule"));
+            votingConfig.setEarlyEndEnabled(rs.getBoolean("early_end_enabled"));
+            votingConfig.setTieBreak(rs.getString("tie_break"));
             event.setVotingConfig(votingConfig);
         }
         return event;
@@ -1166,7 +1348,8 @@ public class EventService {
         return new ValidatedEvent(details.title(), details.description(), details.location(),
                 details.allDay(), details.startTime(), details.endTime(),
                 config.votingCutoff(), config.responseOptions(), config.resolutionMode(),
-                config.membersCanAddDates(), dates, defaultDate);
+                config.membersCanAddDates(), config.consensusRule(), config.earlyEndEnabled(),
+                config.tieBreak(), dates, defaultDate);
     }
 
     ValidatedEventDetails validateDetails(String requestedTitle, String requestedDescription,
@@ -1224,7 +1407,8 @@ public class EventService {
     ValidatedVotingConfig validateVotingConfig(VotingConfigDTO votingConfig,
                                                 Instant unchangedCutoff) {
         if (votingConfig == null) {
-            return new ValidatedVotingConfig(null, List.of(), "AUTOMATIC", true);
+            return new ValidatedVotingConfig(null, List.of(), "AUTOMATIC", true,
+                    "MOST_VOTES", true, "EARLIEST");
         }
         Instant votingCutoff = votingConfig.getVotingCutoff();
         if (votingCutoff == null) {
@@ -1252,8 +1436,37 @@ public class EventService {
         if (votingConfig.getMembersCanAddDates() != null) {
             membersCanAddDates = votingConfig.getMembersCanAddDates();
         }
+
+        String requestedConsensusRule = votingConfig.getConsensusRule();
+        String consensusRule;
+        if (requestedConsensusRule == null) {
+            consensusRule = "MOST_VOTES";
+        } else if ("MOST_VOTES".equals(requestedConsensusRule)
+                || "ALL_YES".equals(requestedConsensusRule)) {
+            consensusRule = requestedConsensusRule;
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The consensus rule must be MOST_VOTES or ALL_YES");
+        }
+
+        boolean earlyEndEnabled = true;
+        if (votingConfig.getEarlyEndEnabled() != null) {
+            earlyEndEnabled = votingConfig.getEarlyEndEnabled();
+        }
+
+        String requestedTieBreak = votingConfig.getTieBreak();
+        String tieBreak;
+        if (requestedTieBreak == null) {
+            tieBreak = "EARLIEST";
+        } else if ("EARLIEST".equals(requestedTieBreak) || "LATEST".equals(requestedTieBreak)) {
+            tieBreak = requestedTieBreak;
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The tie-break must be EARLIEST or LATEST");
+        }
+
         return new ValidatedVotingConfig(votingCutoff, responseOptions, resolutionMode,
-                membersCanAddDates);
+                membersCanAddDates, consensusRule, earlyEndEnabled, tieBreak);
     }
 
     private List<LocalDate> validateDates(List<LocalDate> requestedDates) {

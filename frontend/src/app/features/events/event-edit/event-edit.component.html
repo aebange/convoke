@@ -217,6 +217,73 @@
             </label>
           </fieldset>
 
+          <details data-testid="event-edit-voting-advanced-rules"
+                   class="rounded-lg border border-border-primary p-3">
+            <summary data-testid="event-edit-voting-advanced-rules-toggle"
+                     class="cursor-pointer text-sm font-semibold">Advanced resolution rules</summary>
+            <div class="mt-3 flex flex-col gap-4">
+              <fieldset class="flex flex-col gap-1">
+                <legend class="inline-flex items-center gap-1 text-sm font-semibold">
+                  Consensus rule
+                  <app-info-tooltip fieldName="Consensus rule"
+                                    testId="event-edit-voting-resolution-consensus-info"
+                                    text="Most votes picks the date with the most yes votes at the cutoff. Everyone says yes only accepts a date every member voted yes on."></app-info-tooltip>
+                </legend>
+                <label class="flex items-center gap-2">
+                  <input type="radio" formControlName="consensusRule" value="MOST_VOTES"
+                         data-testid="event-edit-voting-resolution-consensus-most-votes" class="h-4 w-4"/>
+                  <span class="text-sm">Most votes</span>
+                </label>
+                <label class="flex items-center gap-2">
+                  <input type="radio" formControlName="consensusRule" value="ALL_YES"
+                         data-testid="event-edit-voting-resolution-consensus-all-yes" class="h-4 w-4"/>
+                  <span class="text-sm">Everyone says yes</span>
+                </label>
+              </fieldset>
+
+              <div class="flex flex-col gap-1">
+                <label class="flex items-center gap-2">
+                  <input formControlName="earlyEndEnabled" type="checkbox"
+                         data-testid="event-edit-voting-resolution-early-end" class="h-4 w-4"/>
+                  <span class="inline-flex items-center gap-1 text-sm font-semibold">
+                    End early when everyone can make a date
+                    <app-info-tooltip fieldName="Early end"
+                                      testId="event-edit-voting-resolution-early-end-info"
+                                      text="When on, voting ends as soon as every member says yes to the same date. Applies to automatic resolution only."></app-info-tooltip>
+                  </span>
+                </label>
+                <span *ngIf="isManualMode" data-testid="event-edit-voting-resolution-early-end-hint"
+                      class="text-xs text-gray-500">
+                  Early end only applies to automatic resolution.
+                </span>
+              </div>
+
+              <fieldset class="flex flex-col gap-1">
+                <legend class="inline-flex items-center gap-1 text-sm font-semibold">
+                  Tie-break
+                  <app-info-tooltip fieldName="Tie-break"
+                                    testId="event-edit-voting-resolution-tie-break-info"
+                                    text="When dates are tied, choose whether the earliest or the latest date wins."></app-info-tooltip>
+                </legend>
+                <label class="flex items-center gap-2">
+                  <input type="radio" formControlName="tieBreak" value="EARLIEST"
+                         data-testid="event-edit-voting-resolution-tie-break-earliest" class="h-4 w-4"/>
+                  <span class="text-sm">Earliest date</span>
+                </label>
+                <label class="flex items-center gap-2">
+                  <input type="radio" formControlName="tieBreak" value="LATEST"
+                         data-testid="event-edit-voting-resolution-tie-break-latest" class="h-4 w-4"/>
+                  <span class="text-sm">Latest date</span>
+                </label>
+              </fieldset>
+
+              <span data-testid="event-edit-voting-resolution-effects-hint"
+                    class="text-xs text-gray-500">
+                Changing these settings takes effect immediately. If early end is on and every member has already voted yes on a date, saving confirms the event.
+              </span>
+            </div>
+          </details>
+
           <label class="flex items-center gap-2">
             <input formControlName="membersCanAddDates" type="checkbox"
                    data-testid="event-edit-voting-members-can-add" class="h-4 w-4"/>

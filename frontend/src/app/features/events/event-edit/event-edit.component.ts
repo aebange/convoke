@@ -16,8 +16,10 @@ import {catchError, map, shareReplay, startWith, switchMap, tap} from 'rxjs/oper
 import {AuthService} from '../../../services/auth.service';
 import {EventsService} from '../../../services/events.service';
 import {
+  ConsensusRule,
   EventSummary,
   ResolutionMode,
+  TieBreak,
   UpdateEventRequest
 } from '../../../models/events/event.models';
 import {nonBlank} from '../../../utilities/validators';
@@ -163,13 +165,17 @@ export class EventEditComponent {
         votingCutoffTime: [''],
         responseOptions: this.formBuilder.array([], responseOptionsValidator),
         resolutionMode: ['AUTOMATIC'],
-        membersCanAddDates: [true]
+        membersCanAddDates: [true],
+        consensusRule: ['MOST_VOTES'],
+        earlyEndEnabled: [true],
+        tieBreak: ['EARLIEST']
       }, {validators: (group: AbstractControl) => this.cutoffValidator(group)})
     }, {validators: timeShapeValidator});
 
     this.votingConfigGroup.disable({emitEvent: false});
     this.startTimeControl.disable({emitEvent: false});
     this.endTimeControl.disable({emitEvent: false});
+    this.resolutionModeControl.valueChanges.subscribe(() => this.syncEarlyEndDisabled());
 
     this.state$ = combineLatest([
       this.route.paramMap,
@@ -231,6 +237,22 @@ export class EventEditComponent {
 
   public get membersCanAddDatesControl(): FormControl {
     return this.votingConfigGroup.get('membersCanAddDates') as FormControl;
+  }
+
+  public get consensusRuleControl(): FormControl {
+    return this.votingConfigGroup.get('consensusRule') as FormControl;
+  }
+
+  public get earlyEndEnabledControl(): FormControl {
+    return this.votingConfigGroup.get('earlyEndEnabled') as FormControl;
+  }
+
+  public get tieBreakControl(): FormControl {
+    return this.votingConfigGroup.get('tieBreak') as FormControl;
+  }
+
+  public get isManualMode(): boolean {
+    return this.resolutionModeControl.value === 'MANUAL';
   }
 
   public get minDate(): string {
@@ -479,11 +501,15 @@ export class EventEditComponent {
       votingCutoff: this.baselineCutoffDate ?? '',
       votingCutoffTime: this.baselineCutoffTime ?? '',
       resolutionMode: event.votingConfig?.resolutionMode ?? 'AUTOMATIC',
-      membersCanAddDates: event.votingConfig?.membersCanAddDates ?? true
+      membersCanAddDates: event.votingConfig?.membersCanAddDates ?? true,
+      consensusRule: event.votingConfig?.consensusRule ?? 'MOST_VOTES',
+      earlyEndEnabled: event.votingConfig?.earlyEndEnabled ?? true,
+      tieBreak: event.votingConfig?.tieBreak ?? 'EARLIEST'
     }, {emitEvent: false});
 
     if (event.status === 'PROPOSED') {
       this.votingConfigGroup.enable({emitEvent: false});
+      this.syncEarlyEndDisabled();
     } else {
       this.votingConfigGroup.disable({emitEvent: false});
     }
@@ -584,7 +610,10 @@ export class EventEditComponent {
         responseOptions: this.responseOptionsArray.controls.map(control =>
           typeof control.value === 'string' ? control.value.trim() : ''),
         resolutionMode: this.resolutionModeControl.value as ResolutionMode,
-        membersCanAddDates: this.membersCanAddDatesControl.value === true
+        membersCanAddDates: this.membersCanAddDatesControl.value === true,
+        consensusRule: this.consensusRuleControl.value as ConsensusRule,
+        earlyEndEnabled: this.earlyEndEnabledControl.value === true,
+        tieBreak: this.tieBreakControl.value as TieBreak
       };
     }
     if (acknowledgeVoteReset) {
@@ -609,6 +638,17 @@ export class EventEditComponent {
       nonBlank(),
       trimmedMaxLength(MAX_VOTE_OPTION_LENGTH)
     ]);
+  }
+
+  private syncEarlyEndDisabled(): void {
+    if (!this.votingConfigGroup.enabled) {
+      return;
+    }
+    if (this.resolutionModeControl.value === 'MANUAL') {
+      this.earlyEndEnabledControl.disable({emitEvent: false});
+    } else {
+      this.earlyEndEnabledControl.enable({emitEvent: false});
+    }
   }
 
   private updateVotingValidity(): void {

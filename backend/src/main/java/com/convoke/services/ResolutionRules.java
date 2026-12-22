@@ -24,7 +24,24 @@ public final class ResolutionRules {
         CONSENSUS,
         CUTOFF,
         NO_VOTES,
+        NO_CONSENSUS,
         MANUAL
+    }
+
+    public enum ConsensusRule {
+        MOST_VOTES,
+        ALL_YES
+    }
+
+    public enum TieBreak {
+        EARLIEST,
+        LATEST
+    }
+
+    public record Settings(ConsensusRule consensusRule, boolean earlyEndEnabled, TieBreak tieBreak) {
+
+        public static final Settings DEFAULTS = new Settings(
+                ConsensusRule.MOST_VOTES, true, TieBreak.EARLIEST);
     }
 
     public record CandidateDate(int id, LocalDate date) {
@@ -44,33 +61,36 @@ public final class ResolutionRules {
     }
 
     /**
-     * Early end: in automatic mode, a date that every current member can make ends
-     * voting immediately. The earliest such date wins.
+     * Early end: in automatic mode, when enabled, a date that every current member can
+     * make ends voting immediately. The tie-break decides which qualifying date wins.
      */
     public static Optional<Decision> resolveEarlyEnd(List<CandidateDate> candidates,
                                                       Map<Integer, Integer> affirmativeCounts,
                                                       int memberCount,
-                                                      Mode mode) {
-        if (mode != Mode.AUTOMATIC || memberCount <= 0) {
+                                                      Mode mode,
+                                                      Settings settings) {
+        if (mode != Mode.AUTOMATIC || memberCount <= 0 || !settings.earlyEndEnabled()) {
             return Optional.empty();
         }
         return candidates.stream()
                 .filter(candidate -> affirmativeCounts.getOrDefault(candidate.id(), 0) > 0)
                 .filter(candidate -> affirmativeCounts.getOrDefault(candidate.id(), 0) == memberCount)
-                .min(Comparator.comparing(CandidateDate::date).thenComparingInt(CandidateDate::id))
+                .min(dateOrder(settings.tieBreak()))
                 .map(candidate -> new Decision(candidate.id(), Method.CONSENSUS));
     }
 
     /**
-     * Cutoff resolution: in automatic mode, the date with the most affirmative votes
-     * wins; ties go to the earliest date. With no votes at all, the proposer's default
+     * Cutoff resolution: in automatic mode, the consensus rule picks the winner and the
+     * tie-break orders equal candidates. With no votes at all, the proposer's default
      * date wins.
      */
     public static Optional<Decision> resolveAtCutoff(List<CandidateDate> candidates,
                                                       Map<Integer, Integer> affirmativeCounts,
                                                       int totalVotes,
                                                       Integer defaultDateId,
-                                                      Mode mode) {
+                                                      int memberCount,
+                                                      Mode mode,
+                                                      Settings settings) {
         if (mode != Mode.AUTOMATIC) {
             return Optional.empty();
         }
@@ -88,14 +108,75 @@ public final class ResolutionRules {
             return Optional.of(new Decision(winnerId, Method.NO_VOTES));
         }
 
+        if (settings.consensusRule() == ConsensusRule.ALL_YES) {
+            if (memberCount > 0) {
+                Optional<CandidateDate> qualifying = candidates.stream()
+                        .filter(candidate -> affirmativeCounts.getOrDefault(candidate.id(), 0) == memberCount)
+                        .min(dateOrder(settings.tieBreak()));
+                if (qualifying.isPresent()) {
+                    return Optional.of(new Decision(qualifying.get().id(), Method.CUTOFF));
+                }
+            }
+            Integer fallbackId = defaultDateId;
+            if (fallbackId == null) {
+                fallbackId = candidates.stream()
+                        .min(dateOrder(TieBreak.EARLIEST))
+                        .map(CandidateDate::id)
+                        .orElse(null);
+            }
+            if (fallbackId == null) {
+                return Optional.empty();
+            }
+            return Optional.of(new Decision(fallbackId, Method.NO_CONSENSUS));
+        }
+
         Comparator<CandidateDate> ranking = Comparator
                 .comparingInt((CandidateDate candidate) -> affirmativeCounts.getOrDefault(candidate.id(), 0))
                 .reversed()
-                .thenComparing(CandidateDate::date)
-                .thenComparingInt(CandidateDate::id);
+                .thenComparing(dateOrder(settings.tieBreak()));
         return candidates.stream()
                 .min(ranking)
                 .map(candidate -> new Decision(candidate.id(), Method.CUTOFF));
+    }
+
+    /**
+     * The date shown as leading for a proposed manual event: the consensus rule and
+     * tie-break pick among the dates with affirmative votes. Returns empty when there
+     * are no affirmative votes, or no qualifying date under ALL_YES.
+     */
+    public static Optional<Integer> leadingDate(List<CandidateDate> candidates,
+                                                 Map<Integer, Integer> affirmativeCounts,
+                                                 int memberCount,
+                                                 Settings settings) {
+        boolean anyAffirmative = candidates.stream()
+                .anyMatch(candidate -> affirmativeCounts.getOrDefault(candidate.id(), 0) > 0);
+        if (!anyAffirmative) {
+            return Optional.empty();
+        }
+        if (settings.consensusRule() == ConsensusRule.ALL_YES) {
+            if (memberCount <= 0) {
+                return Optional.empty();
+            }
+            return candidates.stream()
+                    .filter(candidate -> affirmativeCounts.getOrDefault(candidate.id(), 0) == memberCount)
+                    .min(dateOrder(settings.tieBreak()))
+                    .map(CandidateDate::id);
+        }
+        Comparator<CandidateDate> ranking = Comparator
+                .comparingInt((CandidateDate candidate) -> affirmativeCounts.getOrDefault(candidate.id(), 0))
+                .reversed()
+                .thenComparing(dateOrder(settings.tieBreak()));
+        return candidates.stream()
+                .min(ranking)
+                .map(CandidateDate::id);
+    }
+
+    private static Comparator<CandidateDate> dateOrder(TieBreak tieBreak) {
+        Comparator<CandidateDate> byDate = Comparator.comparing(CandidateDate::date);
+        if (tieBreak == TieBreak.LATEST) {
+            byDate = byDate.reversed();
+        }
+        return byDate.thenComparingInt(CandidateDate::id);
     }
 
     public static Mode parseMode(String value) {

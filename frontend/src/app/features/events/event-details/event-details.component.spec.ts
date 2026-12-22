@@ -42,6 +42,7 @@ describe('EventDetailsComponent', () => {
     confirmedDateId: null,
     confirmedAt: null,
     resolutionMethod: null,
+    leadingDateId: null,
     cancelledAt: null,
     cancelledBy: null,
     archived: false,
@@ -55,6 +56,9 @@ describe('EventDetailsComponent', () => {
     responseOptionIds: [101, 102, 103],
     resolutionMode: 'AUTOMATIC',
     membersCanAddDates: true,
+    consensusRule: 'MOST_VOTES',
+    earlyEndEnabled: true,
+    tieBreak: 'EARLIEST',
     ...overrides
   });
 
@@ -503,7 +507,10 @@ describe('EventDetailsComponent', () => {
         responseOptions: ['Yes', 'Maybe', 'No'],
         responseOptionIds: [101, 102, 103],
         resolutionMode: 'MANUAL',
-        membersCanAddDates: false
+        membersCanAddDates: false,
+        consensusRule: 'MOST_VOTES',
+        earlyEndEnabled: true,
+        tieBreak: 'EARLIEST'
       }
     })));
 
@@ -528,7 +535,10 @@ describe('EventDetailsComponent', () => {
         responseOptions: ['Yes', 'No'],
         responseOptionIds: [101, 102],
         resolutionMode: 'AUTOMATIC',
-        membersCanAddDates: true
+        membersCanAddDates: true,
+        consensusRule: 'MOST_VOTES',
+        earlyEndEnabled: true,
+        tieBreak: 'EARLIEST'
       }
     })));
 
@@ -543,7 +553,10 @@ describe('EventDetailsComponent', () => {
         responseOptions: ['Yes', '<script>alert(1)</script>'],
         responseOptionIds: [101, 102],
         resolutionMode: 'AUTOMATIC',
-        membersCanAddDates: true
+        membersCanAddDates: true,
+        consensusRule: 'MOST_VOTES',
+        earlyEndEnabled: true,
+        tieBreak: 'EARLIEST'
       }
     })));
 
@@ -662,6 +675,52 @@ describe('EventDetailsComponent', () => {
 
     expect(byTestId(harness, 'event-details-resolution-method')?.textContent)
       .toContain('Confirmed by the proposer');
+  });
+
+  it('shows the no-consensus method label for a confirmed event', async () => {
+    const date = dateInDays(5);
+    const harness = await render(of(event({
+      status: 'CONFIRMED',
+      confirmedDateId: 11,
+      resolutionMethod: 'NO_CONSENSUS',
+      votingConfig: votingConfig({resolutionMode: 'AUTOMATIC', consensusRule: 'ALL_YES'}),
+      dates: [{id: 11, date, addedByName: 'Alice', votes: []}]
+    })));
+
+    expect(byTestId(harness, 'event-details-resolution-method')?.textContent)
+      .toContain('No date had everyone\'s yes; default date used');
+  });
+
+  it('shows the leading badge on the leading date in manual mode', async () => {
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig({resolutionMode: 'MANUAL'}),
+      leadingDateId: 22,
+      dates: [
+        {id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ]
+    })));
+
+    const badges = queryAll(harness, '[data-testid="event-details-leading-badge"]');
+    expect(badges.length).toBe(1);
+    expect(badges[0].textContent?.trim()).toBe('Leading');
+    expect(badges[0].closest('[data-testid="event-details-candidate-date"]')
+      ?.getAttribute('data-date-id')).toBe('22');
+  });
+
+  it('does not show a leading badge outside manual proposed events', async () => {
+    const harness = await render(of(event({
+      status: 'PROPOSED',
+      votingConfig: votingConfig({resolutionMode: 'AUTOMATIC'}),
+      leadingDateId: 22,
+      dates: [
+        {id: 21, date: dateInDays(5), addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ]
+    })));
+
+    expect(queryAll(harness, '[data-testid="event-details-leading-badge"]').length).toBe(0);
   });
 
   it('shows the waiting message for a manual event past its cutoff and keeps confirm available', async () => {

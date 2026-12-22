@@ -422,8 +422,19 @@ class EventServiceTest {
                                             boolean allDay, LocalTime startTime,
                                             LocalTime endTime, Instant cutoff, String mode,
                                             boolean membersCanAddDates, List<String> options) {
+        return fields(title, description, location, allDay, startTime, endTime, cutoff, mode,
+                membersCanAddDates, options, "MOST_VOTES", true, "EARLIEST");
+    }
+
+    private EventService.EventFields fields(String title, String description, String location,
+                                            boolean allDay, LocalTime startTime,
+                                            LocalTime endTime, Instant cutoff, String mode,
+                                            boolean membersCanAddDates, List<String> options,
+                                            String consensusRule, boolean earlyEndEnabled,
+                                            String tieBreak) {
         return new EventService.EventFields(title, description, location, allDay, startTime,
-                endTime, cutoff, mode, membersCanAddDates, options);
+                endTime, cutoff, mode, membersCanAddDates, options,
+                consensusRule, earlyEndEnabled, tieBreak);
     }
 
     @Test
@@ -461,6 +472,20 @@ class EventServiceTest {
                 cutoff, "AUTOMATIC", true, List.of("No", "Yes"));
 
         assertEquals("response options", EventService.describeChanges(before, after));
+    }
+
+    @Test
+    void describeChangesListsResolutionSettingChanges() {
+        Instant cutoff = Instant.parse("2027-01-01T10:00:00Z");
+        EventService.EventFields before = fields("Games night", null, null, true, null, null,
+                cutoff, "AUTOMATIC", true, List.of("Yes", "No"));
+        EventService.EventFields after = fields("Games night", null, null, true, null, null,
+                cutoff, "AUTOMATIC", true, List.of("Yes", "No"),
+                "ALL_YES", false, "LATEST");
+
+        assertEquals("consensus rule \"Most votes\" -> \"Everyone says yes\"; "
+                        + "early end on -> off; tie-break \"Earliest date\" -> \"Latest date\"",
+                EventService.describeChanges(before, after));
     }
 
     @Test

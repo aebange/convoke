@@ -30,6 +30,7 @@ describe('EventsComponent', () => {
     confirmedDateId: null,
     confirmedAt: null,
     resolutionMethod: null,
+    leadingDateId: null,
     cancelledAt: null,
     cancelledBy: null,
     archived: false,
@@ -165,7 +166,10 @@ describe('EventsComponent', () => {
           votingCutoff: '2026-12-20T18:00:00Z',
           responseOptions: ['Yes', 'No'],
           resolutionMode: 'AUTOMATIC',
-          membersCanAddDates: true
+          membersCanAddDates: true,
+          consensusRule: 'MOST_VOTES',
+          earlyEndEnabled: true,
+          tieBreak: 'EARLIEST'
         },
         dates: [
           {id: 11, date: '2026-12-20', addedByName: 'Alice', votes: []},
@@ -190,7 +194,10 @@ describe('EventsComponent', () => {
           votingCutoff: cutoff,
           responseOptions: ['Yes', 'No'],
           resolutionMode: 'AUTOMATIC',
-          membersCanAddDates: true
+          membersCanAddDates: true,
+          consensusRule: 'MOST_VOTES',
+          earlyEndEnabled: true,
+          tieBreak: 'EARLIEST'
         }
       }),
       event({id: 1, title: 'Plain event', votingConfig: null})
@@ -213,7 +220,10 @@ describe('EventsComponent', () => {
           votingCutoff: cutoff,
           responseOptions: ['Yes', 'No'],
           resolutionMode: 'AUTOMATIC',
-          membersCanAddDates: true
+          membersCanAddDates: true,
+          consensusRule: 'MOST_VOTES',
+          earlyEndEnabled: true,
+          tieBreak: 'EARLIEST'
         }
       })
     ]));
@@ -236,7 +246,10 @@ describe('EventsComponent', () => {
           votingCutoff: cutoff,
           responseOptions: ['Yes', 'No'],
           resolutionMode: 'MANUAL',
-          membersCanAddDates: true
+          membersCanAddDates: true,
+          consensusRule: 'MOST_VOTES',
+          earlyEndEnabled: true,
+          tieBreak: 'EARLIEST'
         }
       })
     ]));
@@ -295,7 +308,10 @@ describe('EventsComponent', () => {
           votingCutoff: '2026-12-20T18:00:00Z',
           responseOptions: ['Yes', 'No'],
           resolutionMode: 'AUTOMATIC',
-          membersCanAddDates: true
+          membersCanAddDates: true,
+          consensusRule: 'MOST_VOTES',
+          earlyEndEnabled: true,
+          tieBreak: 'EARLIEST'
         },
         dates: [
           {id: 11, date: '2026-12-20', addedByName: 'Alice', votes: []},

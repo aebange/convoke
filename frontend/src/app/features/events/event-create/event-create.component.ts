@@ -7,7 +7,13 @@ import {AuthService} from '../../../services/auth.service';
 import {AvailabilityService} from '../../../services/availability.service';
 import {EventsService} from '../../../services/events.service';
 import {AvailabilitySummary} from '../../../models/availability/availability.models';
-import {CreateEventRequest, EventSummary, ResolutionMode} from '../../../models/events/event.models';
+import {
+  ConsensusRule,
+  CreateEventRequest,
+  EventSummary,
+  ResolutionMode,
+  TieBreak
+} from '../../../models/events/event.models';
 import {formatEventDate} from '../../../utilities/event-time';
 import {
   candidateDateError,
@@ -185,11 +191,15 @@ export class EventCreateComponent {
           responseOptionsValidator
         ),
         resolutionMode: ['AUTOMATIC'],
-        membersCanAddDates: [true]
+        membersCanAddDates: [true],
+        consensusRule: ['MOST_VOTES'],
+        earlyEndEnabled: [true],
+        tieBreak: ['EARLIEST']
       }, {validators: votingCutoffValidator})
     }, {validators: timeShapeValidator});
 
     this.votingConfigGroup.disable();
+    this.resolutionModeControl.valueChanges.subscribe(() => this.syncEarlyEndDisabled());
 
     this.availabilityState$ = this.datesArray.valueChanges.pipe(
       startWith(this.datesArray.value),
@@ -254,6 +264,22 @@ export class EventCreateComponent {
 
   public get membersCanAddDatesControl(): FormControl {
     return this.votingConfigGroup.get('membersCanAddDates') as FormControl;
+  }
+
+  public get consensusRuleControl(): FormControl {
+    return this.votingConfigGroup.get('consensusRule') as FormControl;
+  }
+
+  public get earlyEndEnabledControl(): FormControl {
+    return this.votingConfigGroup.get('earlyEndEnabled') as FormControl;
+  }
+
+  public get tieBreakControl(): FormControl {
+    return this.votingConfigGroup.get('tieBreak') as FormControl;
+  }
+
+  public get isManualMode(): boolean {
+    return this.resolutionModeControl.value === 'MANUAL';
   }
 
   public get minDate(): string {
@@ -430,6 +456,7 @@ export class EventCreateComponent {
 
     if (dates.length >= 2) {
       this.votingConfigGroup.enable();
+      this.syncEarlyEndDisabled();
       const options = this.defaultDateOptions();
       const currentDefault = this.defaultDateControl.value as string;
       if (!currentDefault || !options.includes(currentDefault)) {
@@ -533,7 +560,10 @@ export class EventCreateComponent {
         responseOptions: this.responseOptionsArray.controls.map(control =>
           typeof control.value === 'string' ? control.value.trim() : ''),
         resolutionMode: this.resolutionModeControl.value as ResolutionMode,
-        membersCanAddDates: this.membersCanAddDatesControl.value === true
+        membersCanAddDates: this.membersCanAddDatesControl.value === true,
+        consensusRule: this.consensusRuleControl.value as ConsensusRule,
+        earlyEndEnabled: this.earlyEndEnabledControl.value === true,
+        tieBreak: this.tieBreakControl.value as TieBreak
       };
     }
 
@@ -587,6 +617,17 @@ export class EventCreateComponent {
       nonBlank(),
       trimmedMaxLength(MAX_VOTE_OPTION_LENGTH)
     ]);
+  }
+
+  private syncEarlyEndDisabled(): void {
+    if (!this.votingConfigGroup.enabled) {
+      return;
+    }
+    if (this.resolutionModeControl.value === 'MANUAL') {
+      this.earlyEndEnabledControl.disable({emitEvent: false});
+    } else {
+      this.earlyEndEnabledControl.enable({emitEvent: false});
+    }
   }
 
   private updateVotingValidity(): void {

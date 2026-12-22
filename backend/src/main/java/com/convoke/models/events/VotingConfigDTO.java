@@ -9,6 +9,9 @@ public class VotingConfigDTO {
     private List<Integer> responseOptionIds;
     private String resolutionMode;
     private Boolean membersCanAddDates;
+    private String consensusRule;
+    private Boolean earlyEndEnabled;
+    private String tieBreak;
 
     public Instant getVotingCutoff() { return votingCutoff; }
     public void setVotingCutoff(Instant votingCutoff) { this.votingCutoff = votingCutoff; }
@@ -24,4 +27,13 @@ public class VotingConfigDTO {
 
     public Boolean getMembersCanAddDates() { return membersCanAddDates; }
     public void setMembersCanAddDates(Boolean membersCanAddDates) { this.membersCanAddDates = membersCanAddDates; }
+
+    public String getConsensusRule() { return consensusRule; }
+    public void setConsensusRule(String consensusRule) { this.consensusRule = consensusRule; }
+
+    public Boolean getEarlyEndEnabled() { return earlyEndEnabled; }
+    public void setEarlyEndEnabled(Boolean earlyEndEnabled) { this.earlyEndEnabled = earlyEndEnabled; }
+
+    public String getTieBreak() { return tieBreak; }
+    public void setTieBreak(String tieBreak) { this.tieBreak = tieBreak; }
 }

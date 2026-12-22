@@ -145,6 +145,8 @@ export class EventDetailsComponent {
         return 'Most votes';
       case 'NO_VOTES':
         return 'Default date';
+      case 'NO_CONSENSUS':
+        return 'No date had everyone\'s yes; default date used';
       case 'MANUAL':
         return 'Confirmed by the proposer';
       case 'SINGLE_DATE':
@@ -152,6 +154,13 @@ export class EventDetailsComponent {
       default:
         return '';
     }
+  }
+
+  public isLeadingDate(event: EventSummary, date: EventDate): boolean {
+    return event.status === 'PROPOSED'
+      && event.votingConfig !== null
+      && event.votingConfig.resolutionMode === 'MANUAL'
+      && event.leadingDateId === date.id;
   }
 
   public statusClass(status: EventStatus): string {

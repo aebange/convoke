@@ -1,5 +1,5 @@
 {
-  "_comment": "Test seed data for local/dev databases. Add scenarios here and re-run scripts/seed.mjs. The API mode hashes `password` and `adminPassphrase` at runtime; `passwordHash` and `adminPassphraseHash` are only used by --sql mode, so keep them in sync if you change a secret (or just use the default API mode). Member names must be unique ignoring case within a group.",
+  "_comment": "Test seed data for local/dev databases. Add scenarios here and re-run scripts/seed.mjs. The API mode hashes `password` and `adminPassphrase` at runtime; `passwordHash` and `adminPassphraseHash` are only used by --sql mode, so keep them in sync if you change a secret (or just use the default API mode). Member names must be unique ignoring case within a group. Event dates/cutoffs are relative to the run day, and each event runs its steps in order: create, addDate, votes, edit, confirm, rsvps, cancel. Event history is recorded by the backend in API mode and mirrored in SQL mode.",
   "groups": [
     {
       "name": "MIKES-FRIENDS",
@@ -7,7 +7,178 @@
       "passwordHash": "$2a$10$HnxaJhgmBn43Bu3DYyOOG.2hm1jJyFWLAY6.mXml440CFbeZ9Ri5O",
       "adminPassphrase": "mike-admin-1",
       "adminPassphraseHash": "$2b$10$pTA33ToWr2BrF.xVmr2vK.gkjxY7FPQfwCXMo4.B238NrgMuAbGQe",
-      "members": ["Mike", "Sarah", "Tom"]
+      "members": ["Mike", "Sarah", "Tom"],
+      "events": [
+        {
+          "title": "Games night",
+          "description": "Bring your favourite board game and something to share.",
+          "location": "Mike's place",
+          "allDay": true,
+          "proposer": "Mike",
+          "datesInDays": [4],
+          "rsvps": [
+            {"member": "Mike", "status": "GOING", "guestCount": 2},
+            {"member": "Sarah", "status": "MAYBE", "guestCount": 1},
+            {"member": "Tom", "status": "NOT_GOING", "guestCount": 0}
+          ]
+        },
+        {
+          "title": "Beach day",
+          "description": "Sun, sand and a picnic lunch.",
+          "location": "Sandy Bay",
+          "allDay": true,
+          "proposer": "Sarah",
+          "datesInDays": [6, 7],
+          "votingConfig": {
+            "cutoffInDays": 3,
+            "cutoffTime": "18:00",
+            "responseOptions": ["Yes", "Maybe", "No"],
+            "resolutionMode": "AUTOMATIC",
+            "membersCanAddDates": true
+          },
+          "votes": [
+            {"member": "Mike", "daysFromToday": 6, "option": "Yes"},
+            {"member": "Sarah", "daysFromToday": 6, "option": "Yes"},
+            {"member": "Tom", "daysFromToday": 6, "option": "Yes"}
+          ],
+          "rsvps": [
+            {"member": "Mike", "status": "GOING", "guestCount": 0},
+            {"member": "Sarah", "status": "GOING", "guestCount": 1},
+            {"member": "Tom", "status": "MAYBE", "guestCount": 0}
+          ]
+        },
+        {
+          "title": "Sunday roast",
+          "description": "A proper roast dinner with all the trimmings.",
+          "location": "The Crown",
+          "allDay": false,
+          "startTime": "13:00",
+          "endTime": "16:00",
+          "proposer": "Tom",
+          "datesInDays": [9, 10],
+          "votingConfig": {
+            "cutoffInDays": 4,
+            "cutoffTime": "20:00",
+            "responseOptions": ["Yes", "No"],
+            "resolutionMode": "MANUAL",
+            "membersCanAddDates": false
+          },
+          "votes": [
+            {"member": "Mike", "daysFromToday": 9, "option": "Yes"},
+            {"member": "Sarah", "daysFromToday": 9, "option": "Yes"}
+          ],
+          "confirm": {"member": "Tom", "daysFromToday": 9},
+          "rsvps": [
+            {"member": "Mike", "status": "GOING", "guestCount": 1},
+            {"member": "Sarah", "status": "MAYBE", "guestCount": 0},
+            {"member": "Tom", "status": "GOING", "guestCount": 0}
+          ]
+        },
+        {
+          "title": "Hiking trip",
+          "description": "Morning hike up the ridge; moderate pace.",
+          "location": "Ridge trailhead",
+          "allDay": true,
+          "proposer": "Mike",
+          "datesInDays": [11, 12],
+          "votingConfig": {
+            "cutoffInDays": 5,
+            "cutoffTime": "19:00",
+            "responseOptions": ["Yes", "Maybe", "No"],
+            "resolutionMode": "AUTOMATIC",
+            "membersCanAddDates": true
+          },
+          "addDate": {"member": "Sarah", "daysFromToday": 13},
+          "votes": [
+            {"member": "Mike", "daysFromToday": 11, "option": "Yes"},
+            {"member": "Sarah", "daysFromToday": 12, "option": "Yes"},
+            {"member": "Tom", "daysFromToday": 11, "option": "Maybe"}
+          ],
+          "edit": {
+            "member": "Tom",
+            "description": "Ridge hike with a longer scenic route.",
+            "location": "North ridge trailhead"
+          }
+        },
+        {
+          "title": "Board game marathon",
+          "description": "All-day gaming session. Come and go as you please.",
+          "location": "Sarah's flat",
+          "allDay": true,
+          "proposer": "Sarah",
+          "datesInDays": [14, 15],
+          "votingConfig": {
+            "cutoffInDays": 6,
+            "cutoffTime": "21:00",
+            "responseOptions": ["In", "Out"],
+            "resolutionMode": "MANUAL",
+            "membersCanAddDates": false
+          },
+          "votes": [
+            {"member": "Mike", "daysFromToday": 14, "option": "In"},
+            {"member": "Sarah", "daysFromToday": 15, "option": "Out"}
+          ]
+        },
+        {
+          "title": "Book club",
+          "description": "Discuss this month's pick over coffee.",
+          "location": "The bookstore cafe",
+          "allDay": true,
+          "proposer": "Mike",
+          "datesInDays": [16, 17],
+          "votingConfig": {
+            "cutoffInDays": 7,
+            "cutoffTime": "18:30",
+            "responseOptions": ["Yes", "No"],
+            "resolutionMode": "MANUAL",
+            "membersCanAddDates": true
+          },
+          "votes": [
+            {"member": "Mike", "daysFromToday": 16, "option": "Yes"},
+            {"member": "Sarah", "daysFromToday": 17, "option": "Yes"}
+          ],
+          "edit": {
+            "member": "Sarah",
+            "votingConfig": {"responseOptions": ["Yes", "Maybe", "No"]},
+            "acknowledgeVoteReset": true
+          }
+        },
+        {
+          "title": "Cancelled concert",
+          "description": "Tickets for the summer show.",
+          "location": "City arena",
+          "allDay": false,
+          "startTime": "19:30",
+          "endTime": "22:30",
+          "proposer": "Mike",
+          "datesInDays": [18, 19],
+          "votingConfig": {
+            "cutoffInDays": 8,
+            "cutoffTime": "19:00",
+            "responseOptions": ["Yes", "No"],
+            "resolutionMode": "AUTOMATIC",
+            "membersCanAddDates": true
+          },
+          "votes": [
+            {"member": "Sarah", "daysFromToday": 18, "option": "Yes"},
+            {"member": "Tom", "daysFromToday": 19, "option": "No"}
+          ],
+          "cancel": {"member": "Tom"}
+        },
+        {
+          "title": "Archived picnic",
+          "description": "Old summer picnic that was cancelled.",
+          "location": "The park",
+          "allDay": true,
+          "proposer": "Tom",
+          "datesInDays": [20],
+          "rsvps": [
+            {"member": "Mike", "status": "GOING", "guestCount": 0},
+            {"member": "Sarah", "status": "MAYBE", "guestCount": 1}
+          ],
+          "cancel": {"member": "Mike", "archived": true}
+        }
+      ]
     },
     {
       "name": "SECOND-GROUP",

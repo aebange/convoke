@@ -9,6 +9,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -27,6 +28,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.notNullValue;
@@ -372,6 +374,131 @@ class EventResolutionLocalPostgresTest {
         assertThat(historyCount(group.groupId(), "EVENT_DATE_CONFIRMED")).isZero();
     }
 
+    @Test
+    void allYesEventPastCutoffWithoutFullAgreementConfirmsDefaultDateAsNoConsensus() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob", "Carol");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        Member carol = group.members().get(2);
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+        int eventId = createEvent(group, alice, List.of(first, second), null, second);
+        int firstDateId = dateId(eventId, first);
+        int secondDateId = dateId(eventId, second);
+        int yes = optionIdAtPosition(eventId, 0);
+        int no = optionIdAtPosition(eventId, 1);
+
+        setResolutionSettings(eventId, "ALL_YES", true, "EARLIEST");
+        putVote(group, alice, eventId, secondDateId, yes).andExpect(status().isOk());
+        putVote(group, bob, eventId, secondDateId, yes).andExpect(status().isOk());
+        putVote(group, carol, eventId, secondDateId, no).andExpect(status().isOk());
+        putVote(group, carol, eventId, firstDateId, yes).andExpect(status().isOk());
+
+        setCutoffPast(eventId);
+        eventResolutionService.resolveExpired();
+
+        getEvent(group, eventId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(secondDateId))
+                .andExpect(jsonPath("$.resolutionMethod").value("NO_CONSENSUS"));
+
+        Map<String, Object> history = onlyConfirmationHistory(group.groupId());
+        assertThat(history.get("actor_member_id")).isNull();
+        assertThat(history.get("actor_name")).isEqualTo("System");
+        assertThat((String) history.get("details")).contains(second).contains("NO_CONSENSUS");
+    }
+
+    @Test
+    void earlyEndOffEventDoesNotConfirmOnConsensus() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+        int eventId = createEvent(group, alice, List.of(first, second), null, null);
+        int firstDateId = dateId(eventId, first);
+        int yes = optionIdAtPosition(eventId, 0);
+
+        setResolutionSettings(eventId, "MOST_VOTES", false, "EARLIEST");
+        putVote(group, alice, eventId, firstDateId, yes)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PROPOSED"));
+        putVote(group, bob, eventId, firstDateId, yes)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PROPOSED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(nullValue()))
+                .andExpect(jsonPath("$.resolutionMethod").value(nullValue()));
+
+        assertThat(historyCount(group.groupId(), "EVENT_DATE_CONFIRMED")).isZero();
+    }
+
+    @Test
+    void latestTieBreakConfirmsLatestDateAtCutoff() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String first = dateInDays(5);
+        String second = dateInDays(6);
+        int eventId = createEvent(group, alice, List.of(first, second), null, first);
+        int firstDateId = dateId(eventId, first);
+        int secondDateId = dateId(eventId, second);
+        int yes = optionIdAtPosition(eventId, 0);
+
+        setResolutionSettings(eventId, "MOST_VOTES", true, "LATEST");
+        putVote(group, alice, eventId, firstDateId, yes).andExpect(status().isOk());
+        putVote(group, bob, eventId, secondDateId, yes).andExpect(status().isOk());
+        setCutoffPast(eventId);
+        eventResolutionService.resolveExpired();
+
+        getEvent(group, eventId)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedDateId").value(secondDateId))
+                .andExpect(jsonPath("$.resolutionMethod").value("CUTOFF"));
+    }
+
+    @Test
+    void existingEventsKeepDefaultsAfterMigration() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+
+        Integer legacyEventId = namedParameterJdbcTemplate.queryForObject("""
+                        INSERT INTO events (group_id, created_by, title)
+                        VALUES (:groupId, :memberId, 'Legacy event')
+                        RETURNING id
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("groupId", group.groupId())
+                        .addValue("memberId", alice.id()),
+                Integer.class);
+        assertThat(legacyEventId).isNotNull();
+
+        Map<String, Object> defaults = namedParameterJdbcTemplate.queryForMap("""
+                        SELECT consensus_rule, early_end_enabled, tie_break
+                        FROM events
+                        WHERE id = :eventId
+                        """,
+                new MapSqlParameterSource("eventId", legacyEventId));
+        assertThat(defaults.get("consensus_rule")).isEqualTo("MOST_VOTES");
+        assertThat(defaults.get("early_end_enabled")).isEqualTo(true);
+        assertThat(defaults.get("tie_break")).isEqualTo("EARLIEST");
+    }
+
+    @Test
+    void nullCutoffEventRejectsNonDefaultSettingsAtDatabaseLevel() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+        int eventId = createSingleDateEvent(group, alice, dateInDays(5));
+
+        assertThatThrownBy(() -> setResolutionSettings(eventId, "ALL_YES", true, "EARLIEST"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> setResolutionSettings(eventId, "MOST_VOTES", false, "EARLIEST"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> setResolutionSettings(eventId, "MOST_VOTES", true, "LATEST"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     private ResultActions getEvent(GroupFixture group, int eventId) throws Exception {
         return mockMvc.perform(get("/api/groups/{name}/events/{eventId}",
                         group.groupName(), eventId)
@@ -428,6 +555,17 @@ class EventResolutionLocalPostgresTest {
         return JsonPath.read(created.getResponse().getContentAsString(), "$.id");
     }
 
+    private int createSingleDateEvent(GroupFixture group, Member actor, String date) throws Exception {
+        MvcResult created = mockMvc.perform(post("/api/groups/{name}/events", group.groupName())
+                        .header("Authorization", "Bearer " + tokenFor(group))
+                        .header("X-Convoke-Member", String.valueOf(actor.id()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Games night\",\"dates\":[\"" + date + "\"]}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+    }
+
     private void setCutoffPast(int eventId) {
         namedParameterJdbcTemplate.update("""
                         UPDATE events
@@ -435,6 +573,22 @@ class EventResolutionLocalPostgresTest {
                         WHERE id = :eventId
                         """,
                 new MapSqlParameterSource("eventId", eventId));
+    }
+
+    private void setResolutionSettings(int eventId, String consensusRule, boolean earlyEndEnabled,
+                                       String tieBreak) {
+        namedParameterJdbcTemplate.update("""
+                        UPDATE events
+                        SET consensus_rule = :consensusRule,
+                            early_end_enabled = :earlyEndEnabled,
+                            tie_break = :tieBreak
+                        WHERE id = :eventId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("consensusRule", consensusRule)
+                        .addValue("earlyEndEnabled", earlyEndEnabled)
+                        .addValue("tieBreak", tieBreak)
+                        .addValue("eventId", eventId));
     }
 
     private int dateId(int eventId, String date) {

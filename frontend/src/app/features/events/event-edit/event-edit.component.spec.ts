@@ -37,6 +37,7 @@ describe('EventEditComponent', () => {
     confirmedDateId: null,
     confirmedAt: null,
     resolutionMethod: null,
+    leadingDateId: null,
     cancelledAt: null,
     cancelledBy: null,
     archived: false,
@@ -74,6 +75,9 @@ describe('EventEditComponent', () => {
       responseOptionIds: [101, 102],
       resolutionMode: 'AUTOMATIC',
       membersCanAddDates: true,
+      consensusRule: 'MOST_VOTES',
+      earlyEndEnabled: true,
+      tieBreak: 'EARLIEST',
       ...overrides
     };
   }
@@ -177,6 +181,72 @@ describe('EventEditComponent', () => {
     expect(byTestId(harness, 'event-edit-vote-reset-warning')).toBeNull();
   });
 
+  it('prefills resolution settings from the event', async () => {
+    const harness = await render(of(event({
+      votingConfig: votingConfig({
+        consensusRule: 'ALL_YES',
+        earlyEndEnabled: false,
+        tieBreak: 'LATEST'
+      })
+    })));
+    click(harness, 'event-edit-voting-advanced-rules-toggle');
+
+    expect((byTestId(harness, 'event-edit-voting-resolution-consensus-all-yes') as HTMLInputElement).checked)
+      .toBeTrue();
+    expect((byTestId(harness, 'event-edit-voting-resolution-consensus-most-votes') as HTMLInputElement).checked)
+      .toBeFalse();
+    expect((byTestId(harness, 'event-edit-voting-resolution-early-end') as HTMLInputElement).checked)
+      .toBeFalse();
+    expect((byTestId(harness, 'event-edit-voting-resolution-early-end') as HTMLInputElement).disabled)
+      .toBeFalse();
+    expect((byTestId(harness, 'event-edit-voting-resolution-tie-break-latest') as HTMLInputElement).checked)
+      .toBeTrue();
+    expect((byTestId(harness, 'event-edit-voting-resolution-tie-break-earliest') as HTMLInputElement).checked)
+      .toBeFalse();
+  });
+
+  it('disables early end with a hint in manual mode on the edit form', async () => {
+    const harness = await render(of(event({
+      votingConfig: votingConfig({resolutionMode: 'MANUAL'})
+    })));
+
+    expect((byTestId(harness, 'event-edit-voting-resolution-early-end') as HTMLInputElement).disabled)
+      .toBeTrue();
+    expect(byTestId(harness, 'event-edit-voting-resolution-early-end-hint')?.textContent)
+      .toContain('Early end only applies to automatic resolution.');
+  });
+
+  it('saves changed resolution settings without the vote-reset dialog', async () => {
+    const harness = await render(of(event({
+      votingConfig: votingConfig({responseOptions: ['In', 'Out']}),
+      dates: [{
+        id: 21,
+        date: '2027-01-10',
+        addedByName: 'Alice',
+        votes: [{memberId: 1, memberName: 'Alice', optionId: 101}]
+      }]
+    })));
+    const router = TestBed.inject(Router);
+    spyOn(router, 'navigate').and.resolveTo(true);
+
+    click(harness, 'event-edit-voting-advanced-rules-toggle');
+    click(harness, 'event-edit-voting-resolution-consensus-all-yes');
+    setChecked(harness, 'event-edit-voting-resolution-early-end', false);
+    click(harness, 'event-edit-voting-resolution-tie-break-latest');
+    save(harness);
+
+    expect(byTestId(harness, 'event-edit-vote-reset-warning')).toBeNull();
+    expect(byTestId(harness, 'event-edit-vote-reset-dialog')).toBeNull();
+    expect(eventsService.update).toHaveBeenCalledTimes(1);
+    const request = eventsService.update.calls.mostRecent().args[2] as UpdateEventRequest;
+    expect(request.votingConfig?.consensusRule).toBe('ALL_YES');
+    expect(request.votingConfig?.earlyEndEnabled).toBeFalse();
+    expect(request.votingConfig?.tieBreak).toBe('LATEST');
+    expect(request.votingConfig?.responseOptions).toEqual(['In', 'Out']);
+    expect('acknowledgeVoteReset' in request).toBe(false);
+    expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events', 12]);
+  });
+
   it('hides the voting config for a confirmed event and saves details only', async () => {
     const harness = await render(of(event({
       status: 'CONFIRMED',
@@ -250,7 +320,10 @@ describe('EventEditComponent', () => {
         votingCutoff: newCutoffDate.toISOString(),
         responseOptions: ['In', 'Out', 'Maybe'],
         resolutionMode: 'MANUAL',
-        membersCanAddDates: false
+        membersCanAddDates: false,
+        consensusRule: 'MOST_VOTES',
+        earlyEndEnabled: true,
+        tieBreak: 'EARLIEST'
       }
     });
     expect(router.navigate).toHaveBeenCalledWith(['/page', 7, 'events', 12]);

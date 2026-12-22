@@ -3,9 +3,12 @@ package com.convoke.services;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.ActingMember;
 import com.convoke.services.ResolutionRules.CandidateDate;
+import com.convoke.services.ResolutionRules.ConsensusRule;
 import com.convoke.services.ResolutionRules.Decision;
 import com.convoke.services.ResolutionRules.Method;
 import com.convoke.services.ResolutionRules.Mode;
+import com.convoke.services.ResolutionRules.Settings;
+import com.convoke.services.ResolutionRules.TieBreak;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -34,7 +37,7 @@ public class EventResolutionService {
     private final TransactionTemplate resolutionTransactionTemplate;
 
     private record LockedEvent(int id, int groupId, String status, String resolutionMode,
-                               Instant votingCutoff, Integer defaultDateId) {
+                               Instant votingCutoff, Integer defaultDateId, Settings settings) {
     }
 
     public EventResolutionService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
@@ -68,7 +71,7 @@ public class EventResolutionService {
     @Transactional(rollbackFor = Exception.class)
     public void resolveEarlyEnd(int groupId, int eventId, ActingMember voter) {
         LockedEvent event = lockEvent(eventId, groupId, false);
-        if (event == null || !isAutomaticProposed(event)) {
+        if (event == null || !isAutomaticProposed(event) || !event.settings().earlyEndEnabled()) {
             return;
         }
 
@@ -76,7 +79,7 @@ public class EventResolutionService {
         Map<Integer, Integer> affirmativeCounts = loadAffirmativeCounts(eventId);
         int memberCount = loadMemberCount(event.groupId());
         Optional<Decision> decision = ResolutionRules.resolveEarlyEnd(
-                candidates, affirmativeCounts, memberCount, Mode.AUTOMATIC);
+                candidates, affirmativeCounts, memberCount, Mode.AUTOMATIC, event.settings());
         if (decision.isEmpty()) {
             return;
         }
@@ -127,8 +130,10 @@ public class EventResolutionService {
         }
         Map<Integer, Integer> affirmativeCounts = loadAffirmativeCounts(eventId);
         int totalVotes = loadTotalVotes(eventId);
+        int memberCount = loadMemberCount(event.groupId());
         Optional<Decision> decision = ResolutionRules.resolveAtCutoff(
-                candidates, affirmativeCounts, totalVotes, event.defaultDateId(), Mode.AUTOMATIC);
+                candidates, affirmativeCounts, totalVotes, event.defaultDateId(),
+                memberCount, Mode.AUTOMATIC, event.settings());
         if (decision.isEmpty()) {
             return;
         }
@@ -143,7 +148,8 @@ public class EventResolutionService {
     private LockedEvent lockEvent(int eventId, Integer groupId, boolean skipLocked) {
         StringBuilder sql = new StringBuilder("""
                 SELECT e.id, e.group_id, e.status, e.voting_cutoff,
-                       e.resolution_mode, e.default_date_id
+                       e.resolution_mode, e.default_date_id,
+                       e.consensus_rule, e.early_end_enabled, e.tie_break
                 FROM events e
                 WHERE e.id = :eventId
                 """);
@@ -170,13 +176,18 @@ public class EventResolutionService {
         if (rs.wasNull()) {
             defaultDateId = null;
         }
+        Settings settings = new Settings(
+                ConsensusRule.valueOf(rs.getString("consensus_rule")),
+                rs.getBoolean("early_end_enabled"),
+                TieBreak.valueOf(rs.getString("tie_break")));
         return new LockedEvent(
                 rs.getInt("id"),
                 rs.getInt("group_id"),
                 rs.getString("status"),
                 rs.getString("resolution_mode"),
                 cutoff,
-                defaultDateId);
+                defaultDateId,
+                settings);
     }
 
     private List<CandidateDate> loadCandidates(int eventId) {
