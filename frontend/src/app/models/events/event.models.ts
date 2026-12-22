@@ -70,6 +70,17 @@ export interface CreateEventRequest {
   votingConfig?: VotingConfig;
 }
 
+export interface UpdateEventRequest {
+  title: string;
+  description?: string | null;
+  location?: string | null;
+  allDay?: boolean;
+  startTime?: string | null;
+  endTime?: string | null;
+  votingConfig?: VotingConfig;
+  acknowledgeVoteReset?: boolean;
+}
+
 export interface AddEventDateRequest {
   date: string;
 }

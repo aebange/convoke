@@ -44,6 +44,11 @@
       </div>
 
       <div *ngIf="event.status !== 'CANCELLED'" class="flex flex-wrap gap-2">
+        <a *ngIf="groupId !== null" [routerLink]="['/page', groupId, 'events', event.id, 'edit']"
+           data-testid="event-details-edit"
+           class="rounded-lg bg-primary px-3 py-1 text-sm font-semibold text-white">
+          Edit
+        </a>
         <button type="button" data-testid="event-details-cancel-event"
                 [disabled]="cancelInFlight" (click)="openCancelDialog()"
                 class="rounded-lg border border-gray-400 px-3 py-1 text-sm font-semibold text-gray-700 disabled:opacity-60">

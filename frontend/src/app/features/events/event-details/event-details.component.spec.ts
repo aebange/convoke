@@ -1120,6 +1120,13 @@ describe('EventDetailsComponent', () => {
     expect(byTestId(harness, 'event-details-back')?.getAttribute('href')).toBe('/page/7/events');
   });
 
+  it('shows the Edit link to any member on a non-cancelled event', async () => {
+    const harness = await render(of(event({createdById: 5, createdByName: 'Alice'})));
+
+    expect(byTestId(harness, 'event-details-edit')?.getAttribute('href'))
+      .toBe('/page/7/events/12/edit');
+  });
+
   it('shows the cancel action to any member and cancels only after confirmation', async () => {
     const proposed = event({createdById: 5, createdByName: 'Alice'});
     const cancelled: EventSummary = {
@@ -1217,6 +1224,7 @@ describe('EventDetailsComponent', () => {
     expect(banner).toContain('2026');
     expect(byTestId(harness, 'event-details-status')?.textContent).toContain('Cancelled');
     expect(byTestId(harness, 'event-details-cancel-event')).toBeNull();
+    expect(byTestId(harness, 'event-details-edit')).toBeNull();
     expect(byTestId(harness, 'event-details-voting')).toBeNull();
     expect(byTestId(harness, 'event-details-vote-buttons')).toBeNull();
     expect(byTestId(harness, 'event-details-add-date')).toBeNull();

@@ -8,6 +8,7 @@ import {appRoutes} from './app.module';
 import {AvailabilitySummaryComponent} from './features/availability-summary/availability-summary.component';
 import {EventCreateComponent} from './features/events/event-create/event-create.component';
 import {EventDetailsComponent} from './features/events/event-details/event-details.component';
+import {EventEditComponent} from './features/events/event-edit/event-edit.component';
 import {AvailabilityService} from './services/availability.service';
 import {AuthService} from './services/auth.service';
 import {activeMemberGuard, authGuard} from './guards/auth.guard';
@@ -60,6 +61,16 @@ describe('app routes', () => {
     expect(detailsRoute?.component).toBe(EventDetailsComponent);
     expect(children.indexOf(createRoute!)).toBeLessThan(children.indexOf(detailsRoute!));
     expect(pageRoute()?.canActivate).toEqual([authGuard, activeMemberGuard]);
+  });
+
+  it('adds the edit event route before the details route', () => {
+    const children = pageRoute()?.children ?? [];
+    const editRoute = children.find(child => child.path === 'events/:eventId/edit');
+    const detailsRoute = children.find(child => child.path === 'events/:eventId');
+
+    expect(editRoute?.component).toBe(EventEditComponent);
+    expect(editRoute?.data?.['animation']).toBe('event-edit');
+    expect(children.indexOf(editRoute!)).toBeLessThan(children.indexOf(detailsRoute!));
   });
 });
 

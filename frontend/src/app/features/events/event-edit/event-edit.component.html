@@ -1,0 +1,276 @@
+<div class="flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto text-primary">
+  <a *ngIf="groupId !== null" [routerLink]="['/page', groupId, 'events']"
+     data-testid="event-edit-back"
+     class="flex w-fit items-center gap-2 rounded-lg border border-primary px-3 py-1 text-sm font-semibold">
+    <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+    <span>Back to events</span>
+  </a>
+
+  <div class="flex flex-col gap-1">
+    <span class="text-3xl font-semibold text-primary tracking-tight">Edit event</span>
+    <span class="text-primary text-sm tracking-wider">Update the event details or its voting settings.</span>
+  </div>
+
+  <ng-container *ngIf="state$ | async as state">
+    <div *ngIf="state.loading" data-testid="event-edit-loading"
+         class="flex items-center justify-center gap-3 rounded-lg border border-primary bg-white p-6">
+      <i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i>
+      <span>Loading event...</span>
+    </div>
+
+    <div *ngIf="!state.loading && state.notFound" data-testid="event-edit-not-found"
+         class="flex flex-col gap-1 rounded-lg border border-dashed border-primary bg-white p-6">
+      <span class="text-lg font-semibold">Event not found.</span>
+      <span class="text-sm">It may have been removed, or it belongs to another group.</span>
+    </div>
+
+    <div *ngIf="!state.loading && state.failed" data-testid="event-edit-load-error"
+         class="flex flex-col items-start gap-3 rounded-lg border border-primary bg-white p-6">
+      <span>Unable to load the event.</span>
+      <button type="button" data-testid="event-edit-retry" (click)="retry()"
+              class="rounded-lg bg-primary px-4 py-2 font-semibold text-white">
+        Try again
+      </button>
+    </div>
+
+    <ng-container *ngIf="!state.loading && !state.failed && !state.notFound && state.event as event">
+      <div *ngIf="event.status === 'CANCELLED'" data-testid="event-edit-cancelled"
+           class="flex flex-col items-start gap-3 rounded-lg border border-primary bg-white p-6 text-primary">
+        <span class="text-lg font-semibold">This event has been cancelled.</span>
+        <span class="text-sm">Cancelled events cannot be edited.</span>
+        <a *ngIf="groupId !== null" [routerLink]="['/page', groupId, 'events', event.id]"
+           data-testid="event-edit-cancelled-back"
+           class="rounded-lg border border-primary px-4 py-2 font-semibold text-primary">
+          Back to event
+        </a>
+      </div>
+
+      <form *ngIf="event.status !== 'CANCELLED'" [formGroup]="form" (ngSubmit)="save()"
+            data-testid="event-edit-form"
+            class="flex flex-col gap-4 w-full max-w-2xl rounded-lg border border-primary bg-white p-4 text-primary">
+      <label class="flex flex-col gap-1">
+        <span class="inline-flex items-center gap-1 text-sm font-semibold">
+          Title
+          <app-info-tooltip fieldName="Title" testId="event-edit-title-info"
+                            text="A short name for the event, shown on the events board."></app-info-tooltip>
+        </span>
+        <input formControlName="title" type="text" data-testid="event-edit-title"
+               placeholder="Games night" autocomplete="off"
+               class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+        <span *ngIf="titleControl.touched && titleControl.invalid"
+              data-testid="event-edit-title-error" class="text-sm text-red-600">
+          {{ titleErrorMessage() }}
+        </span>
+      </label>
+
+      <label class="flex flex-col gap-1">
+        <span class="inline-flex items-center gap-1 text-sm font-semibold">
+          Description <span class="font-normal text-gray-500">(optional)</span>
+          <app-info-tooltip fieldName="Description" testId="event-edit-description-info"
+                            text="Tell the group about what this event is for and what you'll do"></app-info-tooltip>
+        </span>
+        <textarea formControlName="description" rows="5" data-testid="event-edit-description"
+                  placeholder="Bring snacks, pick a game..."
+                  class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"></textarea>
+        <span *ngIf="descriptionControl.touched && descriptionControl.invalid"
+              data-testid="event-edit-description-error" class="text-sm text-red-600">
+          The description must be 2000 characters or fewer.
+        </span>
+        <span class="text-xxs text-gray-500">{{ descriptionLength }} / 2000</span>
+      </label>
+
+      <label class="flex flex-col gap-1">
+        <span class="inline-flex items-center gap-1 text-sm font-semibold">
+          Location <span class="font-normal text-gray-500">(optional)</span>
+          <app-info-tooltip fieldName="Location" testId="event-edit-location-info"
+                            text="A name or address for where the event will happen"></app-info-tooltip>
+        </span>
+        <input formControlName="location" type="text" data-testid="event-edit-location"
+               placeholder="The Blue Door" autocomplete="off"
+               class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+        <span *ngIf="locationControl.touched && locationControl.invalid"
+              data-testid="event-edit-location-error" class="text-sm text-red-600">
+          The location must be 200 characters or fewer.
+        </span>
+      </label>
+
+      <div class="flex flex-col gap-3 border-t border-border-primary pt-3">
+        <label class="flex items-center gap-2">
+          <input formControlName="allDay" type="checkbox" data-testid="event-edit-all-day"
+                 (change)="onAllDayChange($event)" class="h-4 w-4"/>
+          <span class="inline-flex items-center gap-1 text-sm font-semibold">
+            All day
+            <app-info-tooltip fieldName="All day" testId="event-edit-all-day-info"
+                              text="Leave checked if the event lasts the whole day. Uncheck it to set a start and end time."></app-info-tooltip>
+          </span>
+        </label>
+
+        <div *ngIf="!allDayControl.value" class="flex flex-col gap-4 sm:flex-row">
+          <label class="flex flex-col gap-1 w-full">
+            <span class="inline-flex items-center gap-1 text-sm font-semibold">
+              Starts <span class="font-normal text-gray-500">(required)</span>
+              <app-info-tooltip fieldName="Starts" testId="event-edit-start-info"
+                                text="The time the event begins. Required when the event is not all day."></app-info-tooltip>
+            </span>
+            <input formControlName="startTime" type="time" data-testid="event-edit-start"
+                   class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+            <span *ngIf="startTimeControl.touched && form.hasError('startTimeRequired')"
+                  data-testid="event-edit-start-error" class="text-sm text-red-600">
+              A start time is required.
+            </span>
+          </label>
+
+          <label class="flex flex-col gap-1 w-full">
+            <span class="inline-flex items-center gap-1 text-sm font-semibold">
+              Ends <span class="font-normal text-gray-500">(optional)</span>
+              <app-info-tooltip fieldName="Ends" testId="event-edit-end-info"
+                                text="The time the event ends. It must be after the start time."></app-info-tooltip>
+            </span>
+            <input formControlName="endTime" type="time" data-testid="event-edit-end"
+                   class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+            <span *ngIf="endTimeControl.touched && form.hasError('endTimeNotAfterStart')"
+                  data-testid="event-edit-end-error" class="text-sm text-red-600">
+              The end time must be after the start time.
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <div *ngIf="event.status === 'PROPOSED'" data-testid="event-edit-voting"
+           class="flex flex-col gap-4 border-t border-border-primary pt-3">
+        <h2 class="text-lg font-semibold">Voting</h2>
+
+        <div formGroupName="votingConfig" data-testid="event-edit-voting-section"
+             class="flex flex-col gap-4">
+          <div class="flex flex-col gap-4 sm:flex-row">
+            <label class="flex flex-col gap-1 w-full">
+              <span class="inline-flex items-center gap-1 text-sm font-semibold">
+                Voting cutoff date <span class="font-normal text-gray-500">(required)</span>
+                <app-info-tooltip fieldName="Voting cutoff date" testId="event-edit-voting-cutoff-info"
+                                  text="The deadline for voting. Choose a date and optionally a time; if you leave the time blank, voting closes at the end of that day."></app-info-tooltip>
+              </span>
+              <input formControlName="votingCutoff" type="date" data-testid="event-edit-voting-cutoff"
+                     class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+            </label>
+            <label class="flex flex-col gap-1 w-full">
+              <span class="text-sm font-semibold">Cutoff time <span class="font-normal text-gray-500">(optional)</span></span>
+              <input formControlName="votingCutoffTime" type="time" data-testid="event-edit-voting-cutoff-time"
+                     class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+            </label>
+          </div>
+          <span class="text-xs text-gray-500">Leave the time blank to close voting at the end of the selected day.</span>
+          <span *ngIf="cutoffErrorMessage() as cutoffError"
+                data-testid="event-edit-voting-cutoff-error" class="text-sm text-red-600">
+            {{ cutoffError }}
+          </span>
+
+          <div class="flex flex-col gap-2" formArrayName="responseOptions" data-testid="event-edit-voting-options">
+            <span class="inline-flex items-center gap-1 text-sm font-semibold">
+              Response options <span class="font-normal text-gray-500">(2 to 6, required)</span>
+              <app-info-tooltip fieldName="Response options" testId="event-edit-voting-options-info"
+                                text="The choices members can pick for each date. The first option counts as yes."></app-info-tooltip>
+            </span>
+            <div *ngFor="let option of responseOptionsArray.controls; let i = index" class="flex flex-col gap-1">
+              <div class="flex items-center gap-2">
+                <input [formControlName]="i" type="text" [attr.data-testid]="'event-edit-voting-option-' + i"
+                       [placeholder]="'Option ' + (i + 1)" autocomplete="off"
+                       class="w-full rounded-lg border border-border-primary bg-white px-3 py-2 text-primary"/>
+                <button type="button" (click)="removeOption(i)"
+                        [attr.data-testid]="'event-edit-voting-remove-option-' + i"
+                        [attr.aria-label]="'Remove option ' + (i + 1)"
+                        class="rounded-lg border border-primary px-3 py-2 text-sm font-semibold text-primary">
+                  Remove
+                </button>
+              </div>
+              <span *ngIf="optionErrorMessage(i) as optionError"
+                    [attr.data-testid]="'event-edit-voting-option-error-' + i" class="text-sm text-red-600">
+                {{ optionError }}
+              </span>
+            </div>
+            <div>
+              <button type="button" (click)="addOption()" data-testid="event-edit-voting-add-option"
+                      class="rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary">
+                Add option
+              </button>
+            </div>
+            <span *ngIf="optionsErrorMessage() as optionsError"
+                  data-testid="event-edit-voting-options-error" class="text-sm text-red-600">
+              {{ optionsError }}
+            </span>
+          </div>
+
+          <fieldset class="flex flex-col gap-1">
+            <legend class="inline-flex items-center gap-1 text-sm font-semibold">
+              Resolution
+              <app-info-tooltip fieldName="Resolution" testId="event-edit-voting-resolution-info"
+                                text="Automatic picks the winning date at the cutoff or when everyone agrees. Manual waits for the proposer to confirm a date."></app-info-tooltip>
+            </legend>
+            <label class="flex items-center gap-2">
+              <input type="radio" formControlName="resolutionMode" value="AUTOMATIC"
+                     data-testid="event-edit-voting-resolution-automatic" class="h-4 w-4"/>
+              <span class="text-sm">Automatic</span>
+            </label>
+            <label class="flex items-center gap-2">
+              <input type="radio" formControlName="resolutionMode" value="MANUAL"
+                     data-testid="event-edit-voting-resolution-manual" class="h-4 w-4"/>
+              <span class="text-sm">Manual</span>
+            </label>
+          </fieldset>
+
+          <label class="flex items-center gap-2">
+            <input formControlName="membersCanAddDates" type="checkbox"
+                   data-testid="event-edit-voting-members-can-add" class="h-4 w-4"/>
+            <span class="inline-flex items-center gap-1 text-sm font-semibold">
+              Members can add dates
+              <app-info-tooltip fieldName="Members can add dates" testId="event-edit-voting-members-can-add-info"
+                                text="Allow other members to add candidate dates while voting is open."></app-info-tooltip>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <div *ngIf="voteResetWarningMessage() as warning"
+           data-testid="event-edit-vote-reset-warning"
+           class="rounded-lg border-2 border-red-600 bg-red-50 p-4 text-sm font-semibold text-red-700">
+        {{ warning }}
+      </div>
+
+      <div *ngIf="pendingVoteResetCount as count" data-testid="event-edit-vote-reset-dialog"
+           class="flex flex-col gap-3 rounded-lg border-2 border-red-600 bg-red-50 p-4 text-sm text-red-800">
+        <p data-testid="event-edit-vote-reset-message" class="font-semibold">
+          {{ voteResetMessage(count) }}
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" data-testid="event-edit-vote-reset-confirm"
+                  [disabled]="saving" (click)="confirmVoteReset()"
+                  class="rounded-lg bg-red-600 px-3 py-1 text-sm font-semibold text-white disabled:opacity-60">
+            {{ voteResetConfirmText(count) }}
+          </button>
+          <button type="button" data-testid="event-edit-vote-reset-dismiss"
+                  [disabled]="saving" (click)="dismissVoteReset()"
+                  class="rounded-lg border border-primary px-3 py-1 text-sm font-semibold text-primary disabled:opacity-60">
+            Cancel
+          </button>
+        </div>
+      </div>
+
+      <div *ngIf="saveError" data-testid="event-edit-error"
+           class="rounded-lg border border-red-600 bg-red-50 p-3 text-sm text-red-700">
+        {{ saveError }}
+      </div>
+
+      <div class="flex flex-wrap items-center gap-3">
+        <button type="submit" data-testid="event-edit-save" [disabled]="saving || pendingVoteResetCount !== null"
+                class="rounded-lg bg-primary px-4 py-2 font-semibold text-white disabled:opacity-60">
+          {{ saving ? 'Saving...' : 'Save changes' }}
+        </button>
+        <a [routerLink]="['/page', groupId, 'events', event.id]"
+           data-testid="event-edit-cancel"
+           class="rounded-lg border border-primary px-4 py-2 font-semibold text-primary">
+          Cancel
+        </a>
+      </div>
+      </form>
+    </ng-container>
+  </ng-container>
+</div>

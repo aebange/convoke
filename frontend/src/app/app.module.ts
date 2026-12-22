@@ -47,6 +47,7 @@ import { PcSelectUserComponent } from './features/select-user/pc-select-user/pc-
 import { EventsComponent } from './features/events/events.component';
 import { EventCreateComponent } from './features/events/event-create/event-create.component';
 import { EventDetailsComponent } from './features/events/event-details/event-details.component';
+import { EventEditComponent } from './features/events/event-edit/event-edit.component';
 import { DateAvailabilityComponent } from './features/events/date-availability/date-availability.component';
 import { InfoTooltipComponent } from './features/events/info-tooltip/info-tooltip.component';
 import { MobileFooterComponent } from './layout/footer/mobile-footer/mobile-footer.component';
@@ -79,6 +80,7 @@ export const appRoutes: Routes = [
     canActivate: [authGuard, activeMemberGuard],
     children: [
       { path: 'events/new', component: EventCreateComponent, data: { animation: 'event-create' } },
+      { path: 'events/:eventId/edit', component: EventEditComponent, data: { animation: 'event-edit' } },
       { path: 'events/:eventId', component: EventDetailsComponent, data: { animation: 'event-details' } },
       { path: 'events',  component: EventsComponent, data: { animation: 'events' } },
       { path: 'members', component: MembersComponent, data: { animation: 'members' } },
@@ -112,6 +114,7 @@ export const appRoutes: Routes = [
     EventsComponent,
     EventCreateComponent,
     EventDetailsComponent,
+    EventEditComponent,
     DateAvailabilityComponent,
     InfoTooltipComponent,
     MobileFooterComponent,

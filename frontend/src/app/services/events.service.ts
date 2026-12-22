@@ -8,7 +8,8 @@ import {
   ConfirmEventDateRequest,
   CreateEventRequest,
   EventSummary,
-  SaveRsvpRequest
+  SaveRsvpRequest,
+  UpdateEventRequest
 } from '../models/events/event.models';
 
 @Injectable({
@@ -59,6 +60,14 @@ export class EventsService {
     return this.http.post<EventSummary>(
       `${environment.baseUrl}/api/groups/${encodeURIComponent(groupName)}/events/${eventId}/confirm`,
       body
+    );
+  }
+
+  public update(groupName: string, eventId: number,
+                request: UpdateEventRequest): Observable<EventSummary> {
+    return this.http.put<EventSummary>(
+      `${environment.baseUrl}/api/groups/${encodeURIComponent(groupName)}/events/${eventId}`,
+      request
     );
   }
 
