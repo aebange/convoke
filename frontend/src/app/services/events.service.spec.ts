@@ -54,6 +54,9 @@ describe('EventsService', () => {
     confirmedDateId: null,
     confirmedAt: null,
     resolutionMethod: null,
+    cancelledAt: null,
+    cancelledBy: null,
+    archived: false,
     rsvps: []
   };
 
@@ -246,5 +249,29 @@ describe('EventsService', () => {
     request.flush(confirmed);
 
     expect(result).toEqual(confirmed);
+  });
+
+  it('cancels an event with the acting member through the interceptor', () => {
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    memberSession.setActiveMember(zoe);
+    const cancelled: EventSummary = {
+      ...event,
+      status: 'CANCELLED',
+      cancelledAt: '2026-12-14T10:15:00Z',
+      cancelledBy: 'Zoe',
+      archived: false
+    };
+    let result: EventSummary | undefined;
+
+    service.cancel('MyGroup', event.id).subscribe(value => {
+      result = value;
+    });
+
+    const request = httpMock.expectOne(`${groupBase('MyGroup')}/events/12/cancel`);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.headers.get('X-Convoke-Member')).toBe(String(MEMBER_ID));
+    request.flush(cancelled);
+
+    expect(result).toEqual(cancelled);
   });
 });

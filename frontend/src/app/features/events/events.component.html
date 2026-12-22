@@ -13,6 +13,14 @@
       <span>Create Event</span>
     </a>
 
+    <button *ngIf="!state.loading && !state.failed && state.archivedCount > 0"
+            type="button" data-testid="events-archived-toggle"
+            [attr.aria-pressed]="state.showArchived"
+            (click)="toggleArchived()"
+            class="w-fit rounded-lg border border-primary bg-white px-3 py-1 text-sm font-semibold text-primary">
+      {{ state.showArchived ? 'Hide archived' : 'Show ' + state.archivedCount + ' archived' }}
+    </button>
+
     <div *ngIf="state.loading" data-testid="events-loading"
          class="flex items-center justify-center gap-3 rounded-lg border border-primary bg-white p-6 text-primary">
       <i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i>
@@ -28,10 +36,18 @@
       </button>
     </div>
 
-    <div *ngIf="!state.loading && !state.failed && state.events.length === 0" data-testid="events-empty"
+    <div *ngIf="!state.loading && !state.failed && state.events.length === 0 && state.archivedCount === 0"
+         data-testid="events-empty"
          class="flex flex-col gap-1 rounded-lg border border-dashed border-primary bg-white p-6 text-primary">
       <span class="text-lg font-semibold">No events yet.</span>
       <span class="text-sm">Create the first event for your group.</span>
+    </div>
+
+    <div *ngIf="!state.loading && !state.failed && state.events.length === 0 && state.archivedCount > 0"
+         data-testid="events-all-archived"
+         class="flex flex-col gap-1 rounded-lg border border-dashed border-primary bg-white p-6 text-primary">
+      <span class="text-lg font-semibold">No active events.</span>
+      <span class="text-sm">Archived events are hidden until you show them.</span>
     </div>
 
     <ul *ngIf="!state.loading && !state.failed && state.events.length > 0" data-testid="events-list"
@@ -61,7 +77,8 @@
               <i class="fa-regular fa-calendar" aria-hidden="true"></i>
               <span>{{ schedule }}</span>
             </span>
-            <span *ngIf="event.votingConfig" data-testid="event-voting-cutoff" class="flex items-center gap-1">
+            <span *ngIf="event.status !== 'CANCELLED' && event.votingConfig" data-testid="event-voting-cutoff"
+                  class="flex items-center gap-1">
               <i class="fa-solid fa-hourglass-half" aria-hidden="true"></i>
               <span>{{ votingCutoffLabel(event) }}</span>
             </span>

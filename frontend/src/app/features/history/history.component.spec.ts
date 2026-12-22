@@ -128,6 +128,23 @@ describe('HistoryComponent', () => {
     expect(renderedEntries()[1].textContent).toContain('2026-12-20');
   });
 
+  it('renders a cancelled event entry with the actor name', () => {
+    configure(of([
+      entry({
+        id: 4,
+        actorName: 'Bob',
+        action: 'EVENT_CANCELLED',
+        details: 'Games night'
+      })
+    ]));
+
+    const rendered = renderedEntries();
+    expect(rendered.length).toBe(1);
+    expect(byTestId('history-actor')?.textContent).toContain('Bob');
+    expect(byTestId('history-action')?.textContent?.trim()).toBe('Event cancelled');
+    expect(byTestId('history-details')?.textContent).toContain('Games night');
+  });
+
   it('shows a friendly label and details for an RSVP history entry', () => {
     configure(of([
       entry({

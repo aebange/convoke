@@ -30,6 +30,9 @@ describe('EventsComponent', () => {
     confirmedDateId: null,
     confirmedAt: null,
     resolutionMethod: null,
+    cancelledAt: null,
+    cancelledBy: null,
+    archived: false,
     rsvps: [],
     ...overrides
   });
@@ -277,5 +280,78 @@ describe('EventsComponent', () => {
     expect(cards[0].getAttribute('href')).toBe('/page/7/events/42');
     expect(cards[1].getAttribute('href')).toBe('/page/7/events/43');
     expect(byTestId('create-event-link')?.getAttribute('href')).toBe('/page/7/events/new');
+  });
+
+  it('renders a cancelled event with a muted cancelled pill and no schedule text', () => {
+    configure(of([
+      event({
+        id: 5,
+        title: 'Cancelled night',
+        status: 'CANCELLED',
+        cancelledAt: '2026-12-14T10:15:00Z',
+        cancelledBy: 'Bob',
+        archived: false,
+        votingConfig: {
+          votingCutoff: '2026-12-20T18:00:00Z',
+          responseOptions: ['Yes', 'No'],
+          resolutionMode: 'AUTOMATIC',
+          membersCanAddDates: true
+        },
+        dates: [
+          {id: 11, date: '2026-12-20', addedByName: 'Alice', votes: []},
+          {id: 12, date: '2026-12-21', addedByName: 'Alice', votes: []}
+        ]
+      })
+    ]));
+
+    const badge = byTestId('event-status');
+    expect(badge?.textContent).toContain('Cancelled');
+    expect(badge?.className).toContain('text-gray-600');
+    expect(byTestId('event-schedule')).toBeNull();
+    expect(byTestId('event-voting-cutoff')).toBeNull();
+  });
+
+  it('hides archived events by default and shows them after the toggle', () => {
+    const active = event({id: 3, title: 'Active'});
+    const cancelled = event({
+      id: 2,
+      title: 'Recently cancelled',
+      status: 'CANCELLED',
+      cancelledAt: '2026-12-14T10:15:00Z',
+      cancelledBy: 'Bob',
+      archived: false
+    });
+    const archived = event({
+      id: 1,
+      title: 'Old cancelled',
+      status: 'CANCELLED',
+      cancelledAt: '2026-11-14T10:15:00Z',
+      cancelledBy: 'Bob',
+      archived: true
+    });
+    configure(of([active, cancelled, archived]));
+
+    const cards = renderedCards();
+    expect(cards.length).toBe(2);
+    expect(cards[0].textContent).toContain('Active');
+    expect(cards[1].textContent).toContain('Recently cancelled');
+    expect(cards[1].textContent).toContain('Cancelled');
+    const toggle = byTestId('events-archived-toggle');
+    expect(toggle?.textContent).toContain('Show 1 archived');
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+
+    toggle!.click();
+    fixture.detectChanges();
+
+    expect(renderedCards().length).toBe(3);
+    expect(renderedCards()[2].textContent).toContain('Old cancelled');
+    expect(byTestId('events-archived-toggle')?.textContent).toContain('Hide archived');
+    expect(eventsService.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides the archived toggle when no events are archived', () => {
+    configure(of([event({id: 1, archived: false})]));
+
+    expect(byTestId('events-archived-toggle')).toBeNull();
   });
 });

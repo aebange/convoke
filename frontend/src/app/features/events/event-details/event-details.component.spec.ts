@@ -42,6 +42,9 @@ describe('EventDetailsComponent', () => {
     confirmedDateId: null,
     confirmedAt: null,
     resolutionMethod: null,
+    cancelledAt: null,
+    cancelledBy: null,
+    archived: false,
     rsvps: [],
     ...overrides
   });
@@ -79,7 +82,7 @@ describe('EventDetailsComponent', () => {
     url = '/page/7/events/12',
     availability: Observable<AvailabilitySummary> = of(emptySummary())
   ): Promise<RouterTestingHarness> {
-    eventsService = jasmine.createSpyObj<EventsService>('EventsService', ['get', 'vote', 'addDate', 'confirm', 'rsvp']);
+    eventsService = jasmine.createSpyObj<EventsService>('EventsService', ['get', 'vote', 'addDate', 'confirm', 'rsvp', 'cancel']);
     eventsService.get.and.returnValue(result);
     availabilityService = jasmine.createSpyObj<AvailabilityService>('AvailabilityService', ['summary']);
     availabilityService.summary.and.returnValue(availability);
@@ -1115,5 +1118,112 @@ describe('EventDetailsComponent', () => {
     const harness = await render(of(event()));
 
     expect(byTestId(harness, 'event-details-back')?.getAttribute('href')).toBe('/page/7/events');
+  });
+
+  it('shows the cancel action to any member and cancels only after confirmation', async () => {
+    const proposed = event({createdById: 5, createdByName: 'Alice'});
+    const cancelled: EventSummary = {
+      ...proposed,
+      status: 'CANCELLED',
+      cancelledAt: '2026-12-14T10:15:00Z',
+      cancelledBy: 'Alice',
+      archived: false
+    };
+    const harness = await render(of(proposed));
+    eventsService.cancel.and.returnValue(of(cancelled));
+    eventsService.get.and.returnValue(of(cancelled));
+
+    const cancelButton = byTestId(harness, 'event-details-cancel-event');
+    expect(cancelButton).not.toBeNull();
+    cancelButton!.click();
+    harness.detectChanges();
+    expect(byTestId(harness, 'event-details-cancel-dialog')).not.toBeNull();
+    expect(eventsService.cancel).not.toHaveBeenCalled();
+
+    (byTestId(harness, 'event-details-cancel-confirm') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(eventsService.cancel).toHaveBeenCalledWith('MyGroup', 12);
+    expect(eventsService.get).toHaveBeenCalledTimes(2);
+    expect(byTestId(harness, 'event-details-cancel-dialog')).toBeNull();
+    const banner = byTestId(harness, 'event-details-cancelled-banner')?.textContent ?? '';
+    expect(banner).toContain('Cancelled by Alice');
+    expect(banner).toContain('2026');
+    expect(byTestId(harness, 'event-details-status')?.textContent).toContain('Cancelled');
+    expect(byTestId(harness, 'event-details-cancel-event')).toBeNull();
+  });
+
+  it('dismissing the cancel dialog sends no request', async () => {
+    const harness = await render(of(event()));
+
+    (byTestId(harness, 'event-details-cancel-event') as HTMLButtonElement).click();
+    harness.detectChanges();
+    expect(byTestId(harness, 'event-details-cancel-dialog')).not.toBeNull();
+
+    (byTestId(harness, 'event-details-cancel-dismiss') as HTMLButtonElement).click();
+    harness.detectChanges();
+
+    expect(byTestId(harness, 'event-details-cancel-dialog')).toBeNull();
+    expect(eventsService.cancel).not.toHaveBeenCalled();
+  });
+
+  it('ignores additional cancel confirmations while the request is in flight', async () => {
+    const proposed = event();
+    const harness = await render(of(proposed));
+    const pending = new Subject<EventSummary>();
+    eventsService.cancel.and.returnValue(pending.asObservable());
+
+    (byTestId(harness, 'event-details-cancel-event') as HTMLButtonElement).click();
+    harness.detectChanges();
+    const confirm = byTestId(harness, 'event-details-cancel-confirm') as HTMLButtonElement;
+    confirm.click();
+    harness.detectChanges();
+
+    expect(confirm.disabled).toBe(true);
+    expect(byTestId(harness, 'event-details-cancel-dismiss')?.hasAttribute('disabled')).toBe(true);
+    confirm.click();
+    harness.detectChanges();
+
+    expect(eventsService.cancel).toHaveBeenCalledTimes(1);
+    expect(eventsService.cancel).toHaveBeenCalledWith('MyGroup', 12);
+  });
+
+  it('shows a cancelled banner and hides voting, add-date, confirm and RSVP controls', async () => {
+    const date = dateInDays(5);
+    const harness = await render(of(event({
+      status: 'CANCELLED',
+      cancelledAt: '2026-12-14T10:15:00Z',
+      cancelledBy: 'Bob',
+      archived: false,
+      createdById: ACTIVE_MEMBER.id,
+      createdByName: 'Zoe',
+      votingConfig: votingConfig({resolutionMode: 'MANUAL'}),
+      confirmedDateId: 11,
+      resolutionMethod: 'CUTOFF',
+      dates: [
+        {id: 11, date, addedByName: 'Alice', votes: []},
+        {id: 22, date: dateInDays(6), addedByName: 'Alice', votes: []}
+      ],
+      rsvps: [{
+        memberId: ACTIVE_MEMBER.id,
+        memberName: ACTIVE_MEMBER.displayName,
+        status: 'GOING',
+        guestCount: 1
+      }]
+    })));
+
+    const banner = byTestId(harness, 'event-details-cancelled-banner')?.textContent ?? '';
+    expect(banner).toContain('Cancelled by Bob');
+    expect(banner).toContain('2026');
+    expect(byTestId(harness, 'event-details-status')?.textContent).toContain('Cancelled');
+    expect(byTestId(harness, 'event-details-cancel-event')).toBeNull();
+    expect(byTestId(harness, 'event-details-voting')).toBeNull();
+    expect(byTestId(harness, 'event-details-vote-buttons')).toBeNull();
+    expect(byTestId(harness, 'event-details-add-date')).toBeNull();
+    expect(byTestId(harness, 'event-details-candidate-dates')).toBeNull();
+    expect(queryAll(harness, '[data-testid^="event-details-confirm-"]')).toEqual([]);
+    expect(byTestId(harness, 'event-details-rsvp')).toBeNull();
+    expect(byTestId(harness, 'event-details-rsvp-locked')).toBeNull();
+    expect(byTestId(harness, 'event-details-scheduled-date')?.textContent).toContain('All day');
   });
 });

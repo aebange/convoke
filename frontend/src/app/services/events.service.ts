@@ -62,6 +62,13 @@ export class EventsService {
     );
   }
 
+  public cancel(groupName: string, eventId: number): Observable<EventSummary> {
+    return this.http.post<EventSummary>(
+      `${environment.baseUrl}/api/groups/${encodeURIComponent(groupName)}/events/${eventId}/cancel`,
+      {}
+    );
+  }
+
   public rsvp(groupName: string, eventId: number, request: SaveRsvpRequest): Observable<EventSummary> {
     return this.http.put<EventSummary>(
       `${environment.baseUrl}/api/groups/${encodeURIComponent(groupName)}/events/${eventId}/rsvp`,

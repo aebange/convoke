@@ -1,4 +1,4 @@
-export type EventStatus = 'PROPOSED' | 'CONFIRMED';
+export type EventStatus = 'PROPOSED' | 'CONFIRMED' | 'CANCELLED';
 
 export type ResolutionMode = 'AUTOMATIC' | 'MANUAL';
 
@@ -52,6 +52,9 @@ export interface EventSummary {
   confirmedDateId: number | null;
   confirmedAt: string | null;
   resolutionMethod: ResolutionMethod | null;
+  cancelledAt: string | null;
+  cancelledBy: string | null;
+  archived: boolean;
   rsvps: EventRsvp[];
 }
 

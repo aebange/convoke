@@ -66,6 +66,9 @@ export class EventDetailsComponent {
   public addDateInFlight = false;
   public confirmInFlight = false;
   public rsvpInFlight = false;
+  public cancelDialogOpen = false;
+  public cancelInFlight = false;
+  public cancelError: string | null = null;
 
   private readonly activeMemberId: number | null;
   private readonly reloadRequests$ = new Subject<{showLoading: boolean}>();
@@ -115,6 +118,9 @@ export class EventDetailsComponent {
   }
 
   public statusLabel(status: EventStatus): string {
+    if (status === 'CANCELLED') {
+      return 'Cancelled';
+    }
     return status === 'CONFIRMED' ? 'Confirmed' : 'Proposed';
   }
 
@@ -149,13 +155,16 @@ export class EventDetailsComponent {
   }
 
   public statusClass(status: EventStatus): string {
+    if (status === 'CANCELLED') {
+      return 'rounded-full bg-gray-100 px-3 py-1 text-xxs font-bold uppercase tracking-wider text-gray-600';
+    }
     return status === 'CONFIRMED'
       ? 'rounded-full bg-secondary-50 px-3 py-1 text-xxs font-bold uppercase tracking-wider text-secondary-700'
       : 'rounded-full bg-primary-50 px-3 py-1 text-xxs font-bold uppercase tracking-wider text-primary';
   }
 
   public showDatesSection(event: EventSummary): boolean {
-    if (event.status === 'CONFIRMED') {
+    if (event.status === 'CONFIRMED' || event.status === 'CANCELLED') {
       return this.scheduledDateLabel(event).length > 0;
     }
     return event.dates.length > 0;
@@ -431,6 +440,49 @@ export class EventDetailsComponent {
     });
   }
 
+  public openCancelDialog(): void {
+    if (this.cancelInFlight) {
+      return;
+    }
+    this.cancelError = null;
+    this.cancelDialogOpen = true;
+  }
+
+  public dismissCancelDialog(): void {
+    if (this.cancelInFlight) {
+      return;
+    }
+    this.cancelDialogOpen = false;
+    this.cancelError = null;
+  }
+
+  public confirmCancel(event: EventSummary): void {
+    if (this.cancelInFlight) {
+      return;
+    }
+    const groupName = this.authService.claims()?.groupName;
+    if (!groupName) {
+      return;
+    }
+
+    this.cancelError = null;
+    this.cancelInFlight = true;
+    this.eventsService.cancel(groupName, event.id).pipe(take(1)).subscribe({
+      next: () => {
+        this.cancelInFlight = false;
+        this.cancelDialogOpen = false;
+        this.reloadRequests$.next({showLoading: false});
+      },
+      error: (error: HttpErrorResponse) => {
+        this.cancelInFlight = false;
+        this.cancelError = this.errorMessage(
+          error,
+          'Could not cancel this event. Please try again.',
+          'You cannot cancel this event.');
+      }
+    });
+  }
+
   public confirmDate(event: EventSummary, date: EventDate): void {
     if (this.confirmInFlight) {
       return;
@@ -454,12 +506,13 @@ export class EventDetailsComponent {
     });
   }
 
-  private errorMessage(error: HttpErrorResponse, fallback: string): string {
+  private errorMessage(error: HttpErrorResponse, fallback: string,
+                       forbiddenMessage = 'You cannot add dates to this event.'): string {
     if (error.status < 500 && typeof error.error === 'string' && error.error.trim().length > 0) {
       return error.error.trim();
     }
     if (error.status === 403) {
-      return 'You cannot add dates to this event.';
+      return forbiddenMessage;
     }
     if (error.status === 409) {
       return 'That action is not available right now.';
