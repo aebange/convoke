@@ -24,6 +24,7 @@ import {
 import {AuthService} from '../../services/auth.service';
 import {AdminThrottledError, GroupService} from '../../services/group.service';
 import {MemberSessionService} from '../../services/member-session.service';
+import {TIME_ZONES, browserTimeZone} from '../../utilities/timezones';
 import {
   maxBytes,
   nonBlank,
@@ -66,7 +67,7 @@ interface AdminViewState extends RosterState {
 type FieldStatus = 'none' | 'pending' | 'valid' | 'invalid';
 type PassphraseVerification = 'idle' | 'checking' | 'rejected';
 type StatusField = 'adminPassphrase' | 'newName' | 'newPassword'
-  | 'newAdminPassphrase' | 'displayName' | 'confirmationName';
+  | 'newAdminPassphrase' | 'displayName' | 'timeZone' | 'confirmationName';
 
 const GROUP_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
@@ -91,6 +92,7 @@ export class AdminComponent implements OnDestroy {
   public readonly deleteForm: FormGroup;
   public readonly view$: Observable<AdminViewState>;
   public readonly errorStateMatcher = new ShowOnDirtyErrorStateMatcher();
+  public readonly timeZones = TIME_ZONES;
 
   public openPopover: StatusField | null = null;
 
@@ -161,7 +163,8 @@ export class AdminComponent implements OnDestroy {
       ]]
     });
     this.addMemberForm = this.formBuilder.group({
-      displayName: ['', [Validators.required, nonBlank(), Validators.maxLength(50)]]
+      displayName: ['', [Validators.required, nonBlank(), Validators.maxLength(50)]],
+      timeZone: [browserTimeZone(), [Validators.required]]
     });
     this.deleteForm = this.formBuilder.group({
       confirmationName: ['', [
@@ -258,6 +261,10 @@ export class AdminComponent implements OnDestroy {
     return this.addMemberForm.get('displayName') as FormControl;
   }
 
+  public get timeZoneControl(): FormControl {
+    return this.addMemberForm.get('timeZone') as FormControl;
+  }
+
   public get confirmationNameControl(): FormControl {
     return this.deleteForm.get('confirmationName') as FormControl;
   }
@@ -346,6 +353,14 @@ export class AdminComponent implements OnDestroy {
       return 'Member name must be 50 characters or fewer';
     }
     return 'Member name is required';
+  }
+
+  public get timeZoneStatus(): FieldStatus {
+    return this.fieldStatus(this.timeZoneControl);
+  }
+
+  public get timeZoneStatusMessage(): string {
+    return this.timeZoneControl.valid ? 'Time zone looks good' : 'Choose a time zone';
   }
 
   public get confirmationNameStatus(): FieldStatus {
@@ -574,13 +589,14 @@ export class AdminComponent implements OnDestroy {
     }
 
     const displayName = String(this.addMemberForm.value.displayName ?? '').trim();
+    const timeZone = String(this.addMemberForm.value.timeZone ?? '');
     this.setBusy(true);
     this.setStatus(null);
     this.openPopover = null;
 
-    this.groupService.addMemberAsAdmin(this.currentGroupName, {...request, displayName}).subscribe({
+    this.groupService.addMemberAsAdmin(this.currentGroupName, {...request, displayName, timeZone}).subscribe({
       next: () => {
-        this.addMemberForm.reset();
+        this.addMemberForm.reset({displayName: '', timeZone: browserTimeZone()});
         this.reloadRoster();
         this.setBusy(false);
         this.setStatus('success', 'Member added.');

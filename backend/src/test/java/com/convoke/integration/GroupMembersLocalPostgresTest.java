@@ -10,6 +10,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -27,9 +28,11 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -112,6 +115,7 @@ class GroupMembersLocalPostgresTest {
                 .andExpect(jsonPath("$.members[0].groupId").value(groupA.groupId()))
                 .andExpect(jsonPath("$.members[0].displayName").value(groupA.memberNames().get(0)))
                 .andExpect(jsonPath("$.members[0].avatar").value("default"))
+                .andExpect(jsonPath("$.members[0].timeZone").value("UTC"))
                 .andExpect(jsonPath("$.members[0].createdAt").isNotEmpty())
                 .andExpect(jsonPath("$.members[1].id").value(groupA.memberIds().get(1)))
                 .andExpect(jsonPath("$.members[1].displayName").value(groupA.memberNames().get(1)))
@@ -168,12 +172,13 @@ class GroupMembersLocalPostgresTest {
         MvcResult created = mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"displayName\":\"  Dana  \"}"))
+                        .content("{\"displayName\":\"  Dana  \",\"timeZone\":\"Europe/London\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").isNumber())
                 .andExpect(jsonPath("$.groupId").value(groupA.groupId()))
                 .andExpect(jsonPath("$.displayName").value("Dana"))
                 .andExpect(jsonPath("$.avatar").value("default"))
+                .andExpect(jsonPath("$.timeZone").value("Europe/London"))
                 .andExpect(jsonPath("$.createdAt").isNotEmpty())
                 .andExpect(jsonPath("$.passwordHash").doesNotExist())
                 .andExpect(jsonPath("$.adminPassphraseHash").doesNotExist())
@@ -202,7 +207,135 @@ class GroupMembersLocalPostgresTest {
 
         JsonNode members = objectMapper.readTree(roster.getResponse().getContentAsString()).get("members");
         assertThat(members.findValuesAsText("displayName")).contains("Dana");
+        assertThat(members.findValuesAsText("timeZone")).contains("Europe/London");
         assertThat(historyCount(groupA.groupId())).isEqualTo(1);
+    }
+
+    @Test
+    void memberTimeZoneUpdatePersistsAndRecordsHistory() throws Exception {
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
+        int memberId = groupA.memberIds().get(0);
+        String memberName = groupA.memberNames().get(0);
+
+        mockMvc.perform(put("/api/groups/{name}/members/{memberId}/timezone",
+                        groupA.groupName(), memberId)
+                        .header("Authorization", "Bearer " + token)
+                        .header("X-Convoke-Member", String.valueOf(memberId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"timeZone\":\"America/New_York\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(memberId))
+                .andExpect(jsonPath("$.displayName").value(memberName))
+                .andExpect(jsonPath("$.timeZone").value("America/New_York"));
+
+        assertThat(memberTimeZone(groupA.groupId(), memberId)).isEqualTo("America/New_York");
+        Map<String, Object> entry = onlyHistoryEntry(groupA.groupId());
+        assertThat(((Number) entry.get("actor_member_id")).intValue()).isEqualTo(memberId);
+        assertThat(entry.get("actor_name")).isEqualTo(memberName);
+        assertThat(entry.get("action")).isEqualTo("MEMBER_TIMEZONE_CHANGED");
+        assertThat(entry.get("details")).isEqualTo("Changed timezone to America/New_York");
+    }
+
+    @Test
+    void memberTimeZoneUpdateRejectsInvalidTimeZones() throws Exception {
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
+        int memberId = groupA.memberIds().get(0);
+
+        for (String zone : new String[]{"", "Not/AZone", "+02:00", "GMT+2"}) {
+            mockMvc.perform(put("/api/groups/{name}/members/{memberId}/timezone",
+                            groupA.groupName(), memberId)
+                            .header("Authorization", "Bearer " + token)
+                            .header("X-Convoke-Member", String.valueOf(memberId))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of("timeZone", zone))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(content().string("Invalid timezone"));
+        }
+
+        assertThat(memberTimeZone(groupA.groupId(), memberId)).isEqualTo("UTC");
+        assertThat(historyCount(groupA.groupId())).isZero();
+    }
+
+    @Test
+    void memberTimeZoneUpdateCannotTouchAnotherGroupsMember() throws Exception {
+        String tokenA = tokenFor(groupA.groupId(), groupA.groupName());
+        int actorId = groupA.memberIds().get(0);
+        int otherGroupMemberId = groupB.memberIds().get(0);
+
+        mockMvc.perform(put("/api/groups/{name}/members/{memberId}/timezone",
+                        groupA.groupName(), otherGroupMemberId)
+                        .header("Authorization", "Bearer " + tokenA)
+                        .header("X-Convoke-Member", String.valueOf(actorId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"timeZone\":\"America/New_York\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().string("Member not found"));
+
+        assertThat(memberTimeZone(groupB.groupId(), otherGroupMemberId)).isEqualTo("UTC");
+        assertThat(memberTimeZone(groupA.groupId(), actorId)).isEqualTo("UTC");
+        assertThat(historyCount(groupA.groupId())).isZero();
+        assertThat(historyCount(groupB.groupId())).isZero();
+    }
+
+    @Test
+    void memberTimeZoneUpdateRequiresActingMember() throws Exception {
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
+        int memberId = groupA.memberIds().get(0);
+
+        mockMvc.perform(put("/api/groups/{name}/members/{memberId}/timezone",
+                        groupA.groupName(), memberId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"timeZone\":\"America/New_York\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Acting member is required"));
+
+        assertThat(memberTimeZone(groupA.groupId(), memberId)).isEqualTo("UTC");
+        assertThat(historyCount(groupA.groupId())).isZero();
+    }
+
+    @Test
+    void memberCreationRequiresValidTimeZone() throws Exception {
+        String token = tokenFor(groupA.groupId(), groupA.groupName());
+
+        mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "displayName", "Dana-" + newSuffix(), "timeZone", "+02:00"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Invalid timezone"));
+
+        assertThat(memberCount(groupA.groupId())).isEqualTo(3);
+        assertThat(historyCount(groupA.groupId())).isZero();
+    }
+
+    @Test
+    void databaseRejectsMemberWithoutTimeZone() {
+        assertThatThrownBy(() -> namedParameterJdbcTemplate.update("""
+                        INSERT INTO members (group_id, display_name, avatar)
+                        VALUES (:groupId, :displayName, 'default')
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("groupId", groupA.groupId())
+                        .addValue("displayName", "NoZone-" + newSuffix())))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(memberCount(groupA.groupId())).isEqualTo(3);
+    }
+
+    @Test
+    void databaseRejectsBlankMemberTimeZone() {
+        assertThatThrownBy(() -> namedParameterJdbcTemplate.update("""
+                        INSERT INTO members (group_id, display_name, avatar, time_zone)
+                        VALUES (:groupId, :displayName, 'default', '   ')
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("groupId", groupA.groupId())
+                        .addValue("displayName", "BlankZone-" + newSuffix())))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(memberCount(groupA.groupId())).isEqualTo(3);
     }
 
     @Test
@@ -213,7 +346,7 @@ class GroupMembersLocalPostgresTest {
         mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("displayName", existingName))))
+                        .content(objectMapper.writeValueAsString(Map.of("displayName", existingName, "timeZone", "Europe/London"))))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string("Member names must be unique"));
 
@@ -221,7 +354,7 @@ class GroupMembersLocalPostgresTest {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
-                                Map.of("displayName", "  " + existingName.toUpperCase(Locale.ROOT) + "  "))))
+                                Map.of("displayName", "  " + existingName.toUpperCase(Locale.ROOT) + "  ", "timeZone", "Europe/London"))))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string("Member names must be unique"));
 
@@ -237,7 +370,7 @@ class GroupMembersLocalPostgresTest {
         mockMvc.perform(post("/api/groups/{name}/members", groupB.groupName())
                         .header("Authorization", "Bearer " + tokenB)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("displayName", nameFromGroupA))))
+                        .content(objectMapper.writeValueAsString(Map.of("displayName", nameFromGroupA, "timeZone", "Europe/London"))))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.displayName").value(nameFromGroupA));
 
@@ -252,14 +385,14 @@ class GroupMembersLocalPostgresTest {
         mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"displayName\":\"   \"}"))
+                        .content("{\"displayName\":\"   \",\"timeZone\":\"Europe/London\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string("Member name is required"));
 
         mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("displayName", "a".repeat(51)))))
+                        .content(objectMapper.writeValueAsString(Map.of("displayName", "a".repeat(51), "timeZone", "Europe/London"))))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string("Member name must be 50 characters or fewer"));
 
@@ -279,13 +412,13 @@ class GroupMembersLocalPostgresTest {
         mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("displayName", "Fiftieth-" + suffix))))
+                        .content(objectMapper.writeValueAsString(Map.of("displayName", "Fiftieth-" + suffix, "timeZone", "Europe/London"))))
                 .andExpect(status().isCreated());
 
         mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(Map.of("displayName", "FiftyFirst-" + suffix))))
+                        .content(objectMapper.writeValueAsString(Map.of("displayName", "FiftyFirst-" + suffix, "timeZone", "Europe/London"))))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string("A group may have at most 50 members"));
 
@@ -297,7 +430,7 @@ class GroupMembersLocalPostgresTest {
     void memberCreationRequiresAuthentication() throws Exception {
         mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"displayName\":\"Dana\"}"))
+                        .content("{\"displayName\":\"Dana\",\"timeZone\":\"Europe/London\"}"))
                 .andExpect(status().isUnauthorized());
 
         assertThat(memberCount(groupA.groupId())).isEqualTo(3);
@@ -310,7 +443,7 @@ class GroupMembersLocalPostgresTest {
         MvcResult result = mockMvc.perform(post("/api/groups/{name}/members", groupB.groupName())
                         .header("Authorization", "Bearer " + tokenA)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"displayName\":\"Dana\"}"))
+                        .content("{\"displayName\":\"Dana\",\"timeZone\":\"Europe/London\"}"))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string("Group not found"))
                 .andReturn();
@@ -344,7 +477,7 @@ class GroupMembersLocalPostgresTest {
             MvcResult failureResult = mockMvc.perform(post("/api/groups/{name}/members", groupA.groupName())
                             .header("Authorization", "Bearer " + token)
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content(objectMapper.writeValueAsString(Map.of("displayName", newName))))
+                            .content(objectMapper.writeValueAsString(Map.of("displayName", newName, "timeZone", "Europe/London"))))
                     .andExpect(status().is5xxServerError())
                     .andReturn();
 
@@ -377,7 +510,7 @@ class GroupMembersLocalPostgresTest {
                                 "name", groupName,
                                 "password", "Password123",
                                 "adminPassphrase", "Admin12345",
-                                "memberNames", List.of("Alice", "Bob")))))
+                                "members", List.of(Map.of("displayName", "Alice", "timeZone", "Europe/London"), Map.of("displayName", "Bob", "timeZone", "Europe/London"))))))
                 .andExpect(status().isCreated())
                 .andReturn();
 
@@ -400,6 +533,19 @@ class GroupMembersLocalPostgresTest {
                 new MapSqlParameterSource("groupId", groupId),
                 Integer.class);
         return count != null ? count : 0;
+    }
+
+    private String memberTimeZone(int groupId, int memberId) {
+        return namedParameterJdbcTemplate.queryForObject("""
+                        SELECT time_zone
+                        FROM members
+                        WHERE id = :memberId
+                          AND group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("memberId", memberId)
+                        .addValue("groupId", groupId),
+                String.class);
     }
 
     private int memberCountByName(int groupId, String displayName) {
@@ -438,8 +584,8 @@ class GroupMembersLocalPostgresTest {
 
     private int addMemberDirect(int groupId, String displayName) {
         Integer memberId = namedParameterJdbcTemplate.queryForObject("""
-                        INSERT INTO members (group_id, display_name, avatar)
-                        VALUES (:groupId, :displayName, 'default')
+                        INSERT INTO members (group_id, display_name, avatar, time_zone)
+                        VALUES (:groupId, :displayName, 'default', 'UTC')
                         RETURNING id
                         """,
                 new MapSqlParameterSource()
@@ -472,8 +618,8 @@ class GroupMembersLocalPostgresTest {
         for (String memberName : memberNames) {
             String uniqueName = memberName + "-" + suffix;
             Integer memberId = namedParameterJdbcTemplate.queryForObject("""
-                            INSERT INTO members (group_id, display_name, avatar, created_at)
-                            VALUES (:groupId, :displayName, 'default', :createdAt)
+                            INSERT INTO members (group_id, display_name, avatar, time_zone, created_at)
+                            VALUES (:groupId, :displayName, 'default', 'UTC', :createdAt)
                             RETURNING id
                             """,
                     new MapSqlParameterSource()

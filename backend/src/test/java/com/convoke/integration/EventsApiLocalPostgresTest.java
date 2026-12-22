@@ -10,6 +10,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -32,6 +33,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.notNullValue;
@@ -151,6 +153,96 @@ class EventsApiLocalPostgresTest {
                 .andExpect(jsonPath("$.allDay").value(false))
                 .andExpect(jsonPath("$.startTime").value("19:30:00"))
                 .andExpect(jsonPath("$.endTime").value("22:00:00"));
+    }
+
+    @Test
+    void timedEventStoresAndReturnsCreatorTimeZoneWhileAllDayStoresNull() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        setMemberTimeZone(group.groupId(), alice.id(), "Asia/Tokyo");
+        setMemberTimeZone(group.groupId(), bob.id(), "America/New_York");
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        MvcResult timed = postEvent(group, alice, "{\"title\":\"Tokyo call\","
+                        + "\"allDay\":false,\"dates\":[\"" + dateInDays(5) + "\"],"
+                        + "\"startTime\":\"19:30\",\"endTime\":\"22:00\"}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.timeZone").value("Asia/Tokyo"))
+                .andReturn();
+        int timedId = JsonPath.read(timed.getResponse().getContentAsString(), "$.id");
+        assertThat(eventTimeZone(timedId)).isEqualTo("Asia/Tokyo");
+
+        MvcResult allDay = postEvent(group, bob, "{\"title\":\"NY picnic\","
+                        + "\"allDay\":true,\"dates\":[\"" + dateInDays(5) + "\"]}")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.timeZone").value(nullValue()))
+                .andReturn();
+        int allDayId = JsonPath.read(allDay.getResponse().getContentAsString(), "$.id");
+        assertThat(eventTimeZone(allDayId)).isNull();
+
+        mockMvc.perform(get("/api/groups/{name}/events/{eventId}", group.groupName(), timedId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.timeZone").value("Asia/Tokyo"));
+    }
+
+    @Test
+    void editingKeepsExistingEventTimeZoneAndUsesEditorZoneWhenNoneExists() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        setMemberTimeZone(group.groupId(), alice.id(), "Asia/Tokyo");
+        setMemberTimeZone(group.groupId(), bob.id(), "America/New_York");
+        String token = tokenFor(group.groupId(), group.groupName());
+
+        MvcResult timed = postEvent(group, alice, "{\"title\":\"Tokyo call\","
+                        + "\"allDay\":false,\"dates\":[\"" + dateInDays(5) + "\"],"
+                        + "\"startTime\":\"19:30\",\"endTime\":\"22:00\"}")
+                .andReturn();
+        int timedId = JsonPath.read(timed.getResponse().getContentAsString(), "$.id");
+
+        putEvent(group, bob, timedId, "{\"title\":\"Tokyo call\",\"allDay\":false,"
+                        + "\"startTime\":\"20:00\",\"endTime\":\"22:00\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.timeZone").value("Asia/Tokyo"));
+        assertThat(eventTimeZone(timedId)).isEqualTo("Asia/Tokyo");
+
+        MvcResult allDay = postEvent(group, alice, "{\"title\":\"All day\","
+                        + "\"allDay\":true,\"dates\":[\"" + dateInDays(6) + "\"]}")
+                .andReturn();
+        int allDayId = JsonPath.read(allDay.getResponse().getContentAsString(), "$.id");
+        assertThat(eventTimeZone(allDayId)).isNull();
+
+        putEvent(group, bob, allDayId, "{\"title\":\"Now timed\",\"allDay\":false,"
+                        + "\"startTime\":\"09:00\",\"endTime\":\"10:00\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.timeZone").value("America/New_York"));
+        assertThat(eventTimeZone(allDayId)).isEqualTo("America/New_York");
+    }
+
+    @Test
+    void databaseEnforcesEventTimeZoneShape() {
+        GroupFixture group = createGroup("Alice");
+        Member alice = group.members().get(0);
+
+        assertThatThrownBy(() -> namedParameterJdbcTemplate.update("""
+                        INSERT INTO events (group_id, created_by, title, status, all_day, start_time)
+                        VALUES (:groupId, :createdBy, 'Timed without zone', 'PROPOSED', false, '19:00')
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("groupId", group.groupId())
+                        .addValue("createdBy", alice.id())))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThatThrownBy(() -> namedParameterJdbcTemplate.update("""
+                        INSERT INTO events (group_id, created_by, title, status, all_day, time_zone)
+                        VALUES (:groupId, :createdBy, 'All-day with zone', 'PROPOSED', true, 'UTC')
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("groupId", group.groupId())
+                        .addValue("createdBy", alice.id())))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
@@ -2823,6 +2915,26 @@ class EventsApiLocalPostgresTest {
                 .content(json));
     }
 
+    private void setMemberTimeZone(int groupId, int memberId, String timeZone) {
+        namedParameterJdbcTemplate.update("""
+                        UPDATE members
+                        SET time_zone = :timeZone
+                        WHERE id = :memberId
+                          AND group_id = :groupId
+                        """,
+                new MapSqlParameterSource()
+                        .addValue("timeZone", timeZone)
+                        .addValue("memberId", memberId)
+                        .addValue("groupId", groupId));
+    }
+
+    private String eventTimeZone(int eventId) {
+        return namedParameterJdbcTemplate.queryForObject(
+                "SELECT time_zone FROM events WHERE id = :eventId",
+                new MapSqlParameterSource("eventId", eventId),
+                String.class);
+    }
+
     private int eventCount(int groupId) {
         Integer count = namedParameterJdbcTemplate.queryForObject(
                 "SELECT count(*) FROM events WHERE group_id = :groupId",
@@ -2882,8 +2994,8 @@ class EventsApiLocalPostgresTest {
         for (String name : memberNames) {
             String uniqueName = name + "-" + suffix;
             Integer memberId = namedParameterJdbcTemplate.queryForObject("""
-                            INSERT INTO members (group_id, display_name, avatar)
-                            VALUES (:groupId, :displayName, 'default')
+                            INSERT INTO members (group_id, display_name, avatar, time_zone)
+                            VALUES (:groupId, :displayName, 'default', 'UTC')
                             RETURNING id
                             """,
                     new MapSqlParameterSource()

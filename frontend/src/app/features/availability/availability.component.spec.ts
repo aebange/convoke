@@ -25,14 +25,15 @@ describe('AvailabilityComponent', () => {
     id,
     groupId: 1,
     displayName,
-    avatar: 'default',
+    avatar: 'default', timeZone: 'UTC',
     createdAt: '2026-01-01T00:00:00'
   });
 
   const activeMember = (id: number, displayName: string): ActiveMember => ({
     id,
     groupId: 1,
-    displayName
+    displayName,
+    timeZone: 'UTC'
   });
 
   const entry = (overrides: Partial<AvailabilityEntry> = {}): AvailabilityEntry => ({
@@ -187,7 +188,7 @@ describe('AvailabilityComponent', () => {
     const alice = members[0];
     expect(alice.querySelector('[data-testid="availability-member-name"]')?.textContent).toContain('Alice');
     expect(alice.querySelector('[data-testid="availability-day-entry"]')?.textContent).toContain('2026-12-24');
-    expect(alice.querySelector('[data-testid="availability-block-entry"]')?.textContent).toContain('09:00');
+    expect(alice.querySelector('[data-testid="availability-block-entry"]')?.textContent).toContain('9:00 AM');
 
     const bob = members[1];
     expect(bob.querySelector('[data-testid="availability-weekly-entry"]')?.textContent).toContain('Wednesday');

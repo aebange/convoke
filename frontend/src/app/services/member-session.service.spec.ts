@@ -9,11 +9,11 @@ describe('MemberSessionService', () => {
     id: 41,
     groupId: 7,
     displayName: 'Zoe',
-    avatar: 'default',
+    avatar: 'default', timeZone: 'UTC',
     createdAt: '2026-01-01T00:00:00'
   };
 
-  const storedZoe: ActiveMember = {id: 41, groupId: 7, displayName: 'Zoe'};
+  const storedZoe: ActiveMember = {id: 41, groupId: 7, displayName: 'Zoe', timeZone: 'UTC'};
 
   function createService(): MemberSessionService {
     TestBed.configureTestingModule({});
@@ -47,16 +47,17 @@ describe('MemberSessionService', () => {
     expect(emitted[emitted.length - 1]).toEqual(storedZoe);
   });
 
-  it('stores only the id, group id and display name', () => {
+  it('stores only the id, group id, display name and timezone', () => {
     service.setActiveMember(zoe);
 
     const raw = localStorage.getItem(MEMBER_KEY);
     expect(raw).not.toBeNull();
     const stored = JSON.parse(raw as string) as Record<string, unknown>;
-    expect(Object.keys(stored).sort()).toEqual(['displayName', 'groupId', 'id']);
+    expect(Object.keys(stored).sort()).toEqual(['displayName', 'groupId', 'id', 'timeZone']);
     expect(stored['id']).toBe(41);
     expect(stored['groupId']).toBe(7);
     expect(stored['displayName']).toBe('Zoe');
+    expect(stored['timeZone']).toBe('UTC');
     expect(localStorage.length).toBe(1);
   });
 
@@ -68,7 +69,10 @@ describe('MemberSessionService', () => {
       JSON.stringify({id: 0, groupId: 7, displayName: 'Zoe'}),
       JSON.stringify({id: 41, groupId: -1, displayName: 'Zoe'}),
       JSON.stringify({id: 41, groupId: 7, displayName: '   '}),
-      JSON.stringify({id: '41', groupId: 7, displayName: 'Zoe'})
+      JSON.stringify({id: '41', groupId: 7, displayName: 'Zoe'}),
+      JSON.stringify({id: 41, groupId: 7, displayName: 'Zoe'}),
+      JSON.stringify({id: 41, groupId: 7, displayName: 'Zoe', timeZone: '   '}),
+      JSON.stringify({id: 41, groupId: 7, displayName: 'Zoe', timeZone: 42})
     ];
 
     for (const raw of invalidValues) {
@@ -80,6 +84,23 @@ describe('MemberSessionService', () => {
       expect(reloaded.currentMember()).toBeNull();
       expect(localStorage.getItem(MEMBER_KEY)).toBeNull();
     }
+  });
+
+  it('round-trips the timeZone in the stored member', () => {
+    service.setActiveMember({...zoe, timeZone: 'Europe/London'});
+
+    const reloaded = reload();
+
+    expect(reloaded.currentMember()?.timeZone).toBe('Europe/London');
+  });
+
+  it('rejects a stored member without a timeZone', () => {
+    localStorage.setItem(MEMBER_KEY, JSON.stringify({id: 41, groupId: 7, displayName: 'Zoe'}));
+
+    const reloaded = reload();
+
+    expect(reloaded.currentMember()).toBeNull();
+    expect(localStorage.getItem(MEMBER_KEY)).toBeNull();
   });
 
   it('clears the active member and the stored entry', () => {

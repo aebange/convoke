@@ -49,6 +49,14 @@ export class GroupService {
     );
   }
 
+  public updateMemberTimeZone(groupName: string, memberId: number, timeZone: string): Observable<GroupMember> {
+    const encodedGroupName = encodeURIComponent(groupName);
+    return this.http.put<GroupMember>(
+      `${environment.baseUrl}/api/groups/${encodedGroupName}/members/${memberId}/timezone`,
+      {timeZone}
+    );
+  }
+
   public verifyAdmin(groupName: string, request: AdminActionRequest): Observable<void> {
     return this.http.post<void>(this.adminUrl(groupName, 'verify'), request).pipe(
       catchError((error: HttpErrorResponse) => this.handleAdminError(error))

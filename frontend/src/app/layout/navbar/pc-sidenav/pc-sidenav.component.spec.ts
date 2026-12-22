@@ -90,7 +90,7 @@ describe('PcSidenavComponent', () => {
   });
 
   it('switches identity without ending the group session', () => {
-    memberSessionService.setActiveMember({id: 41, groupId: 42, displayName: 'Zoe'});
+    memberSessionService.setActiveMember({id: 41, groupId: 42, displayName: 'Zoe', timeZone: 'UTC'});
 
     const button = fixture.nativeElement.querySelector('[data-testid="desktop-switch-identity"]') as HTMLButtonElement;
     button.click();

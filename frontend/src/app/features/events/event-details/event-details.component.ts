@@ -20,8 +20,10 @@ import {
 import {
   findConfirmedDate,
   formatEventDateAndTime,
-  formatVotingCutoff
+  formatVotingCutoff,
+  formatVotingCutoffAbsolute
 } from '../../../utilities/event-time';
+import {browserTimeZone} from '../../../utilities/timezones';
 import {candidateDateErrorMessage, maxDateValue, todayDateValue} from '../../../utilities/event-dates';
 
 interface EventDetailsState {
@@ -30,7 +32,10 @@ interface EventDetailsState {
   loading: boolean;
   failed: boolean;
   notFound: boolean;
+  viewerZone: string;
 }
+
+type EventLoadState = Omit<EventDetailsState, 'viewerZone'>;
 
 interface RsvpOption {
   status: RsvpStatus;
@@ -85,7 +90,7 @@ export class EventDetailsComponent {
     this.groupId = claims && typeof claims.groupId === 'number' ? claims.groupId : null;
     this.activeMemberId = this.memberSessionService.currentMember()?.id ?? null;
 
-    this.state$ = this.route.paramMap.pipe(
+    const eventState$ = this.route.paramMap.pipe(
       switchMap((params: ParamMap) => {
         const eventId = params.get('eventId');
         return merge(of({showLoading: true}), this.reloadRequests$).pipe(
@@ -94,6 +99,15 @@ export class EventDetailsComponent {
         );
       }),
       shareReplay({bufferSize: 1, refCount: true})
+    );
+    this.state$ = combineLatest([
+      eventState$,
+      this.memberSessionService.activeMember$
+    ]).pipe(
+      map(([state, member]) => ({
+        ...state,
+        viewerZone: member?.timeZone ?? browserTimeZone()
+      }))
     );
 
     const activeMemberId$ = this.memberSessionService.activeMember$.pipe(
@@ -124,13 +138,17 @@ export class EventDetailsComponent {
     return status === 'CONFIRMED' ? 'Confirmed' : 'Proposed';
   }
 
-  public votingCutoffLabel(event: EventSummary): string {
-    return event.votingConfig
-      ? formatVotingCutoff(
-        event.votingConfig.votingCutoff,
-        new Date(),
-        event.status === 'CONFIRMED' ? event.confirmedAt : null)
-      : '';
+  public votingCutoffLabel(event: EventSummary, viewerZone: string): string {
+    if (!event.votingConfig) {
+      return '';
+    }
+    const cutoff = event.votingConfig.votingCutoff;
+    const relative = formatVotingCutoff(
+      cutoff,
+      new Date(),
+      event.status === 'CONFIRMED' ? event.confirmedAt : null);
+    const absolute = formatVotingCutoffAbsolute(cutoff, viewerZone);
+    return absolute ? `${relative} · ${absolute}` : relative;
   }
 
   public resolutionModeLabel(mode: ResolutionMode): string {
@@ -172,20 +190,20 @@ export class EventDetailsComponent {
       : 'rounded-full bg-primary-50 px-3 py-1 text-xxs font-bold uppercase tracking-wider text-primary';
   }
 
-  public showDatesSection(event: EventSummary): boolean {
+  public showDatesSection(event: EventSummary, viewerZone: string): boolean {
     if (event.status === 'CONFIRMED' || event.status === 'CANCELLED') {
-      return this.scheduledDateLabel(event).length > 0;
+      return this.scheduledDateLabel(event, viewerZone).length > 0;
     }
     return event.dates.length > 0;
   }
 
-  public scheduledDateLabel(event: EventSummary): string {
+  public scheduledDateLabel(event: EventSummary, viewerZone: string): string {
     const date = findConfirmedDate(event);
-    return date ? formatEventDateAndTime(event, date.date) : '';
+    return date ? formatEventDateAndTime(event, date.date, viewerZone) : '';
   }
 
-  public candidateDateLabel(event: EventSummary, date: EventDate): string {
-    return formatEventDateAndTime(event, date.date);
+  public candidateDateLabel(event: EventSummary, date: EventDate, viewerZone: string): string {
+    return formatEventDateAndTime(event, date.date, viewerZone);
   }
 
   public trackByDateId(_index: number, date: EventDate): number {
@@ -529,7 +547,7 @@ export class EventDetailsComponent {
     return fallback;
   }
 
-  private requestEvent(rawEventId: string | null, showLoading: boolean): Observable<EventDetailsState> {
+  private requestEvent(rawEventId: string | null, showLoading: boolean): Observable<EventLoadState> {
     const groupName = this.authService.claims()?.groupName;
     const eventId = rawEventId !== null ? Number(rawEventId) : NaN;
 

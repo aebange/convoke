@@ -41,7 +41,7 @@ class GroupHistoryServiceTest {
 
     @Test
     void recordsActorNameActionAndSafeDetails() {
-        when(actingMemberService.resolve(9, 101)).thenReturn(new ActingMember(101, "Alice"));
+        when(actingMemberService.resolve(9, 101)).thenReturn(new ActingMember(101, "Alice", "Europe/London"));
 
         groupHistoryService.record(9, 101, GroupHistoryAction.MEMBER_ADDED, "Added Alice");
 
@@ -68,9 +68,9 @@ class GroupHistoryServiceTest {
 
     @Test
     void actingMemberOverloadWritesTheResolvedActor() {
-        when(actingMemberService.resolve(9, 101)).thenReturn(new ActingMember(101, "Alice"));
+        when(actingMemberService.resolve(9, 101)).thenReturn(new ActingMember(101, "Alice", "Europe/London"));
 
-        groupHistoryService.record(9, new ActingMember(101, "Stale Name"),
+        groupHistoryService.record(9, new ActingMember(101, "Stale Name", "Europe/London"),
                 GroupHistoryAction.MEMBER_ADDED, "Added Alice");
 
         ArgumentCaptor<SqlParameterSource> params = ArgumentCaptor.forClass(SqlParameterSource.class);
@@ -88,7 +88,7 @@ class GroupHistoryServiceTest {
                 .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid acting member"));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
-                () -> groupHistoryService.record(9, new ActingMember(999, "Bob"),
+                () -> groupHistoryService.record(9, new ActingMember(999, "Bob", "Europe/London"),
                         GroupHistoryAction.MEMBER_ADDED, null));
 
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());

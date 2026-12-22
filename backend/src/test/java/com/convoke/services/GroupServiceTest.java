@@ -5,11 +5,14 @@ import com.convoke.models.groups.AdminCreateMemberDTO;
 import com.convoke.models.groups.ChangeAdminPassphraseDTO;
 import com.convoke.models.groups.ChangeGroupPasswordDTO;
 import com.convoke.models.groups.CreateGroupDTO;
+import com.convoke.models.groups.CreateGroupMemberDTO;
 import com.convoke.models.groups.GetGroupDTO;
 import com.convoke.models.groups.RenameGroupDTO;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.CreateMemberDTO;
+import com.convoke.models.members.ActingMember;
 import com.convoke.models.members.GetMemberDTO;
+import com.convoke.models.members.UpdateMemberTimeZoneDTO;
 import com.convoke.security.AdminThrottle;
 import com.convoke.security.AdminThrottledException;
 import org.junit.jupiter.api.BeforeEach;
@@ -185,46 +188,56 @@ class GroupServiceTest {
 
     @Test
     void rejectsBlankMemberName() {
-        assertThrows(ResponseStatusException.class, () -> groupService.normalizeMemberNames(List.of("Alice", "   ")));
+        assertThrows(ResponseStatusException.class,
+                () -> groupService.normalizeMemberNames(List.of(rosterMember("Alice"), rosterMember("   "))));
     }
 
     @Test
     void rejectsMemberNameLongerThan50Characters() {
         assertThrows(ResponseStatusException.class,
-                () -> groupService.normalizeMemberNames(List.of("a".repeat(51))));
+                () -> groupService.normalizeMemberNames(List.of(rosterMember("a".repeat(51)))));
     }
 
     @Test
     void acceptsMemberNameAt50Characters() {
         String boundary = "a".repeat(50);
 
-        assertEquals(List.of(boundary), groupService.normalizeMemberNames(List.of(boundary)));
+        List<CreateGroupMemberDTO> normalized = groupService.normalizeMemberNames(
+                List.of(rosterMember(boundary)));
+
+        assertEquals(List.of(boundary),
+                normalized.stream().map(CreateGroupMemberDTO::getDisplayName).toList());
     }
 
     @Test
     void rejectsNullMemberEntry() {
         assertThrows(ResponseStatusException.class,
-                () -> groupService.normalizeMemberNames(Arrays.asList("Alice", null)));
+                () -> groupService.normalizeMemberNames(Arrays.asList(rosterMember("Alice"), null)));
     }
 
     @Test
     void rejectsCaseInsensitiveDuplicateNames() {
         assertThrows(ResponseStatusException.class,
-                () -> groupService.normalizeMemberNames(List.of("Bob", " bob ")));
+                () -> groupService.normalizeMemberNames(
+                        List.of(rosterMember("Bob"), rosterMember(" bob "))));
     }
 
     @Test
     void trimsMemberNames() {
-        List<String> normalized = groupService.normalizeMemberNames(List.of(" Alice ", "Bob"));
+        List<CreateGroupMemberDTO> normalized = groupService.normalizeMemberNames(
+                List.of(rosterMember(" Alice "), rosterMember("Bob", "America/New_York")));
 
-        assertEquals(List.of("Alice", "Bob"), normalized);
+        assertEquals(List.of("Alice", "Bob"),
+                normalized.stream().map(CreateGroupMemberDTO::getDisplayName).toList());
+        assertEquals(List.of("Europe/London", "America/New_York"),
+                normalized.stream().map(CreateGroupMemberDTO::getTimeZone).toList());
     }
 
     @Test
     void rejectsMoreThan50Members() {
-        List<String> names = new ArrayList<>();
+        List<CreateGroupMemberDTO> names = new ArrayList<>();
         for (int i = 0; i <= 50; i++) {
-            names.add("member" + i);
+            names.add(rosterMember("member" + i));
         }
 
         assertThrows(ResponseStatusException.class, () -> groupService.normalizeMemberNames(names));
@@ -232,12 +245,29 @@ class GroupServiceTest {
 
     @Test
     void acceptsExactly50Members() {
-        List<String> names = new ArrayList<>();
+        List<CreateGroupMemberDTO> names = new ArrayList<>();
         for (int i = 0; i < 50; i++) {
-            names.add("member" + i);
+            names.add(rosterMember("member" + i));
         }
 
         assertEquals(50, groupService.normalizeMemberNames(names).size());
+    }
+
+    @Test
+    void validatesTimeZones() {
+        assertEquals("Europe/London", groupService.validateTimeZone(" Europe/London "));
+        assertEquals("UTC", groupService.validateTimeZone("UTC"));
+        assertEquals("Etc/UTC", groupService.validateTimeZone("Etc/UTC"));
+    }
+
+    @Test
+    void rejectsBlankUnknownAndOffsetTimeZones() {
+        for (String zone : new String[]{null, "", "   ", "Not/AZone", "+02:00", "GMT+2", "GMT"}) {
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> groupService.validateTimeZone(zone));
+            assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+            assertEquals("Invalid timezone", ex.getReason());
+        }
     }
 
     // --------------------------------------------------------------- DTO safety
@@ -248,7 +278,7 @@ class GroupServiceTest {
         dto.setName("MyGroup");
         dto.setPassword("secret123");
         dto.setAdminPassphrase("admin456");
-        dto.setMemberNames(Arrays.asList("Alice", "Bob"));
+        dto.setMembers(Arrays.asList(rosterMember("Alice"), rosterMember("Bob")));
 
         String rendered = dto.toString();
 
@@ -653,13 +683,49 @@ class GroupServiceTest {
         dto.setActorMemberId(101);
         dto.setAdminPassphrase("admin456");
         dto.setDisplayName("  Dana  ");
+        dto.setTimeZone("Europe/London");
 
         GetMemberDTO result = groupService.addMemberAsAdmin("MyGroup", 9, dto);
 
         assertEquals(102, result.getId());
         assertEquals("Dana", result.getDisplayName());
+        assertEquals("Europe/London", result.getTimeZone());
+        ArgumentCaptor<SqlParameterSource> insertParams = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(namedParameterJdbcTemplate).queryForRowSet(contains("INSERT INTO members"), insertParams.capture());
+        assertEquals("Europe/London", insertParams.getValue().getValue("timeZone"));
         verify(groupHistoryService).record(
                 9, 101, GroupHistoryAction.MEMBER_ADDED, "Added Dana");
+    }
+
+    @Test
+    void addMemberAsAdminRejectsInvalidTimeZoneWithoutInsert() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("SELECT id, name, password_hash, admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(passwordEncoder.matches("admin456", "$2a$adminHash")).thenReturn(true);
+        when(namedParameterJdbcTemplate.queryForObject(
+                contains("id = :actorMemberId"),
+                any(SqlParameterSource.class),
+                eq(Integer.class)))
+                .thenReturn(1);
+
+        for (String zone : new String[]{null, " ", "Not/AZone", "+02:00", "GMT+2"}) {
+            AdminCreateMemberDTO dto = new AdminCreateMemberDTO();
+            dto.setActorMemberId(101);
+            dto.setAdminPassphrase("admin456");
+            dto.setDisplayName("Dana");
+            dto.setTimeZone(zone);
+
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> groupService.addMemberAsAdmin("MyGroup", 9, dto));
+
+            assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+            assertEquals("Invalid timezone", ex.getReason());
+        }
+        verify(namedParameterJdbcTemplate, never()).queryForRowSet(
+                contains("INSERT INTO members"), any(SqlParameterSource.class));
+        verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
     }
 
     @Test
@@ -680,6 +746,7 @@ class GroupServiceTest {
         dto.setActorMemberId(101);
         dto.setAdminPassphrase("admin456");
         dto.setDisplayName("Alice");
+        dto.setTimeZone("Europe/London");
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> groupService.addMemberAsAdmin("MyGroup", 9, dto));
@@ -710,6 +777,7 @@ class GroupServiceTest {
         dto.setActorMemberId(101);
         dto.setAdminPassphrase("admin456");
         dto.setDisplayName("Alice");
+        dto.setTimeZone("Europe/London");
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class,
                 () -> groupService.addMemberAsAdmin("MyGroup", 9, dto));
@@ -718,6 +786,85 @@ class GroupServiceTest {
         verify(namedParameterJdbcTemplate, never()).queryForRowSet(
                 contains("INSERT INTO members"), any(SqlParameterSource.class));
         verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
+    }
+
+    @Test
+    void updateMemberTimeZoneUpdatesWithinGroupAndRecordsHistory() {
+        SqlRowSet group = groupRow(9, "MyGroup");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                argThat(sql -> sql.contains("FROM groups") && sql.contains("FOR UPDATE")),
+                any(SqlParameterSource.class)))
+                .thenReturn(group);
+        SqlRowSet updated = memberRow(101, 9, "Alice");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("UPDATE members"), any(SqlParameterSource.class)))
+                .thenReturn(updated);
+
+        UpdateMemberTimeZoneDTO dto = new UpdateMemberTimeZoneDTO();
+        dto.setTimeZone(" America/New_York ");
+        ActingMember actor = new ActingMember(101, "Alice", "Europe/London");
+
+        GetMemberDTO result = groupService.updateMemberTimeZone("MyGroup", 9, 101, dto, actor);
+
+        assertEquals(101, result.getId());
+        assertEquals("Alice", result.getDisplayName());
+        ArgumentCaptor<SqlParameterSource> params = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(namedParameterJdbcTemplate).queryForRowSet(contains("UPDATE members"), params.capture());
+        assertEquals("America/New_York", params.getValue().getValue("timeZone"));
+        assertEquals(101, params.getValue().getValue("memberId"));
+        assertEquals(9, params.getValue().getValue("groupId"));
+        verify(groupHistoryService).record(
+                9, actor, GroupHistoryAction.MEMBER_TIMEZONE_CHANGED,
+                "Changed timezone to America/New_York");
+    }
+
+    @Test
+    void updateMemberTimeZoneRejectsInvalidTimeZoneWithoutUpdateOrHistory() {
+        SqlRowSet group = groupRow(9, "MyGroup");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                argThat(sql -> sql.contains("FROM groups") && sql.contains("FOR UPDATE")),
+                any(SqlParameterSource.class)))
+                .thenReturn(group);
+
+        for (String zone : new String[]{null, " ", "Not/AZone", "+02:00", "GMT+2"}) {
+            UpdateMemberTimeZoneDTO dto = new UpdateMemberTimeZoneDTO();
+            dto.setTimeZone(zone);
+
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> groupService.updateMemberTimeZone(
+                            "MyGroup", 9, 101, dto, new ActingMember(101, "Alice", "Europe/London")));
+
+            assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+            assertEquals("Invalid timezone", ex.getReason());
+        }
+        verify(namedParameterJdbcTemplate, never()).queryForRowSet(
+                contains("UPDATE members"), any(SqlParameterSource.class));
+        verify(groupHistoryService, never()).record(anyInt(), any(ActingMember.class),
+                any(GroupHistoryAction.class), any());
+    }
+
+    @Test
+    void updateMemberTimeZoneReturnsNotFoundForMemberOutsideGroup() {
+        SqlRowSet group = groupRow(9, "MyGroup");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                argThat(sql -> sql.contains("FROM groups") && sql.contains("FOR UPDATE")),
+                any(SqlParameterSource.class)))
+                .thenReturn(group);
+        SqlRowSet missing = emptyRowSet();
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("UPDATE members"), any(SqlParameterSource.class)))
+                .thenReturn(missing);
+
+        UpdateMemberTimeZoneDTO dto = new UpdateMemberTimeZoneDTO();
+        dto.setTimeZone("UTC");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> groupService.updateMemberTimeZone(
+                        "MyGroup", 9, 999, dto, new ActingMember(101, "Alice", "Europe/London")));
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
+        verify(groupHistoryService, never()).record(anyInt(), any(ActingMember.class),
+                any(GroupHistoryAction.class), any());
     }
 
     @Test
@@ -884,6 +1031,23 @@ class GroupServiceTest {
         }
         assertEquals(List.of("Alice", "Bob"),
                 memberParams.getAllValues().stream().map(p -> p.getValue("displayName")).toList());
+        assertEquals(List.of("Europe/London", "Europe/London"),
+                memberParams.getAllValues().stream().map(p -> p.getValue("timeZone")).toList());
+    }
+
+    @Test
+    void createGroupRejectsInvalidTimeZoneBeforeAnyInsert() {
+        for (String zone : new String[]{"", "Not/AZone", "+02:00", "GMT+2"}) {
+            CreateGroupDTO dto = buildValidDto();
+            dto.setMembers(List.of(rosterMember("Alice", zone)));
+
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> groupService.createGroup(dto));
+
+            assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+            assertEquals("Invalid timezone", ex.getReason());
+        }
+        verifyNoInteractions(namedParameterJdbcTemplate, passwordEncoder);
     }
 
     @Test
@@ -900,7 +1064,7 @@ class GroupServiceTest {
     @Test
     void createGroupRejectsEmptyRosterBeforeAnyInsert() {
         CreateGroupDTO dto = buildValidDto();
-        dto.setMemberNames(List.of());
+        dto.setMembers(List.of());
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> groupService.createGroup(dto));
 
@@ -911,7 +1075,7 @@ class GroupServiceTest {
     @Test
     void createGroupRejectsDuplicateMemberNamesBeforeAnyInsert() {
         CreateGroupDTO dto = buildValidDto();
-        dto.setMemberNames(List.of("Bob", " bob "));
+        dto.setMembers(List.of(rosterMember("Bob"), rosterMember(" bob ")));
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> groupService.createGroup(dto));
 
@@ -975,6 +1139,7 @@ class GroupServiceTest {
     void addMemberPersistsDefaultAvatarAndRecordsHistory() {
         CreateMemberDTO dto = new CreateMemberDTO();
         dto.setDisplayName("  Alice  ");
+        dto.setTimeZone("Europe/London");
 
         SqlRowSet group = groupRow(9, "MyGroup");
         when(namedParameterJdbcTemplate.queryForRowSet(contains("FROM groups"), any(SqlParameterSource.class)))
@@ -1000,14 +1165,39 @@ class GroupServiceTest {
         verify(namedParameterJdbcTemplate).queryForRowSet(contains("INSERT INTO members"), insertParams.capture());
         assertEquals("Alice", insertParams.getValue().getValue("displayName"));
         assertEquals("default", insertParams.getValue().getValue("avatar"));
+        assertEquals("Europe/London", insertParams.getValue().getValue("timeZone"));
+        assertEquals("Europe/London", result.getTimeZone());
 
         verify(groupHistoryService).record(9, 101, GroupHistoryAction.MEMBER_ADDED, "Added Alice");
+    }
+
+    @Test
+    void addMemberRejectsInvalidTimeZoneWithoutInsertOrHistory() {
+        SqlRowSet group = groupRow(9, "MyGroup");
+        when(namedParameterJdbcTemplate.queryForRowSet(contains("FROM groups"), any(SqlParameterSource.class)))
+                .thenReturn(group);
+
+        for (String zone : new String[]{null, " ", "Not/AZone", "+02:00", "GMT+2"}) {
+            CreateMemberDTO dto = new CreateMemberDTO();
+            dto.setDisplayName("Alice");
+            dto.setTimeZone(zone);
+
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                    () -> groupService.addMember("MyGroup", 9, dto));
+
+            assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+            assertEquals("Invalid timezone", ex.getReason());
+        }
+        verify(namedParameterJdbcTemplate, never()).queryForRowSet(
+                contains("INSERT INTO members"), any(SqlParameterSource.class));
+        verify(groupHistoryService, never()).record(anyInt(), anyInt(), any(GroupHistoryAction.class), any());
     }
 
     @Test
     void addMemberRejectsBlankNameWithoutInsertOrHistory() {
         CreateMemberDTO dto = new CreateMemberDTO();
         dto.setDisplayName("   ");
+        dto.setTimeZone("Europe/London");
 
         SqlRowSet group = groupRow(9, "MyGroup");
         when(namedParameterJdbcTemplate.queryForRowSet(contains("FROM groups"), any(SqlParameterSource.class)))
@@ -1026,6 +1216,7 @@ class GroupServiceTest {
     void addMemberRejectsNameLongerThan50CharactersWithoutInsertOrHistory() {
         CreateMemberDTO dto = new CreateMemberDTO();
         dto.setDisplayName("a".repeat(51));
+        dto.setTimeZone("Europe/London");
 
         SqlRowSet group = groupRow(9, "MyGroup");
         when(namedParameterJdbcTemplate.queryForRowSet(contains("FROM groups"), any(SqlParameterSource.class)))
@@ -1044,6 +1235,7 @@ class GroupServiceTest {
     void addMemberRejectsFullGroupWithoutInsertOrHistory() {
         CreateMemberDTO dto = new CreateMemberDTO();
         dto.setDisplayName("Alice");
+        dto.setTimeZone("Europe/London");
 
         SqlRowSet group = groupRow(9, "MyGroup");
         when(namedParameterJdbcTemplate.queryForRowSet(contains("FROM groups"), any(SqlParameterSource.class)))
@@ -1065,6 +1257,7 @@ class GroupServiceTest {
     void addMemberMapsDuplicateNameToClientErrorWithoutHistory() {
         CreateMemberDTO dto = new CreateMemberDTO();
         dto.setDisplayName("Alice");
+        dto.setTimeZone("Europe/London");
 
         SqlRowSet group = groupRow(9, "MyGroup");
         when(namedParameterJdbcTemplate.queryForRowSet(contains("FROM groups"), any(SqlParameterSource.class)))
@@ -1095,6 +1288,14 @@ class GroupServiceTest {
 
     // -------------------------------------------------------------- fixtures
 
+    private CreateGroupMemberDTO rosterMember(String displayName) {
+        return rosterMember(displayName, "Europe/London");
+    }
+
+    private CreateGroupMemberDTO rosterMember(String displayName, String timeZone) {
+        return new CreateGroupMemberDTO(displayName, timeZone);
+    }
+
     private void assertNoRawSecretInParams(SqlParameterSource params) {
         MapSqlParameterSource map = (MapSqlParameterSource) params;
         for (Object value : map.getValues().values()) {
@@ -1108,7 +1309,7 @@ class GroupServiceTest {
         dto.setName("MyGroup");
         dto.setPassword("secret123");
         dto.setAdminPassphrase("admin456");
-        dto.setMemberNames(Arrays.asList("Alice", "Bob"));
+        dto.setMembers(Arrays.asList(rosterMember("Alice"), rosterMember("Bob")));
         return dto;
     }
 
@@ -1173,6 +1374,7 @@ class GroupServiceTest {
         when(rs.getInt("group_id")).thenReturn(groupId);
         when(rs.getString("display_name")).thenReturn(displayName);
         when(rs.getString("avatar")).thenReturn("default");
+        when(rs.getString("time_zone")).thenReturn("Europe/London");
         when(rs.getTimestamp("created_at")).thenReturn(Timestamp.valueOf(LocalDateTime.of(2026, 1, 1, 12, 0)));
         return rs;
     }

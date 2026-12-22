@@ -12,7 +12,7 @@ describe('MobileSelectUserComponent', () => {
     id: 41,
     groupId: 7,
     displayName: 'Zoe',
-    avatar: 'default',
+    avatar: 'default', timeZone: 'UTC',
     createdAt: '2026-01-01T00:00:00'
   };
 
@@ -20,7 +20,7 @@ describe('MobileSelectUserComponent', () => {
     id: 42,
     groupId: 7,
     displayName: 'Sam',
-    avatar: '{"type":"color","value":"#ff0000"}',
+    avatar: '{"type":"color","value":"#ff0000"}', timeZone: 'UTC',
     createdAt: '2026-01-01T00:00:00'
   };
 
@@ -28,7 +28,7 @@ describe('MobileSelectUserComponent', () => {
     id: 43,
     groupId: 7,
     displayName: 'Mia',
-    avatar: 'default',
+    avatar: 'default', timeZone: 'UTC',
     createdAt: '2026-01-01T00:00:00'
   };
 
@@ -36,7 +36,7 @@ describe('MobileSelectUserComponent', () => {
     id: 44,
     groupId: 7,
     displayName: 'Noah',
-    avatar: 'default',
+    avatar: 'default', timeZone: 'UTC',
     createdAt: '2026-01-01T00:00:00'
   };
 

@@ -45,6 +45,7 @@ describe('EventsService', () => {
     allDay: false,
     startTime: '19:30:00',
     endTime: '22:00:00',
+    timeZone: 'UTC',
     createdById: MEMBER_ID,
     createdByName: 'Zoe',
     createdAt: '2026-12-13T18:30:00',
@@ -108,7 +109,7 @@ describe('EventsService', () => {
   });
 
   it('posts a new event and carries the acting member through the interceptor', () => {
-    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'};
     memberSession.setActiveMember(zoe);
     let result: EventSummary | undefined;
 
@@ -140,7 +141,7 @@ describe('EventsService', () => {
   });
 
   it('posts the votingConfig block as given', () => {
-    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'};
     memberSession.setActiveMember(zoe);
 
     service.create('MyGroup', {
@@ -175,7 +176,7 @@ describe('EventsService', () => {
   });
 
   it('adds a candidate date with the acting member through the interceptor', () => {
-    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'};
     memberSession.setActiveMember(zoe);
     let result: EventSummary | undefined;
 
@@ -193,7 +194,7 @@ describe('EventsService', () => {
   });
 
   it('casts a vote for a date with the acting member through the interceptor', () => {
-    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'};
     memberSession.setActiveMember(zoe);
     let result: EventSummary | undefined;
 
@@ -211,7 +212,7 @@ describe('EventsService', () => {
   });
 
   it('sends an RSVP with the acting member through the interceptor', () => {
-    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'};
     memberSession.setActiveMember(zoe);
     const confirmed: EventSummary = {
       ...event,
@@ -234,7 +235,7 @@ describe('EventsService', () => {
   });
 
   it('posts a manual date confirmation with the acting member through the interceptor', () => {
-    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'};
     memberSession.setActiveMember(zoe);
     const confirmed: EventSummary = {
       ...event,
@@ -259,7 +260,7 @@ describe('EventsService', () => {
   });
 
   it('updates an event with the request body and acknowledgement through the interceptor', () => {
-    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'};
     memberSession.setActiveMember(zoe);
     const request: UpdateEventRequest = {
       title: 'Games night 2',
@@ -293,7 +294,7 @@ describe('EventsService', () => {
   });
 
   it('updates details without an acknowledgement when none was requested', () => {
-    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'};
     memberSession.setActiveMember(zoe);
     const request: UpdateEventRequest = {
       title: 'Games night 2',
@@ -314,7 +315,7 @@ describe('EventsService', () => {
   });
 
   it('cancels an event with the acting member through the interceptor', () => {
-    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe'};
+    const zoe: ActiveMember = {id: MEMBER_ID, groupId: GROUP_ID, displayName: 'Zoe', timeZone: 'UTC'};
     memberSession.setActiveMember(zoe);
     const cancelled: EventSummary = {
       ...event,

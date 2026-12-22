@@ -15,15 +15,18 @@ function parseMember(raw: string): ActiveMember | null {
       return null;
     }
 
-    const {id, groupId, displayName} = parsed;
+    const {id, groupId, displayName, timeZone} = parsed;
     if (!isPositiveInteger(id) || !isPositiveInteger(groupId)) {
       return null;
     }
     if (typeof displayName !== 'string' || displayName.trim().length === 0) {
       return null;
     }
+    if (typeof timeZone !== 'string' || timeZone.trim().length === 0) {
+      return null;
+    }
 
-    return {id, groupId, displayName};
+    return {id, groupId, displayName, timeZone};
   } catch {
     return null;
   }
@@ -60,7 +63,8 @@ export class MemberSessionService {
     const activeMember: ActiveMember = {
       id: member.id,
       groupId: member.groupId,
-      displayName: member.displayName
+      displayName: member.displayName,
+      timeZone: member.timeZone
     };
     localStorage.setItem(MEMBER_KEY, JSON.stringify(activeMember));
     this.verified = true;

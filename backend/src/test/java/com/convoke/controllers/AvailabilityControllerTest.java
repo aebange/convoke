@@ -150,7 +150,7 @@ class AvailabilityControllerTest {
     @Test
     void writeWithActingMemberReturnsCreated() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
 
         GetAvailabilityDTO created = new GetAvailabilityDTO();
@@ -179,7 +179,7 @@ class AvailabilityControllerTest {
     @Test
     void updateReturnsOkAndDeleteReturnsNoContent() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        ActingMember actor = new ActingMember(5, "Alice");
+        ActingMember actor = new ActingMember(5, "Alice", "Europe/London");
         when(actingMemberService.resolve(7, 5)).thenReturn(actor);
 
         GetAvailabilityDTO updated = new GetAvailabilityDTO();

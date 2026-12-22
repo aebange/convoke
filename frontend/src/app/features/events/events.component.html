@@ -72,7 +72,7 @@
               <i class="fa-solid fa-location-dot" aria-hidden="true"></i>
               <span>{{ event.location }}</span>
             </span>
-            <span *ngIf="scheduleLabel(event) as schedule" data-testid="event-schedule"
+            <span *ngIf="scheduleLabel(event, state.viewerZone) as schedule" data-testid="event-schedule"
                   class="flex items-center gap-1">
               <i class="fa-regular fa-calendar" aria-hidden="true"></i>
               <span>{{ schedule }}</span>
@@ -80,7 +80,7 @@
             <span *ngIf="event.status !== 'CANCELLED' && event.votingConfig" data-testid="event-voting-cutoff"
                   class="flex items-center gap-1">
               <i class="fa-solid fa-hourglass-half" aria-hidden="true"></i>
-              <span>{{ votingCutoffLabel(event) }}</span>
+              <span>{{ votingCutoffLabel(event, state.viewerZone) }}</span>
             </span>
           </div>
 

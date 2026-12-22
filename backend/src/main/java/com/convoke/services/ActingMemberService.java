@@ -28,7 +28,7 @@ public class ActingMemberService {
         }
 
         String sql = """
-                SELECT id, display_name
+                SELECT id, display_name, time_zone
                 FROM members
                 WHERE id = :id
                   AND group_id = :groupId
@@ -43,6 +43,7 @@ public class ActingMemberService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid acting member");
         }
 
-        return new ActingMember(rs.getInt("id"), rs.getString("display_name"));
+        return new ActingMember(rs.getInt("id"), rs.getString("display_name"),
+                rs.getString("time_zone"));
     }
 }

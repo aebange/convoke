@@ -54,7 +54,7 @@ public class EventService {
 
     private static final String SELECT_COLUMNS = """
             SELECT e.id, e.title, e.description, e.status,
-                   e.location, e.all_day, e.start_time, e.end_time,
+                   e.location, e.all_day, e.start_time, e.end_time, e.time_zone,
                    e.voting_cutoff, e.resolution_mode, e.members_can_add_dates,
                    e.consensus_rule, e.early_end_enabled, e.tie_break,
                    e.confirmed_date_id, e.confirmed_at, e.resolution_method,
@@ -207,7 +207,7 @@ public class EventService {
         ValidatedEvent event = validate(dto);
 
         boolean confirmed = event.dates().size() == 1;
-        int eventId = insert(groupId, actor.memberId(), event, confirmed);
+        int eventId = insert(groupId, actor, event, confirmed);
 
         Map<LocalDate, Integer> dateIds = insertDates(eventId, actor.memberId(), event.dates());
         if (confirmed) {
@@ -609,6 +609,8 @@ public class EventService {
                             all_day = :allDay,
                             start_time = :startTime,
                             end_time = :endTime,
+                            time_zone = CASE WHEN :allDay THEN NULL
+                                ELSE COALESCE(time_zone, :actorTimeZone) END,
                             voting_cutoff = :votingCutoff,
                             resolution_mode = :resolutionMode,
                             members_can_add_dates = :membersCanAddDates,
@@ -628,6 +630,7 @@ public class EventService {
                         .addValue("allDay", after.allDay())
                         .addValue("startTime", after.startTime())
                         .addValue("endTime", after.endTime())
+                        .addValue("actorTimeZone", actor.timeZone())
                         .addValue("votingCutoff", after.votingCutoff() != null
                                 ? OffsetDateTime.ofInstant(after.votingCutoff(), ZoneOffset.UTC) : null)
                         .addValue("resolutionMode", after.resolutionMode())
@@ -834,23 +837,25 @@ public class EventService {
                 rs.getBoolean("members_can_add_dates"));
     }
 
-    private int insert(int groupId, int createdById, ValidatedEvent event, boolean confirmed) {
+    private int insert(int groupId, ActingMember actor, ValidatedEvent event, boolean confirmed) {
         String sql = """
                 INSERT INTO events (group_id, created_by, title, description, status,
                                     location, all_day, start_time, end_time,
-                                    voting_cutoff, resolution_mode, members_can_add_dates,
-                                    consensus_rule, early_end_enabled, tie_break)
+                                    time_zone, voting_cutoff, resolution_mode,
+                                    members_can_add_dates, consensus_rule,
+                                    early_end_enabled, tie_break)
                 VALUES (:groupId, :createdById, :title, :description, :status,
                         :location, :allDay, :startTime, :endTime,
-                        :votingCutoff, :resolutionMode, :membersCanAddDates,
-                        :consensusRule, :earlyEndEnabled, :tieBreak)
+                        :timeZone, :votingCutoff, :resolutionMode,
+                        :membersCanAddDates, :consensusRule,
+                        :earlyEndEnabled, :tieBreak)
                 RETURNING id
                 """;
 
         SqlRowSet rs = namedParameterJdbcTemplate.queryForRowSet(sql,
                 new MapSqlParameterSource()
                         .addValue("groupId", groupId)
-                        .addValue("createdById", createdById)
+                        .addValue("createdById", actor.memberId())
                         .addValue("title", event.title())
                         .addValue("description", event.description())
                         .addValue("status", confirmed ? "CONFIRMED" : "PROPOSED")
@@ -858,6 +863,7 @@ public class EventService {
                         .addValue("allDay", event.allDay())
                         .addValue("startTime", event.startTime())
                         .addValue("endTime", event.endTime())
+                        .addValue("timeZone", event.allDay() ? null : actor.timeZone())
                         .addValue("votingCutoff", event.votingCutoff() != null
                                 ? OffsetDateTime.ofInstant(event.votingCutoff(), ZoneOffset.UTC) : null)
                         .addValue("resolutionMode", event.resolutionMode())
@@ -1287,6 +1293,7 @@ public class EventService {
                 ? rs.getTime("start_time").toLocalTime() : null);
         event.setEndTime(rs.getTime("end_time") != null
                 ? rs.getTime("end_time").toLocalTime() : null);
+        event.setTimeZone(rs.getString("time_zone"));
         event.setCreatedById(rs.getInt("created_by"));
         event.setCreatedByName(rs.getString("display_name"));
         event.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());

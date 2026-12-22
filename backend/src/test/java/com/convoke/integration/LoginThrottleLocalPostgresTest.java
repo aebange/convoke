@@ -153,7 +153,7 @@ class LoginThrottleLocalPostgresTest {
         request.put("name", name);
         request.put("password", password);
         request.put("adminPassphrase", adminPassphrase);
-        request.put("memberNames", List.of(memberName));
+        request.put("members", List.of(Map.of("displayName", memberName, "timeZone", "Europe/London")));
 
         MvcResult result = mockMvc.perform(post("/api/groups/create")
                         .contentType(MediaType.APPLICATION_JSON)

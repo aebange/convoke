@@ -344,7 +344,7 @@ class AuthControllerTest {
         mockMvc.perform(post("/api/groups/MyGroup/members")
                         .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"displayName\":\"Dana\"}"))
+                        .content("{\"displayName\":\"Dana\",\"timeZone\":\"Europe/London\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(202))
                 .andExpect(jsonPath("$.groupId").value(7))
@@ -359,7 +359,7 @@ class AuthControllerTest {
     void addMemberReturns401WithoutToken() throws Exception {
         mockMvc.perform(post("/api/groups/MyGroup/members")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"displayName\":\"Dana\"}"))
+                        .content("{\"displayName\":\"Dana\",\"timeZone\":\"Europe/London\"}"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -371,7 +371,7 @@ class AuthControllerTest {
         mockMvc.perform(post("/api/groups/OtherGroup/members")
                         .header("Authorization", "Bearer " + jwtService.issue(7, "MyGroup", SESSION_VERSION))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"displayName\":\"Dana\"}"))
+                        .content("{\"displayName\":\"Dana\",\"timeZone\":\"Europe/London\"}"))
                 .andExpect(status().isNotFound())
                 .andExpect(content().string("Group not found"))
                 .andExpect(content().string(not(containsString("OtherGroup"))));
@@ -440,7 +440,8 @@ class AuthControllerTest {
         mockMvc.perform(post("/api/groups/create")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"NewGroup\",\"password\":\"secret123\","
-                                + "\"adminPassphrase\":\"admin456\",\"memberNames\":[\"Alice\"]}"))
+                                + "\"adminPassphrase\":\"admin456\","
+                                + "\"members\":[{\"displayName\":\"Alice\",\"timeZone\":\"Europe/London\"}]}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(9))
                 .andExpect(jsonPath("$.name").value("NewGroup"))

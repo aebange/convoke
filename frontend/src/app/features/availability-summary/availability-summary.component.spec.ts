@@ -285,7 +285,7 @@ describe('AvailabilitySummaryComponent', () => {
 
     const windows = fixture.nativeElement.querySelectorAll('[data-testid="summary-detail-window"]');
     expect(windows.length).toBe(1);
-    expect((windows[0] as HTMLElement).textContent).toContain('Busy 09:00–12:00');
+    expect((windows[0] as HTMLElement).textContent).toContain('Busy 9:00 AM–12:00 PM');
     expect(byTestId('summary-detail-no-windows')).toBeNull();
   });
 
@@ -351,7 +351,7 @@ describe('AvailabilitySummaryComponent', () => {
 
     expect(cell(1, '2026-03-10').getAttribute('title')).toBe('Alice, Tue 10 Mar: Free');
     expect(cell(1, '2026-03-12').getAttribute('title'))
-      .toBe('Alice, Thu 12 Mar: Partly · Busy 09:00–12:00');
+      .toBe('Alice, Thu 12 Mar: Partly · Busy 9:00 AM–12:00 PM');
   });
 
   function buildSummary(from: Date, to: Date): AvailabilitySummary {

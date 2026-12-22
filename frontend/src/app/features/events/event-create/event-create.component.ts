@@ -6,6 +6,7 @@ import {catchError, debounceTime, distinctUntilChanged, map, startWith, switchMa
 import {AuthService} from '../../../services/auth.service';
 import {AvailabilityService} from '../../../services/availability.service';
 import {EventsService} from '../../../services/events.service';
+import {MemberSessionService} from '../../../services/member-session.service';
 import {AvailabilitySummary} from '../../../models/availability/availability.models';
 import {
   ConsensusRule,
@@ -14,7 +15,12 @@ import {
   ResolutionMode,
   TieBreak
 } from '../../../models/events/event.models';
-import {formatEventDate} from '../../../utilities/event-time';
+import {
+  cutoffDateTimeFor,
+  formatEventDate,
+  formatVotingCutoffAbsolute
+} from '../../../utilities/event-time';
+import {browserTimeZone} from '../../../utilities/timezones';
 import {
   candidateDateError,
   MAX_CANDIDATE_DATES,
@@ -57,40 +63,21 @@ function timeShapeValidator(group: AbstractControl): ValidationErrors | null {
   return null;
 }
 
-function cutoffDateTimeFor(dateValue: string, timeValue: string): Date | null {
-  const trimmedDate = dateValue.trim();
-  if (trimmedDate.length === 0) {
-    return null;
-  }
-  const dateParts = trimmedDate.split('-').map(Number);
-  if (dateParts.length !== 3 || dateParts.some(part => Number.isNaN(part))) {
-    return null;
-  }
-  const [year, month, day] = dateParts;
-  const trimmedTime = timeValue.trim();
-  if (trimmedTime.length === 0) {
-    return new Date(year, month - 1, day, 23, 59, 59, 999);
-  }
-  const timeParts = trimmedTime.split(':').map(Number);
-  if (timeParts.length !== 2 || timeParts.some(part => Number.isNaN(part))) {
-    return null;
-  }
-  return new Date(year, month - 1, day, timeParts[0], timeParts[1], 0, 0);
-}
-
-function votingCutoffValidator(group: AbstractControl): ValidationErrors | null {
-  const rawDate = group.get('votingCutoff')?.value;
-  const dateValue = typeof rawDate === 'string' ? rawDate : '';
-  if (dateValue.trim().length === 0) {
-    return null;
-  }
-  const rawTime = group.get('votingCutoffTime')?.value;
-  const timeValue = typeof rawTime === 'string' ? rawTime : '';
-  const cutoff = cutoffDateTimeFor(dateValue, timeValue);
-  if (cutoff === null || Number.isNaN(cutoff.getTime())) {
-    return {cutoffNotInFuture: true};
-  }
-  return cutoff.getTime() > Date.now() ? null : {cutoffNotInFuture: true};
+function votingCutoffValidator(zone: () => string): ValidatorFn {
+  return (group: AbstractControl): ValidationErrors | null => {
+    const rawDate = group.get('votingCutoff')?.value;
+    const dateValue = typeof rawDate === 'string' ? rawDate : '';
+    if (dateValue.trim().length === 0) {
+      return null;
+    }
+    const rawTime = group.get('votingCutoffTime')?.value;
+    const timeValue = typeof rawTime === 'string' ? rawTime : '';
+    const cutoff = cutoffDateTimeFor(dateValue, timeValue, zone());
+    if (cutoff === null || Number.isNaN(cutoff.getTime())) {
+      return {cutoffNotInFuture: true};
+    }
+    return cutoff.getTime() > Date.now() ? null : {cutoffNotInFuture: true};
+  };
 }
 
 function candidateDateValidator(control: AbstractControl): ValidationErrors | null {
@@ -161,6 +148,7 @@ export class EventCreateComponent {
   public readonly form: FormGroup;
   public readonly groupId: number | null;
   public readonly availabilityState$: Observable<CreateAvailabilityState>;
+  public readonly memberZone$: Observable<string>;
   public submitting = false;
   public failed = false;
 
@@ -169,10 +157,14 @@ export class EventCreateComponent {
     private eventsService: EventsService,
     private availabilityService: AvailabilityService,
     private authService: AuthService,
-    private router: Router
+    private router: Router,
+    private memberSessionService: MemberSessionService
   ) {
     const claims = this.authService.claims();
     this.groupId = claims && typeof claims.groupId === 'number' ? claims.groupId : null;
+    this.memberZone$ = this.memberSessionService.activeMember$.pipe(
+      map(member => member?.timeZone ?? browserTimeZone())
+    );
 
     this.form = this.formBuilder.group({
       title: ['', [Validators.required, nonBlank(), Validators.maxLength(TITLE_MAX_LENGTH)]],
@@ -195,7 +187,7 @@ export class EventCreateComponent {
         consensusRule: ['MOST_VOTES'],
         earlyEndEnabled: [true],
         tieBreak: ['EARLIEST']
-      }, {validators: votingCutoffValidator})
+      }, {validators: votingCutoffValidator(() => this.currentMemberZone())})
     }, {validators: timeShapeValidator});
 
     this.votingConfigGroup.disable();
@@ -329,6 +321,19 @@ export class EventCreateComponent {
     return this.titleControl.hasError('maxlength')
       ? `The title must be ${TITLE_MAX_LENGTH} characters or fewer.`
       : 'A title is required.';
+  }
+
+  public cutoffAbsoluteLabel(): string {
+    const cutoffDate = typeof this.votingCutoffControl.value === 'string'
+      ? this.votingCutoffControl.value : '';
+    const cutoffTime = typeof this.votingCutoffTimeControl.value === 'string'
+      ? this.votingCutoffTimeControl.value : '';
+    if (!cutoffDate.trim()) {
+      return '';
+    }
+    const zone = this.currentMemberZone();
+    const cutoff = cutoffDateTimeFor(cutoffDate, cutoffTime, zone);
+    return cutoff ? formatVotingCutoffAbsolute(cutoff.toISOString(), zone) : '';
   }
 
   public cutoffErrorMessage(): string | null {
@@ -546,7 +551,7 @@ export class EventCreateComponent {
     if (dates.length >= 2) {
       const cutoffDate = (this.votingCutoffControl.value as string) || '';
       const cutoffTime = (this.votingCutoffTimeControl.value as string) || '';
-      const cutoff = cutoffDateTimeFor(cutoffDate, cutoffTime);
+      const cutoff = cutoffDateTimeFor(cutoffDate, cutoffTime, this.currentMemberZone());
       if (cutoff === null) {
         this.votingConfigGroup.updateValueAndValidity();
         this.form.markAllAsTouched();
@@ -578,6 +583,10 @@ export class EventCreateComponent {
         this.failed = true;
       }
     });
+  }
+
+  private currentMemberZone(): string {
+    return this.memberSessionService.currentMember()?.timeZone ?? browserTimeZone();
   }
 
   private availabilityDates(): string[] {

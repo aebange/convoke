@@ -3,7 +3,9 @@ package com.convoke.services;
 import com.convoke.models.groups.*;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.CreateMemberDTO;
+import com.convoke.models.members.ActingMember;
 import com.convoke.models.members.GetMemberDTO;
+import com.convoke.models.members.UpdateMemberTimeZoneDTO;
 import com.convoke.security.AdminThrottle;
 import com.convoke.security.AdminThrottledException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -18,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -35,6 +38,8 @@ public class GroupService {
     private static final int SECRET_MAX_BYTES = 72;
     private static final int MEMBER_NAME_MAX_LENGTH = 50;
     private static final int MEMBER_MAX_COUNT = 50;
+    private static final int TIME_ZONE_MAX_LENGTH = 64;
+    private static final Set<String> VALID_TIME_ZONES = Set.copyOf(ZoneId.getAvailableZoneIds());
 
     // Avatars are not collected at creation; CON-20 owns avatar selection.
     // "default" is a reserved sentinel meaning "no avatar chosen"; CON-20 must special-case it.
@@ -71,7 +76,7 @@ public class GroupService {
         validateCreateGroupDTO(createGroupDTO);
 
         String name = createGroupDTO.getName().trim();
-        List<String> memberNames = normalizeMemberNames(createGroupDTO.getMemberNames());
+        List<CreateGroupMemberDTO> members = normalizeMemberNames(createGroupDTO.getMembers());
 
         assertGroupNameAvailable(name);
 
@@ -103,7 +108,7 @@ public class GroupService {
         }
 
         GetGroupDTO group = mapRowToGetGroupDTO(rs);
-        group.setMembers(insertMembers(group.getId(), memberNames));
+        group.setMembers(insertMembers(group.getId(), members));
 
         return group;
     }
@@ -335,25 +340,36 @@ public class GroupService {
         return actorMemberId;
     }
 
-    List<String> normalizeMemberNames(List<String> memberNames) {
-        if (memberNames == null || memberNames.isEmpty()) {
+    List<CreateGroupMemberDTO> normalizeMemberNames(List<CreateGroupMemberDTO> members) {
+        if (members == null || members.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one member name is required");
         }
-        if (memberNames.size() > MEMBER_MAX_COUNT) {
+        if (members.size() > MEMBER_MAX_COUNT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "A group may have at most " + MEMBER_MAX_COUNT + " members");
         }
 
-        List<String> normalized = new ArrayList<>();
+        List<CreateGroupMemberDTO> normalized = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        for (String rawName : memberNames) {
-            String name = normalizeMemberName(rawName);
+        for (CreateGroupMemberDTO rawMember : members) {
+            String name = normalizeMemberName(rawMember != null ? rawMember.getDisplayName() : null);
+            String timeZone = validateTimeZone(rawMember != null ? rawMember.getTimeZone() : null);
             if (!seen.add(name.toLowerCase(Locale.ROOT))) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Member names must be unique");
             }
-            normalized.add(name);
+            normalized.add(new CreateGroupMemberDTO(name, timeZone));
         }
         return normalized;
+    }
+
+    String validateTimeZone(String rawTimeZone) {
+        String timeZone = rawTimeZone != null ? rawTimeZone.trim() : "";
+        if (timeZone.isEmpty() || timeZone.length() > TIME_ZONE_MAX_LENGTH
+                || !VALID_TIME_ZONES.contains(timeZone)
+                || (!timeZone.equals("UTC") && !timeZone.contains("/"))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid timezone");
+        }
+        return timeZone;
     }
 
     String normalizeMemberName(String rawName) {
@@ -373,7 +389,7 @@ public class GroupService {
         validateSecret(dto.getPassword(), "Group password");
         validateSecret(dto.getAdminPassphrase(), "Admin passphrase");
         validateSecretsDiffer(dto.getPassword(), dto.getAdminPassphrase());
-        normalizeMemberNames(dto.getMemberNames());
+        normalizeMemberNames(dto.getMembers());
     }
 
     private String validateGroupName(String rawName) {
@@ -440,19 +456,20 @@ public class GroupService {
                 rs.getString("session_version"));
     }
 
-    private List<GetMemberDTO> insertMembers(int groupId, List<String> memberNames) {
+    private List<GetMemberDTO> insertMembers(int groupId, List<CreateGroupMemberDTO> memberInputs) {
         String sql = """
-                INSERT INTO members (group_id, display_name, avatar)
-                VALUES (:groupId, :displayName, :avatar)
-                RETURNING id, group_id, display_name, avatar, created_at
+                INSERT INTO members (group_id, display_name, avatar, time_zone)
+                VALUES (:groupId, :displayName, :avatar, :timeZone)
+                RETURNING id, group_id, display_name, avatar, time_zone, created_at
                 """;
 
         List<GetMemberDTO> members = new ArrayList<>();
-        for (String memberName : memberNames) {
+        for (CreateGroupMemberDTO memberInput : memberInputs) {
             MapSqlParameterSource params = new MapSqlParameterSource()
                     .addValue("groupId", groupId)
-                    .addValue("displayName", memberName)
-                    .addValue("avatar", DEFAULT_AVATAR);
+                    .addValue("displayName", memberInput.getDisplayName())
+                    .addValue("avatar", DEFAULT_AVATAR)
+                    .addValue("timeZone", memberInput.getTimeZone());
 
             SqlRowSet rs;
             try {
@@ -477,6 +494,7 @@ public class GroupService {
         dto.setGroupId(rs.getInt("group_id"));
         dto.setDisplayName(rs.getString("display_name"));
         dto.setAvatar(rs.getString("avatar"));
+        dto.setTimeZone(rs.getString("time_zone"));
         dto.setCreatedAt(rs.getTimestamp("created_at").toLocalDateTime());
         return dto;
     }
@@ -492,13 +510,14 @@ public class GroupService {
     public GetMemberDTO addMember(String name, int authenticatedGroupId, CreateMemberDTO createMemberDTO) {
         GetGroupDetailDTO group = fetchGroupForUpdate(name, authenticatedGroupId);
         String displayName = normalizeMemberName(createMemberDTO != null ? createMemberDTO.getDisplayName() : null);
+        String timeZone = validateTimeZone(createMemberDTO != null ? createMemberDTO.getTimeZone() : null);
 
         if (fetchMemberCount(group.getId()) >= MEMBER_MAX_COUNT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "A group may have at most " + MEMBER_MAX_COUNT + " members");
         }
 
-        GetMemberDTO member = insertMember(group.getId(), displayName);
+        GetMemberDTO member = insertMember(group.getId(), displayName, timeZone);
         groupHistoryService.record(
                 group.getId(),
                 member.getId(),
@@ -517,18 +536,60 @@ public class GroupService {
 
         String displayName = normalizeMemberName(
                 adminCreateMemberDTO != null ? adminCreateMemberDTO.getDisplayName() : null);
+        String timeZone = validateTimeZone(
+                adminCreateMemberDTO != null ? adminCreateMemberDTO.getTimeZone() : null);
         if (fetchMemberCount(group.id()) >= MEMBER_MAX_COUNT) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "A group may have at most " + MEMBER_MAX_COUNT + " members");
         }
 
-        GetMemberDTO member = insertMember(group.id(), displayName);
+        GetMemberDTO member = insertMember(group.id(), displayName, timeZone);
         groupHistoryService.record(
                 group.id(),
                 actorMemberId,
                 GroupHistoryAction.MEMBER_ADDED,
                 "Added " + member.getDisplayName());
         return member;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public GetMemberDTO updateMemberTimeZone(String name,
+                                             int authenticatedGroupId,
+                                             int memberId,
+                                             UpdateMemberTimeZoneDTO updateMemberTimeZoneDTO,
+                                             ActingMember actor) {
+        GetGroupDetailDTO group = fetchGroupForUpdate(name, authenticatedGroupId);
+        String timeZone = validateTimeZone(
+                updateMemberTimeZoneDTO != null ? updateMemberTimeZoneDTO.getTimeZone() : null);
+
+        SqlRowSet rs;
+        try {
+            rs = namedParameterJdbcTemplate.queryForRowSet("""
+                            UPDATE members
+                            SET time_zone = :timeZone
+                            WHERE id = :memberId
+                              AND group_id = :groupId
+                            RETURNING id, group_id, display_name, avatar, time_zone, created_at
+                            """,
+                    new MapSqlParameterSource()
+                            .addValue("memberId", memberId)
+                            .addValue("groupId", group.getId())
+                            .addValue("timeZone", timeZone));
+        } catch (DataIntegrityViolationException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid timezone");
+        }
+
+        if (!rs.next()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Member not found");
+        }
+
+        groupHistoryService.record(
+                group.getId(),
+                actor,
+                GroupHistoryAction.MEMBER_TIMEZONE_CHANGED,
+                "Changed timezone to " + timeZone);
+
+        return mapRowToGetMemberDTO(rs);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -593,17 +654,18 @@ public class GroupService {
                 new MapSqlParameterSource("groupId", group.id()));
     }
 
-    private GetMemberDTO insertMember(int groupId, String displayName) {
+    private GetMemberDTO insertMember(int groupId, String displayName, String timeZone) {
         String sql = """
-                INSERT INTO members (group_id, display_name, avatar)
-                VALUES (:groupId, :displayName, :avatar)
-                RETURNING id, group_id, display_name, avatar, created_at
+                INSERT INTO members (group_id, display_name, avatar, time_zone)
+                VALUES (:groupId, :displayName, :avatar, :timeZone)
+                RETURNING id, group_id, display_name, avatar, time_zone, created_at
                 """;
 
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("groupId", groupId)
                 .addValue("displayName", displayName)
-                .addValue("avatar", DEFAULT_AVATAR);
+                .addValue("avatar", DEFAULT_AVATAR)
+                .addValue("timeZone", timeZone);
 
         SqlRowSet rs;
         try {
@@ -705,7 +767,7 @@ public class GroupService {
 
     private List<GetMemberDTO> fetchMembers(int groupId) {
         String sql = """
-                SELECT id, group_id, display_name, avatar, created_at
+                SELECT id, group_id, display_name, avatar, time_zone, created_at
                 FROM members
                 WHERE group_id = :groupId
                 ORDER BY created_at ASC, id ASC

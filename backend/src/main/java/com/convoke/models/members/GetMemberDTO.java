@@ -7,6 +7,7 @@ public class GetMemberDTO {
     private int groupId;
     private String displayName;
     private String avatar;
+    private String timeZone;
     private LocalDateTime createdAt;
 
     public int getId() { return id; }
@@ -20,6 +21,9 @@ public class GetMemberDTO {
 
     public String getAvatar() { return avatar; }
     public void setAvatar(String avatar) { this.avatar = avatar; }
+
+    public String getTimeZone() { return timeZone; }
+    public void setTimeZone(String timeZone) { this.timeZone = timeZone; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }

@@ -99,7 +99,8 @@ export const activeMemberGuard: CanActivateFn = (): boolean | UrlTree | Observab
       }
 
       memberSession.markVerified();
-      if (rosterMember.displayName !== member.displayName) {
+      if (rosterMember.displayName !== member.displayName
+        || rosterMember.timeZone !== member.timeZone) {
         memberSession.setActiveMember(rosterMember);
       }
       return true;

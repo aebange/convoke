@@ -8,6 +8,7 @@ import {
   availabilityStatusLetter
 } from '../../utilities/availability-status';
 import {AvailabilityService} from '../../services/availability.service';
+import {formatClockTime} from '../../utilities/event-time';
 import {
   AvailabilityDayStatus,
   AvailabilitySummary,
@@ -291,5 +292,5 @@ function formatDate(date: Date): string {
 }
 
 function shortTime(value: string | null): string {
-  return value ? value.slice(0, 5) : '—';
+  return value ? formatClockTime(value) : '—';
 }

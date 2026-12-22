@@ -150,12 +150,12 @@ describe('AuthService', () => {
     const token = activeToken(7, 'RenamedGroup');
 
     service.adoptSession({token, groupId: 7, groupName: 'RenamedGroup'});
-    memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe'});
+    memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe', timeZone: 'UTC'});
 
     expect(localStorage.length).toBe(2);
     expect(localStorage.getItem(TOKEN_KEY)).toBe(token);
     expect(JSON.parse(localStorage.getItem(MEMBER_KEY) as string))
-      .toEqual({id: 41, groupId: 7, displayName: 'Zoe'});
+      .toEqual({id: 41, groupId: 7, displayName: 'Zoe', timeZone: 'UTC'});
     expect(localStorage.getItem('adminPassphrase')).toBeNull();
     expect(localStorage.getItem('groupPassword')).toBeNull();
     expect(JSON.stringify(localStorage)).not.toContain('admin456');
@@ -164,7 +164,7 @@ describe('AuthService', () => {
 
   it('clears the stored JWT and member on logout', () => {
     service.adoptSession({token: activeToken(7, 'MyGroup'), groupId: 7, groupName: 'MyGroup'});
-    memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe'});
+    memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe', timeZone: 'UTC'});
 
     service.logout();
 
@@ -177,7 +177,7 @@ describe('AuthService', () => {
   });
 
   it('clears the stored member when logging into a different group', () => {
-    memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe'});
+    memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe', timeZone: 'UTC'});
 
     service.login('MyGroup', 'group123').subscribe();
     const sameGroup = httpMock.expectOne(`${environment.baseUrl}/api/auth/login`);
@@ -195,11 +195,11 @@ describe('AuthService', () => {
 
   it('keeps the stored member when the token belongs to the same group', () => {
     service.adoptSession({token: activeToken(7, 'MyGroup'), groupId: 7, groupName: 'MyGroup'});
-    memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe'});
+    memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe', timeZone: 'UTC'});
 
     service.adoptSession({token: activeToken(7, 'RenamedGroup'), groupId: 7, groupName: 'RenamedGroup'});
 
-    expect(memberSession.currentMember()).toEqual({id: 41, groupId: 7, displayName: 'Zoe'});
+    expect(memberSession.currentMember()).toEqual({id: 41, groupId: 7, displayName: 'Zoe', timeZone: 'UTC'});
   });
 
   it('clears the stored member when the stored token is expired', () => {
@@ -208,7 +208,7 @@ describe('AuthService', () => {
       groupName: 'MyGroup',
       exp: Math.floor(Date.now() / 1000) - 60
     }));
-    localStorage.setItem(MEMBER_KEY, JSON.stringify({id: 41, groupId: 7, displayName: 'Zoe'}));
+    localStorage.setItem(MEMBER_KEY, JSON.stringify({id: 41, groupId: 7, displayName: 'Zoe', timeZone: 'UTC'}));
 
     reload();
 
@@ -218,7 +218,7 @@ describe('AuthService', () => {
   });
 
   it('clears the stored member when no token is stored', () => {
-    localStorage.setItem(MEMBER_KEY, JSON.stringify({id: 41, groupId: 7, displayName: 'Zoe'}));
+    localStorage.setItem(MEMBER_KEY, JSON.stringify({id: 41, groupId: 7, displayName: 'Zoe', timeZone: 'UTC'}));
 
     reload();
 
@@ -251,7 +251,7 @@ describe('AuthService', () => {
     it('clears the stored token and member and returns false on 401', () => {
       const token = activeToken(7, 'MyGroup');
       service.adoptSession({token, groupId: 7, groupName: 'MyGroup'});
-      memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe'});
+      memberSession.setActiveMember({id: 41, groupId: 7, displayName: 'Zoe', timeZone: 'UTC'});
       let result: boolean | undefined;
 
       service.validateSession().subscribe(value => {

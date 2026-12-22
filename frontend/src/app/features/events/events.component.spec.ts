@@ -5,6 +5,8 @@ import {Observable, of, Subject, throwError} from 'rxjs';
 import {EventsComponent} from './events.component';
 import {EventsService} from '../../services/events.service';
 import {AuthService} from '../../services/auth.service';
+import {MemberSessionService} from '../../services/member-session.service';
+import {ActiveMember} from '../../models/groups/group.models';
 import {EventSummary} from '../../models/events/event.models';
 import {formatVotingCutoff} from '../../utilities/event-time';
 
@@ -21,6 +23,7 @@ describe('EventsComponent', () => {
     allDay: true,
     startTime: null,
     endTime: null,
+    timeZone: 'UTC',
     createdById: 5,
     createdByName: 'Alice',
     createdAt: '2026-12-13T18:30:00',
@@ -38,9 +41,13 @@ describe('EventsComponent', () => {
     ...overrides
   });
 
+  const viewer = (timeZone: string): ActiveMember =>
+    ({id: 5, groupId: 7, displayName: 'Alice', timeZone});
+
   function configure(
     events: Observable<EventSummary[]>,
     claims: {groupName?: string; groupId?: number} | null = {groupName: 'MyGroup', groupId: 7},
+    activeMember: ActiveMember | null = viewer('UTC'),
   ): void {
     eventsService = jasmine.createSpyObj<EventsService>('EventsService', ['list']);
     eventsService.list.and.returnValue(events);
@@ -53,6 +60,10 @@ describe('EventsComponent', () => {
         {
           provide: AuthService,
           useValue: {claims: () => claims} as unknown as AuthService
+        },
+        {
+          provide: MemberSessionService,
+          useValue: {activeMember$: of(activeMember)}
         }
       ]
     });
@@ -148,7 +159,7 @@ describe('EventsComponent', () => {
     expect(schedules.length).toBe(2);
     expect(schedules[0].textContent).toContain('20');
     expect(schedules[0].textContent).toContain('2026');
-    expect(schedules[0].textContent).toContain('19:30 – 22:00');
+    expect(schedules[0].textContent).toContain('7:30 PM – 10:00 PM');
     expect(schedules[1].textContent).toContain('21');
     expect(schedules[1].textContent).toContain('All day');
   });
@@ -181,7 +192,7 @@ describe('EventsComponent', () => {
 
     const schedule = byTestId('event-schedule');
     expect(schedule?.textContent).toContain('3 dates proposed');
-    expect(schedule?.textContent).toContain('19:30 – 22:00');
+    expect(schedule?.textContent).toContain('7:30 PM – 10:00 PM');
   });
 
   it('shows the voting cutoff only on events with voting', () => {
@@ -369,5 +380,107 @@ describe('EventsComponent', () => {
     configure(of([event({id: 1, archived: false})]));
 
     expect(byTestId('events-archived-toggle')).toBeNull();
+  });
+
+  it('shows the same timed event in a Europe/London viewer zone with date rollover', () => {
+    const timed = event({
+      id: 2,
+      title: 'Timed',
+      status: 'CONFIRMED',
+      allDay: false,
+      startTime: '19:30:00',
+      endTime: '22:00:00',
+      timeZone: 'America/New_York',
+      confirmedDateId: 11,
+      dates: [{id: 11, date: '2026-01-15', addedByName: 'Alice', votes: []}]
+    });
+    const allDay = event({
+      id: 1,
+      title: 'All day',
+      status: 'CONFIRMED',
+      allDay: true,
+      timeZone: null,
+      confirmedDateId: 12,
+      dates: [{id: 12, date: '2026-01-15', addedByName: 'Alice', votes: []}]
+    });
+
+    configure(of([timed, allDay]), undefined, viewer('Europe/London'));
+
+    const schedules = allByTestId('event-schedule');
+    expect(schedules[0].textContent).toContain('Fri 16 Jan 2026');
+    expect(schedules[0].textContent).toContain('12:30 AM – 3:00 AM');
+    expect(schedules[1].textContent).toContain('Thu 15 Jan 2026');
+    expect(schedules[1].textContent).toContain('All day');
+  });
+
+  it('shows the same timed event in an America/New_York viewer zone without shifting the date', () => {
+    const timed = event({
+      id: 2,
+      title: 'Timed',
+      status: 'CONFIRMED',
+      allDay: false,
+      startTime: '19:30:00',
+      endTime: '22:00:00',
+      timeZone: 'America/New_York',
+      confirmedDateId: 11,
+      dates: [{id: 11, date: '2026-01-15', addedByName: 'Alice', votes: []}]
+    });
+    const allDay = event({
+      id: 1,
+      title: 'All day',
+      status: 'CONFIRMED',
+      allDay: true,
+      timeZone: null,
+      confirmedDateId: 12,
+      dates: [{id: 12, date: '2026-01-15', addedByName: 'Alice', votes: []}]
+    });
+
+    configure(of([timed, allDay]), undefined, viewer('America/New_York'));
+
+    const schedules = allByTestId('event-schedule');
+    expect(schedules[0].textContent).toContain('Thu 15 Jan 2026');
+    expect(schedules[0].textContent).toContain('7:30 PM – 10:00 PM');
+    expect(schedules[1].textContent).toContain('Thu 15 Jan 2026');
+    expect(schedules[1].textContent).toContain('All day');
+  });
+
+  it('shows the voting cutoff absolute in a Europe/London viewer zone', () => {
+    configure(of([
+      event({
+        id: 2,
+        title: 'Voting event',
+        votingConfig: {
+          votingCutoff: '2026-12-20T18:00:00Z',
+          responseOptions: ['Yes', 'No'],
+          resolutionMode: 'AUTOMATIC',
+          membersCanAddDates: true,
+          consensusRule: 'MOST_VOTES',
+          earlyEndEnabled: true,
+          tieBreak: 'EARLIEST'
+        }
+      })
+    ]), undefined, viewer('Europe/London'));
+
+    expect(byTestId('event-voting-cutoff')?.textContent).toContain('Sun 20 Dec 2026, 6:00 PM');
+  });
+
+  it('shows the voting cutoff absolute in an America/New_York viewer zone', () => {
+    configure(of([
+      event({
+        id: 2,
+        title: 'Voting event',
+        votingConfig: {
+          votingCutoff: '2026-12-20T18:00:00Z',
+          responseOptions: ['Yes', 'No'],
+          resolutionMode: 'AUTOMATIC',
+          membersCanAddDates: true,
+          consensusRule: 'MOST_VOTES',
+          earlyEndEnabled: true,
+          tieBreak: 'EARLIEST'
+        }
+      })
+    ]), undefined, viewer('America/New_York'));
+
+    expect(byTestId('event-voting-cutoff')?.textContent).toContain('Sun 20 Dec 2026, 1:00 PM');
   });
 });

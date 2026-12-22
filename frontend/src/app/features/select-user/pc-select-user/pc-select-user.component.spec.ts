@@ -10,7 +10,7 @@ describe('PcSelectUserComponent', () => {
     id: 41,
     groupId: 7,
     displayName: 'Zoe',
-    avatar: 'default',
+    avatar: 'default', timeZone: 'UTC',
     createdAt: '2026-01-01T00:00:00'
   };
 
@@ -18,7 +18,7 @@ describe('PcSelectUserComponent', () => {
     id: 42,
     groupId: 7,
     displayName: 'Sam',
-    avatar: 'default',
+    avatar: 'default', timeZone: 'UTC',
     createdAt: '2026-01-01T00:00:00'
   };
 

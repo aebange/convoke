@@ -10,6 +10,7 @@ import {AvailabilityService} from '../../services/availability.service';
 import {GroupService} from '../../services/group.service';
 import {MemberSessionService} from '../../services/member-session.service';
 import {ActiveMember} from '../../models/groups/group.models';
+import {formatClockTime} from '../../utilities/event-time';
 import {
   AvailabilityEntry,
   AvailabilityStatus,
@@ -559,7 +560,7 @@ function inputValue(event: Event): string {
 }
 
 function shortTime(value: string): string {
-  return value.slice(0, 5);
+  return formatClockTime(value);
 }
 
 function localDateKey(date: Date): string {

@@ -337,7 +337,7 @@ class ExceptionHandlerProdModeLocalPostgresTest {
         request.put("name", name);
         request.put("password", password);
         request.put("adminPassphrase", adminPassphrase);
-        request.put("memberNames", List.of("Alice-" + suffix, "Bob-" + suffix));
+        request.put("members", List.of(Map.of("displayName", "Alice-" + suffix, "timeZone", "Europe/London"), Map.of("displayName", "Bob-" + suffix, "timeZone", "Europe/London")));
 
         MvcResult created = mockMvc.perform(post("/api/groups/create")
                         .contentType(MediaType.APPLICATION_JSON)

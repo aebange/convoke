@@ -1,5 +1,5 @@
 {
-  "_comment": "Test seed data for local/dev databases. Add scenarios here and re-run scripts/seed.mjs. The API mode hashes `password` and `adminPassphrase` at runtime; `passwordHash` and `adminPassphraseHash` are only used by --sql mode, so keep them in sync if you change a secret (or just use the default API mode). Member names must be unique ignoring case within a group. Event dates/cutoffs are relative to the run day, and each event runs its steps in order: create, addDate, votes, edit, confirm, rsvps, cancel. Event history is recorded by the backend in API mode and mirrored in SQL mode.",
+  "_comment": "Test seed data for local/dev databases. Add scenarios here and re-run scripts/seed.mjs. The API mode hashes `password` and `adminPassphrase` at runtime; `passwordHash` and `adminPassphraseHash` are only used by --sql mode, so keep them in sync if you change a secret (or just use the default API mode). Member display names must be unique ignoring case within a group, and each member has a required IANA timeZone. Event dates/cutoffs are relative to the run day, and each event runs its steps in order: create, addDate, votes, edit, confirm, rsvps, cancel. Event history is recorded by the backend in API mode and mirrored in SQL mode.",
   "groups": [
     {
       "name": "MIKES-FRIENDS",
@@ -7,7 +7,7 @@
       "passwordHash": "$2a$10$HnxaJhgmBn43Bu3DYyOOG.2hm1jJyFWLAY6.mXml440CFbeZ9Ri5O",
       "adminPassphrase": "mike-admin-1",
       "adminPassphraseHash": "$2b$10$pTA33ToWr2BrF.xVmr2vK.gkjxY7FPQfwCXMo4.B238NrgMuAbGQe",
-      "members": ["Mike", "Sarah", "Tom"],
+      "members": [{"displayName": "Mike", "timeZone": "Europe/London"}, {"displayName": "Sarah", "timeZone": "America/New_York"}, {"displayName": "Tom", "timeZone": "Asia/Tokyo"}],
       "events": [
         {
           "title": "Games night",
@@ -186,7 +186,7 @@
       "passwordHash": "$2a$10$XK6rXuBtIPuw8lVVpz7ik.jkpqhpLxfCaquiVZRlMBfX2VubmSCj2",
       "adminPassphrase": "second-admin-2",
       "adminPassphraseHash": "$2b$10$4xA8UXNG4Yjg2x0GW8eVp.DafWdoAYmbaYxjZaS7.o.lHV/dnJeHq",
-      "members": ["Alex", "Jordan"]
+      "members": [{"displayName": "Alex", "timeZone": "Europe/London"}, {"displayName": "Jordan", "timeZone": "America/Los_Angeles"}]
     }
   ]
 }

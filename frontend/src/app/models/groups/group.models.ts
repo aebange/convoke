@@ -1,12 +1,18 @@
+export interface CreateGroupMemberRequest {
+  displayName: string;
+  timeZone: string;
+}
+
 export interface CreateGroupRequest {
   name: string;
   password: string;
   adminPassphrase: string;
-  memberNames: string[];
+  members: CreateGroupMemberRequest[];
 }
 
 export interface CreateMemberRequest {
   displayName: string;
+  timeZone: string;
 }
 
 export interface AdminActionRequest {
@@ -28,6 +34,7 @@ export interface ChangeAdminPassphraseRequest extends AdminActionRequest {
 
 export interface AdminCreateMemberRequest extends AdminActionRequest {
   displayName: string;
+  timeZone: string;
 }
 
 export interface GroupMember {
@@ -35,6 +42,7 @@ export interface GroupMember {
   groupId: number;
   displayName: string;
   avatar: string;
+  timeZone: string;
   createdAt: string;
 }
 
@@ -42,6 +50,7 @@ export interface ActiveMember {
   id: number;
   groupId: number;
   displayName: string;
+  timeZone: string;
 }
 
 export interface GroupDetail {
