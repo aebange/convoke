@@ -1,5 +1,6 @@
 package com.convoke.controllers;
 
+import com.convoke.security.AdminThrottledException;
 import com.convoke.security.LoginThrottledException;
 import com.convoke.services.ExceptionService;
 import com.convoke.services.VoteResetRequiredException;
@@ -69,6 +70,13 @@ public class ExceptionController {
 
     @ExceptionHandler(LoginThrottledException.class)
     public ResponseEntity<String> handleLoginThrottled(LoginThrottledException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(ex.getRetryAfterSeconds()))
+                .body("Too many failed attempts. Try again later.");
+    }
+
+    @ExceptionHandler(AdminThrottledException.class)
+    public ResponseEntity<String> handleAdminThrottled(AdminThrottledException ex) {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header(HttpHeaders.RETRY_AFTER, Long.toString(ex.getRetryAfterSeconds()))
                 .body("Too many failed attempts. Try again later.");

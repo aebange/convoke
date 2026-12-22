@@ -4,6 +4,8 @@ import com.convoke.models.groups.*;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.CreateMemberDTO;
 import com.convoke.models.members.GetMemberDTO;
+import com.convoke.security.AdminThrottle;
+import com.convoke.security.AdminThrottledException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -41,6 +43,7 @@ public class GroupService {
     private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final BCryptPasswordEncoder passwordEncoder;
     private final GroupHistoryService groupHistoryService;
+    private final AdminThrottle adminThrottle;
 
     private record AdminGroupContext(int id,
                                      String name,
@@ -55,10 +58,12 @@ public class GroupService {
 
     public GroupService(NamedParameterJdbcTemplate namedParameterJdbcTemplate,
                         BCryptPasswordEncoder passwordEncoder,
-                        GroupHistoryService groupHistoryService) {
+                        GroupHistoryService groupHistoryService,
+                        AdminThrottle adminThrottle) {
         this.namedParameterJdbcTemplate = namedParameterJdbcTemplate;
         this.passwordEncoder = passwordEncoder;
         this.groupHistoryService = groupHistoryService;
+        this.adminThrottle = adminThrottle;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -294,11 +299,17 @@ public class GroupService {
     }
 
     private void assertAdminPassphrase(AdminActionDTO adminActionDTO, AdminGroupContext group) {
+        AdminThrottle.Decision decision = adminThrottle.acquire(group.id());
+        if (!decision.allowed()) {
+            throw new AdminThrottledException(decision.retryAfterSeconds());
+        }
+
         String rawPassphrase = adminActionDTO != null ? adminActionDTO.getAdminPassphrase() : null;
         if (rawPassphrase == null
                 || !passwordEncoder.matches(rawPassphrase, group.adminPassphraseHash())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Incorrect admin passphrase");
         }
+        adminThrottle.recordSuccess(group.id());
     }
 
     private int validateActingMember(int groupId, AdminActionDTO adminActionDTO) {

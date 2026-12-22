@@ -10,6 +10,9 @@ import com.convoke.models.groups.RenameGroupDTO;
 import com.convoke.models.history.GroupHistoryAction;
 import com.convoke.models.members.CreateMemberDTO;
 import com.convoke.models.members.GetMemberDTO;
+import com.convoke.security.AdminThrottle;
+import com.convoke.security.AdminThrottledException;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -47,6 +50,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -66,8 +70,17 @@ class GroupServiceTest {
     @Mock
     private GroupHistoryService groupHistoryService;
 
+    @Mock
+    private AdminThrottle adminThrottle;
+
     @InjectMocks
     private GroupService groupService;
+
+    @BeforeEach
+    void allowAdminAttempts() {
+        lenient().when(adminThrottle.acquire(anyInt()))
+                .thenReturn(AdminThrottle.Decision.permit());
+    }
 
     // ------------------------------------------------------------- secret rules
 
@@ -271,6 +284,8 @@ class GroupServiceTest {
 
         assertDoesNotThrow(() -> groupService.verifyAdmin("MyGroup", 9, adminAction(101, "admin456")));
 
+        verify(adminThrottle).acquire(9);
+        verify(adminThrottle).recordSuccess(9);
         verify(passwordEncoder).matches("admin456", "$2a$adminHash");
 
         ArgumentCaptor<SqlParameterSource> adminParams = ArgumentCaptor.forClass(SqlParameterSource.class);
@@ -294,6 +309,26 @@ class GroupServiceTest {
     }
 
     @Test
+    void verifyAdminConsultsThrottleBeforeBcrypt() {
+        SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
+        when(namedParameterJdbcTemplate.queryForRowSet(
+                contains("admin_passphrase_hash"), any(SqlParameterSource.class)))
+                .thenReturn(adminGroup);
+        when(adminThrottle.acquire(9)).thenReturn(AdminThrottle.Decision.block(60));
+
+        AdminThrottledException ex = assertThrows(AdminThrottledException.class,
+                () -> groupService.verifyAdmin("MyGroup", 9, adminAction(101, "admin456")));
+
+        assertEquals(60, ex.getRetryAfterSeconds());
+        assertEquals("Too many failed attempts. Try again later.", ex.getMessage());
+        verify(adminThrottle).acquire(9);
+        verifyNoInteractions(passwordEncoder);
+        verify(adminThrottle, never()).recordSuccess(anyInt());
+        verify(namedParameterJdbcTemplate, never()).queryForObject(
+                contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class));
+    }
+
+    @Test
     void verifyAdminRejectsWrongPassphraseBeforeActorLookup() {
         SqlRowSet adminGroup = adminGroupRow(9, "MyGroup", "$2a$adminHash");
         when(namedParameterJdbcTemplate.queryForRowSet(
@@ -305,6 +340,8 @@ class GroupServiceTest {
                 () -> groupService.verifyAdmin("MyGroup", 9, adminAction(101, "wrong456")));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(adminThrottle).acquire(9);
+        verify(adminThrottle, never()).recordSuccess(anyInt());
         verify(namedParameterJdbcTemplate, never()).queryForObject(
                 contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class));
     }
@@ -320,6 +357,8 @@ class GroupServiceTest {
                 () -> groupService.verifyAdmin("MyGroup", 9, adminAction(101, null)));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(adminThrottle).acquire(9);
+        verify(adminThrottle, never()).recordSuccess(anyInt());
         verifyNoInteractions(passwordEncoder);
     }
 
@@ -335,6 +374,8 @@ class GroupServiceTest {
                 () -> groupService.verifyAdmin("MyGroup", 9, adminAction(101, "   ")));
 
         assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verify(adminThrottle).acquire(9);
+        verify(adminThrottle, never()).recordSuccess(anyInt());
         verify(namedParameterJdbcTemplate, never()).queryForObject(
                 contains("FROM members"), any(SqlParameterSource.class), eq(Integer.class));
     }
