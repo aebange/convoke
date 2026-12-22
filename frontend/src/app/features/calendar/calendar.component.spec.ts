@@ -219,6 +219,16 @@ describe('CalendarComponent', () => {
     fixture.detectChanges();
   }
 
+  function clickCell(date: string): void {
+    cell(date).click();
+    fixture.detectChanges();
+  }
+
+  function detailGroup(status: string): HTMLElement | null {
+    return fixture.nativeElement.querySelector(
+      `[data-testid="calendar-detail-group"][data-status="${status}"]`) as HTMLElement | null;
+  }
+
   function lastSummaryRequest(): {
     groupName: string; from: string; to: string; viewerZone: string
   } {
@@ -505,5 +515,176 @@ describe('CalendarComponent', () => {
 
     expect(cell('2026-03-09').className).toContain('opacity-70');
     expect(cell('2026-03-11').className).not.toContain('opacity-70');
+  });
+
+  it('opens a detail panel with the day events and availability together (AC1)', () => {
+    const confirmed = makeEvent({
+      id: 50,
+      title: 'Team dinner',
+      status: 'CONFIRMED',
+      allDay: true,
+      dates: [{id: 1, date: '2026-03-12', addedByName: 'Alice', votes: []}],
+      confirmedDateId: 1
+    });
+    const proposed = makeEvent({
+      id: 51,
+      title: 'Maybe brunch',
+      status: 'PROPOSED',
+      allDay: true,
+      dates: [{id: 2, date: '2026-03-12', addedByName: 'Alice', votes: []}]
+    });
+    configure(of([confirmed, proposed]), (from, to) => of(buildSummary(from, to, [
+      {memberId: 1, displayName: 'Alice', days: {'2026-03-12': {status: 'FREE'}}, defaultStatus: 'NONE'},
+      {
+        memberId: 2,
+        displayName: 'Bob',
+        days: {
+          '2026-03-12': {
+            status: 'PARTIAL',
+            windows: [{startTime: '09:00:00', endTime: '12:00:00', status: 'BUSY'}]
+          }
+        },
+        defaultStatus: 'NONE'
+      }
+    ])));
+
+    clickCell('2026-03-12');
+
+    const detail = byTestId('calendar-detail');
+    expect(detail).not.toBeNull();
+    expect(detail?.textContent).toContain('Team dinner');
+    expect(detail?.textContent).toContain('Maybe brunch');
+    expect(detail?.textContent).toContain('Alice');
+    expect(detail?.textContent).toContain('Bob');
+    expect(byTestId('calendar-detail-tentative')?.textContent).toContain('Tentative');
+    expect(detailGroup('FREE')?.textContent).toContain('Alice');
+    expect(detailGroup('PARTIAL')?.textContent).toContain('Bob');
+  });
+
+  it('lists members under their status group with windows in 12-hour format', () => {
+    configure(of([]), (from, to) => of(buildSummary(from, to, [
+      {
+        memberId: 1,
+        displayName: 'Alice',
+        days: {
+          '2026-03-12': {
+            status: 'PARTIAL',
+            windows: [{startTime: '09:00:00', endTime: '12:00:00', status: 'BUSY'}]
+          }
+        },
+        defaultStatus: 'NONE'
+      },
+      {memberId: 2, displayName: 'Bob', days: {'2026-03-12': {status: 'FREE'}}, defaultStatus: 'NONE'},
+      {memberId: 3, displayName: 'Cara', days: {'2026-03-12': {status: 'BUSY'}}, defaultStatus: 'NONE'},
+      {memberId: 4, displayName: 'Dan', days: {'2026-03-12': {status: 'NONE'}}, defaultStatus: 'NONE'}
+    ])));
+
+    clickCell('2026-03-12');
+
+    expect(detailGroup('FREE')?.textContent).toContain('Bob');
+    expect(detailGroup('PARTIAL')?.textContent).toContain('Alice');
+    expect(detailGroup('PARTIAL')?.textContent).toContain('Partial');
+    expect(detailGroup('BUSY')?.textContent).toContain('Cara');
+    expect(detailGroup('NONE')?.textContent).toContain('Dan');
+    const windows = detailGroup('PARTIAL')?.querySelectorAll(
+      '[data-testid="calendar-detail-window"]');
+    expect(windows?.length).toBe(1);
+    expect(windows?.[0].textContent).toContain('Busy 9:00 AM–12:00 PM');
+  });
+
+  it('shows an empty message when the selected day has nothing', () => {
+    configure(of([]), (from, to) => of(buildSummary(from, to, [])));
+
+    clickCell('2026-03-12');
+
+    expect(byTestId('calendar-detail')).not.toBeNull();
+    expect(byTestId('calendar-detail-empty')?.textContent).toContain('Nothing scheduled');
+    expect(byTestId('calendar-detail-events')).toBeNull();
+    expect(byTestId('calendar-detail-availability')).toBeNull();
+  });
+
+  it('shows the no-events message when only availability exists', () => {
+    configure();
+
+    clickCell('2026-03-12');
+
+    expect(byTestId('calendar-detail-no-events')?.textContent).toContain('No events');
+    expect(byTestId('calendar-detail-availability')).not.toBeNull();
+  });
+
+  it('links each event in the detail panel to the event route', () => {
+    const confirmed = makeEvent({
+      id: 60,
+      title: 'Team dinner',
+      status: 'CONFIRMED',
+      allDay: true,
+      dates: [{id: 1, date: '2026-03-12', addedByName: 'Alice', votes: []}],
+      confirmedDateId: 1
+    });
+    configure(of([confirmed]));
+
+    clickCell('2026-03-12');
+
+    const link = byTestId('calendar-detail-event') as HTMLAnchorElement | null;
+    expect(link).not.toBeNull();
+    expect(link?.tagName).toBe('A');
+    expect(link?.getAttribute('href')).toBe('/page/7/events/60');
+    expect(link?.textContent).toContain('Team dinner');
+    expect(link?.textContent).toContain('All day');
+  });
+
+  it('toggles the detail panel, opens on keyboard activation, and closes on Escape or the close button', () => {
+    configure();
+
+    cell('2026-03-12').dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 0}));
+    fixture.detectChanges();
+    expect(byTestId('calendar-detail')).not.toBeNull();
+    expect(cell('2026-03-12').getAttribute('aria-pressed')).toBe('true');
+
+    clickCell('2026-03-12');
+    expect(byTestId('calendar-detail')).toBeNull();
+    expect(cell('2026-03-12').getAttribute('aria-pressed')).toBe('false');
+
+    clickCell('2026-03-12');
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+    fixture.detectChanges();
+    expect(byTestId('calendar-detail')).toBeNull();
+
+    clickCell('2026-03-12');
+    const closeButton = byTestId('calendar-detail-close') as HTMLButtonElement | null;
+    expect(closeButton?.tagName).toBe('BUTTON');
+    closeButton?.click();
+    fixture.detectChanges();
+    expect(byTestId('calendar-detail')).toBeNull();
+  });
+
+  it('clears a selection when the month changes and the day is no longer visible', () => {
+    configure();
+
+    clickCell('2026-03-12');
+    expect(byTestId('calendar-detail')).not.toBeNull();
+
+    clickTestId('calendar-next');
+    expect(byTestId('calendar-month')?.textContent?.trim()).toBe('April 2026');
+    expect(byTestId('calendar-detail')).toBeNull();
+
+    clickTestId('calendar-previous');
+    expect(byTestId('calendar-month')?.textContent?.trim()).toBe('March 2026');
+    expect(byTestId('calendar-detail')).toBeNull();
+  });
+
+  it('keeps a selection when the day remains visible in the new month grid', () => {
+    configure();
+
+    clickCell('2026-04-02');
+    expect(cell('2026-04-02').getAttribute('aria-pressed')).toBe('true');
+    expect(byTestId('calendar-detail')).not.toBeNull();
+
+    clickTestId('calendar-next');
+
+    expect(byTestId('calendar-month')?.textContent?.trim()).toBe('April 2026');
+    expect(byTestId('calendar-detail')).not.toBeNull();
+    expect(byTestId('calendar-detail-title')?.textContent).toContain('2 Apr 2026');
+    expect(cell('2026-04-02').getAttribute('aria-pressed')).toBe('true');
   });
 });

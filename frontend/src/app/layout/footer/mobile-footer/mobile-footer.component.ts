@@ -18,6 +18,7 @@ export interface NavItem {
 export class MobileFooterComponent {
   public navItems: NavItem[] = [
     {label: 'Events', icon: 'fa-calendar', route: 'events'},
+    {label: 'Calendar', icon: 'fa-calendar-days', route: 'calendar'},
     {label: 'Members', icon: 'fa-user-group', route: 'members'},
     {label: 'Votes', icon: 'fa-check-to-slot', route: 'votes'},
     {label: 'History', icon: 'fa-clock-rotate-left', route: 'history'},

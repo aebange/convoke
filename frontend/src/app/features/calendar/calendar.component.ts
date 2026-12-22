@@ -1,4 +1,4 @@
-import {Component} from '@angular/core';
+import {Component, HostListener} from '@angular/core';
 import {BehaviorSubject, combineLatest, forkJoin, Observable, of} from 'rxjs';
 import {catchError, map, shareReplay, startWith, switchMap} from 'rxjs/operators';
 import {EventsService} from '../../services/events.service';
@@ -6,7 +6,11 @@ import {AvailabilityService} from '../../services/availability.service';
 import {AuthService} from '../../services/auth.service';
 import {MemberSessionService} from '../../services/member-session.service';
 import {EventSummary} from '../../models/events/event.models';
-import {AvailabilitySummary} from '../../models/availability/availability.models';
+import {
+  AvailabilityDayStatus,
+  AvailabilitySummary,
+  SummaryWindow
+} from '../../models/availability/availability.models';
 import {
   availabilityByDay,
   availabilityForDay,
@@ -14,10 +18,12 @@ import {
   CalendarDay,
   CalendarEventEntry,
   DayAvailability,
+  DayAvailabilityMember,
   eventsByDay,
   gridRange
 } from '../../utilities/calendar';
 import {todayDateValue} from '../../utilities/event-dates';
+import {formatClockTime} from '../../utilities/event-time';
 import {browserTimeZone} from '../../utilities/timezones';
 
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -25,6 +31,13 @@ const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const FULL_MONTH_LABELS = ['January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'];
+
+const AVAILABILITY_GROUPS: Array<{status: AvailabilityDayStatus, label: string}> = [
+  {status: 'FREE', label: 'Free'},
+  {status: 'PARTIAL', label: 'Partial'},
+  {status: 'BUSY', label: 'Busy'},
+  {status: 'NONE', label: 'No data'}
+];
 
 export interface CalendarVisibleMonth {
   year: number;
@@ -38,11 +51,24 @@ export interface CalendarCellView extends CalendarDay {
 
 export interface CalendarState {
   visibleMonth: CalendarVisibleMonth;
+  groupId: number | null;
   grid: CalendarCellView[];
   loading: boolean;
   failed: boolean;
   viewerZone: string;
   isEmpty: boolean;
+}
+
+export interface CalendarDetail {
+  date: string;
+  events: CalendarEventEntry[];
+  availability: DayAvailability;
+}
+
+export interface CalendarAvailabilityGroup {
+  status: AvailabilityDayStatus;
+  label: string;
+  members: DayAvailabilityMember[];
 }
 
 @Component({
@@ -53,11 +79,13 @@ export interface CalendarState {
 export class CalendarComponent {
 
   public readonly state$: Observable<CalendarState>;
+  public readonly detail$: Observable<CalendarDetail | null>;
   public readonly weekdayLabels = WEEKDAY_LABELS;
 
   private readonly visibleMonth$ = new BehaviorSubject<CalendarVisibleMonth>(
     visibleMonthFor(new Date()));
   private readonly reloadRequests$ = new BehaviorSubject<void>(undefined);
+  private readonly selectedDate$ = new BehaviorSubject<string | null>(null);
 
   public constructor(
     private eventsService: EventsService,
@@ -65,7 +93,7 @@ export class CalendarComponent {
     private authService: AuthService,
     private memberSessionService: MemberSessionService
   ) {
-    this.state$ = combineLatest([
+    const stateSource$ = combineLatest([
       this.visibleMonth$,
       this.reloadRequests$,
       this.memberSessionService.activeMember$
@@ -78,22 +106,43 @@ export class CalendarComponent {
         this.requestCalendar(visibleMonth, viewerZone)),
       shareReplay({bufferSize: 1, refCount: true})
     );
+    this.state$ = stateSource$;
+    this.detail$ = combineLatest([stateSource$, this.selectedDate$]).pipe(
+      map(([state, date]) => this.findDetail(state, date))
+    );
   }
 
   public previous(): void {
-    this.visibleMonth$.next(shiftVisibleMonth(this.visibleMonth$.value, -1));
+    this.setVisibleMonth(shiftVisibleMonth(this.visibleMonth$.value, -1));
   }
 
   public next(): void {
-    this.visibleMonth$.next(shiftVisibleMonth(this.visibleMonth$.value, 1));
+    this.setVisibleMonth(shiftVisibleMonth(this.visibleMonth$.value, 1));
   }
 
   public today(): void {
-    this.visibleMonth$.next(visibleMonthFor(new Date()));
+    this.setVisibleMonth(visibleMonthFor(new Date()));
   }
 
   public retry(): void {
     this.reloadRequests$.next();
+  }
+
+  public selectDay(date: string): void {
+    if (this.selectedDate$.value === date) {
+      this.selectedDate$.next(null);
+      return;
+    }
+    this.selectedDate$.next(date);
+  }
+
+  @HostListener('document:keydown.escape')
+  public closeDetail(): void {
+    this.selectedDate$.next(null);
+  }
+
+  public isSelected(date: string): boolean {
+    return this.selectedDate$.value === date;
   }
 
   public monthLabel(month: CalendarVisibleMonth): string {
@@ -106,6 +155,17 @@ export class CalendarComponent {
       return date;
     }
     return `${MONTH_LABELS[parts[1] - 1]} ${parts[2]}`;
+  }
+
+  public detailDateLabel(date: string): string {
+    const parts = date.split('-').map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) {
+      return date;
+    }
+    const weekday = WEEKDAY_LABELS[
+      new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])).getUTCDay()
+    ];
+    return `${weekday} ${parts[2]} ${MONTH_LABELS[parts[1] - 1]} ${parts[0]}`;
   }
 
   public visibleEvents(cell: CalendarCellView): CalendarEventEntry[] {
@@ -138,6 +198,23 @@ export class CalendarComponent {
     return 'bg-amber-50 text-amber-800';
   }
 
+  public availabilityGroups(detail: CalendarDetail): CalendarAvailabilityGroup[] {
+    return AVAILABILITY_GROUPS
+      .map(group => ({
+        status: group.status,
+        label: group.label,
+        members: detail.availability.members.filter(member => member.status === group.status)
+      }))
+      .filter(group => group.members.length > 0);
+  }
+
+  public windowLabel(window: SummaryWindow): string {
+    const label = window.status === 'BUSY' ? 'Busy' : 'Free';
+    const start = window.startTime ? formatClockTime(window.startTime) : '—';
+    const end = window.endTime ? formatClockTime(window.endTime) : '—';
+    return `${label} ${start}–${end}`;
+  }
+
   public cellAriaLabel(cell: CalendarCellView): string {
     const eventCount = cell.events.length;
     const eventPart = eventCount === 0
@@ -157,6 +234,44 @@ export class CalendarComponent {
     return event.id;
   }
 
+  public trackByGroupStatus(_index: number, group: CalendarAvailabilityGroup): string {
+    return group.status;
+  }
+
+  public trackByMember(index: number, member: DayAvailabilityMember): string {
+    return `${index}-${member.displayName}`;
+  }
+
+  public trackByWindow(index: number, window: SummaryWindow): string {
+    return `${index}-${window.startTime}-${window.endTime}-${window.status}`;
+  }
+
+  private setVisibleMonth(month: CalendarVisibleMonth): void {
+    const selected = this.selectedDate$.value;
+    if (selected !== null) {
+      const range = gridRange(buildMonthGrid(month.year, month.month, todayDateValue()));
+      if (selected < range.from || selected > range.to) {
+        this.selectedDate$.next(null);
+      }
+    }
+    this.visibleMonth$.next(month);
+  }
+
+  private findDetail(state: CalendarState, date: string | null): CalendarDetail | null {
+    if (date === null || state.loading || state.failed) {
+      return null;
+    }
+    const cell = state.grid.find(candidate => candidate.date === date);
+    if (!cell) {
+      return null;
+    }
+    return {
+      date: cell.date,
+      events: cell.events,
+      availability: cell.availability
+    };
+  }
+
   private requestCalendar(
     visibleMonth: CalendarVisibleMonth,
     viewerZone: string
@@ -167,7 +282,8 @@ export class CalendarComponent {
     const rawGrid = buildMonthGrid(visibleMonth.year, visibleMonth.month, todayDateValue());
 
     if (!groupName || groupId === null) {
-      return of(this.buildState(visibleMonth, rawGrid, [], null, viewerZone, false, true));
+      return of(this.buildState(
+        visibleMonth, rawGrid, [], null, viewerZone, groupId, false, true));
     }
 
     const range = gridRange(rawGrid);
@@ -177,10 +293,11 @@ export class CalendarComponent {
         groupName, range.from, range.to, viewerZone)
     }).pipe(
       map(({events, summary}) =>
-        this.buildState(visibleMonth, rawGrid, events, summary, viewerZone, false, false)),
-      startWith(this.buildState(visibleMonth, rawGrid, [], null, viewerZone, true, false)),
+        this.buildState(visibleMonth, rawGrid, events, summary, viewerZone, groupId, false, false)),
+      startWith(this.buildState(
+        visibleMonth, rawGrid, [], null, viewerZone, groupId, true, false)),
       catchError(() =>
-        of(this.buildState(visibleMonth, rawGrid, [], null, viewerZone, false, true)))
+        of(this.buildState(visibleMonth, rawGrid, [], null, viewerZone, groupId, false, true)))
     );
   }
 
@@ -190,6 +307,7 @@ export class CalendarComponent {
     events: EventSummary[],
     summary: AvailabilitySummary | null,
     viewerZone: string,
+    groupId: number | null,
     loading: boolean,
     failed: boolean
   ): CalendarState {
@@ -202,6 +320,7 @@ export class CalendarComponent {
     }));
     return {
       visibleMonth,
+      groupId,
       grid,
       loading,
       failed,

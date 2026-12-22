@@ -12,3 +12,7 @@
   outline: 2px solid #0b3d2e;
   outline-offset: 2px;
 }
+
+.calendar-cell-selected {
+  box-shadow: inset 0 0 0 2px #0b3d2e;
+}

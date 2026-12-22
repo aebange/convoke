@@ -1,6 +1,6 @@
-<div data-testid="calendar-page" class="calendar-page flex flex-col w-full h-full p-5 gap-5 relative overflow-y-auto">
+<div data-testid="calendar-page" class="calendar-page relative flex flex-col w-full h-full p-3 sm:p-5 gap-4 sm:gap-5 overflow-y-auto">
   <div class="flex flex-col gap-1">
-    <span class="text-3xl font-semibold text-primary tracking-tight">Calendar</span>
+    <span class="text-2xl sm:text-3xl font-semibold text-primary tracking-tight">Calendar</span>
     <span class="text-primary text-sm tracking-wider">Events and everyone's availability in one place.</span>
   </div>
 
@@ -52,48 +52,127 @@
         <span class="text-sm">Events and member availability will show up here as they are added.</span>
       </div>
 
-      <div class="flex flex-col gap-1">
-        <div class="grid grid-cols-7 gap-1 text-center text-xs font-semibold uppercase tracking-wide text-gray-500">
-          <span *ngFor="let weekday of weekdayLabels">{{ weekday }}</span>
-        </div>
-        <div data-testid="calendar-grid" class="grid grid-cols-7 gap-1">
-          <button *ngFor="let cell of state.grid; trackBy: trackByDate"
-                  type="button"
-                  [attr.data-testid]="'calendar-day-' + cell.date"
-                  [attr.data-date]="cell.date"
-                  [attr.aria-label]="cellAriaLabel(cell)"
-                  [ngClass]="{
-                    'bg-primary-50 ring-1 ring-primary-200': cell.isToday,
-                    'bg-white': cell.inMonth && !cell.isToday,
-                    'bg-gray-50 text-gray-400': !cell.inMonth,
-                    'opacity-70': cell.isPast && !cell.isToday
-                  }"
-                  class="calendar-cell flex min-h-[5.5rem] min-w-0 flex-col items-stretch gap-1 overflow-hidden rounded-lg border border-border-primary p-1 text-left align-top">
-            <span class="text-xs font-semibold" [ngClass]="{'text-primary': cell.isToday}">{{ cell.day }}</span>
-            <span *ngIf="cell.isToday" class="sr-only">Today</span>
-            <ng-container *ngFor="let event of visibleEvents(cell); trackBy: trackByEventId">
-              <span data-testid="calendar-event-chip"
-                    [attr.data-event-id]="event.id"
-                    [attr.data-tentative]="event.tentative"
-                    [attr.title]="event.title + (event.timeLabel ? ' · ' + event.timeLabel : '')"
-                    [ngClass]="event.tentative
-                      ? 'border border-dashed border-primary-300 bg-white text-primary'
-                      : 'border border-primary-100 bg-primary-50 text-primary'"
-                    class="flex min-w-0 flex-col rounded px-1 py-0.5 text-xxs leading-tight">
-                <span class="truncate font-semibold">{{ event.title }}</span>
-                <span *ngIf="event.timeLabel" class="truncate opacity-75">{{ event.timeLabel }}</span>
+      <div class="flex flex-col gap-5 md:flex-row md:items-start">
+        <div class="flex flex-1 min-w-0 flex-col gap-1">
+          <div class="grid grid-cols-7 gap-0.5 sm:gap-1 text-center text-xxs sm:text-xs font-semibold uppercase tracking-wide text-gray-500">
+            <span *ngFor="let weekday of weekdayLabels">{{ weekday }}</span>
+          </div>
+          <div data-testid="calendar-grid" class="grid grid-cols-7 gap-0.5 sm:gap-1">
+            <button *ngFor="let cell of state.grid; trackBy: trackByDate"
+                    type="button"
+                    [attr.data-testid]="'calendar-day-' + cell.date"
+                    [attr.data-date]="cell.date"
+                    [attr.aria-label]="cellAriaLabel(cell)"
+                    [attr.aria-pressed]="isSelected(cell.date)"
+                    [class.calendar-cell-selected]="isSelected(cell.date)"
+                    (click)="selectDay(cell.date)"
+                    [ngClass]="{
+                      'bg-primary-50 ring-1 ring-primary-200': cell.isToday,
+                      'bg-white': cell.inMonth && !cell.isToday,
+                      'bg-gray-50 text-gray-400': !cell.inMonth,
+                      'opacity-70': cell.isPast && !cell.isToday
+                    }"
+                    class="calendar-cell flex min-h-[4.5rem] sm:min-h-[5.5rem] min-w-0 flex-col items-stretch gap-0.5 sm:gap-1 overflow-hidden rounded-lg border border-border-primary p-0.5 sm:p-1 text-left align-top">
+              <span class="text-xs font-semibold" [ngClass]="{'text-primary': cell.isToday}">{{ cell.day }}</span>
+              <span *ngIf="cell.isToday" class="sr-only">Today</span>
+              <ng-container *ngFor="let event of visibleEvents(cell); trackBy: trackByEventId">
+                <span data-testid="calendar-event-chip"
+                      [attr.data-event-id]="event.id"
+                      [attr.data-tentative]="event.tentative"
+                      [attr.title]="event.title + (event.timeLabel ? ' · ' + event.timeLabel : '')"
+                      [ngClass]="event.tentative
+                        ? 'border border-dashed border-primary-300 bg-white text-primary'
+                        : 'border border-primary-100 bg-primary-50 text-primary'"
+                      class="flex min-w-0 flex-col rounded px-1 py-0.5 text-xxs leading-tight">
+                  <span class="truncate font-semibold">{{ event.title }}</span>
+                  <span *ngIf="event.timeLabel" class="hidden truncate opacity-75 sm:block">{{ event.timeLabel }}</span>
+                </span>
+              </ng-container>
+              <span *ngIf="moreCount(cell) > 0" data-testid="calendar-more"
+                    class="text-xxs font-semibold text-gray-500">+{{ moreCount(cell) }} more</span>
+              <span *ngIf="cell.availability.total > 0"
+                    data-testid="calendar-availability"
+                    class="mt-auto w-full truncate rounded px-1 py-0.5 text-center text-xxs font-semibold"
+                    [ngClass]="availabilityClass(cell.availability)">
+                {{ availabilityLabel(cell.availability) }}
               </span>
-            </ng-container>
-            <span *ngIf="moreCount(cell) > 0" data-testid="calendar-more"
-                  class="text-xxs font-semibold text-gray-500">+{{ moreCount(cell) }} more</span>
-            <span *ngIf="cell.availability.total > 0"
-                  data-testid="calendar-availability"
-                  class="mt-auto w-full truncate rounded px-1 py-0.5 text-center text-xxs font-semibold"
-                  [ngClass]="availabilityClass(cell.availability)">
-              {{ availabilityLabel(cell.availability) }}
-            </span>
-          </button>
+            </button>
+          </div>
         </div>
+
+        <section *ngIf="detail$ | async as detail" data-testid="calendar-detail"
+                 class="fixed inset-x-0 bottom-0 z-30 flex max-h-[70dvh] flex-col gap-3 overflow-y-auto rounded-t-2xl border border-border-primary bg-white p-4 text-primary shadow-lg md:static md:z-auto md:max-h-none md:w-80 md:shrink-0 md:rounded-lg md:shadow-none">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex flex-col gap-0.5">
+              <span class="text-xs font-semibold uppercase tracking-wide text-gray-500">Day details</span>
+              <h2 data-testid="calendar-detail-title" class="text-lg font-semibold">{{ detailDateLabel(detail.date) }}</h2>
+            </div>
+            <button type="button" data-testid="calendar-detail-close" aria-label="Close day details"
+                    class="rounded-lg border border-border-primary px-2 py-1"
+                    (click)="closeDetail()">
+              <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
+          </div>
+
+          <div *ngIf="detail.events.length === 0 && detail.availability.total === 0"
+               data-testid="calendar-detail-empty"
+               class="rounded-lg border border-dashed border-border-primary bg-background-card p-3 text-sm text-gray-600">
+            Nothing scheduled or shared for this day.
+          </div>
+
+          <ng-container *ngIf="detail.events.length > 0 || detail.availability.total > 0">
+            <div data-testid="calendar-detail-events" class="flex flex-col gap-2">
+              <h3 class="text-sm font-semibold text-gray-600">Events</h3>
+              <p *ngIf="detail.events.length === 0" data-testid="calendar-detail-no-events"
+                 class="text-sm text-gray-500">
+                No events on this day.
+              </p>
+              <ul *ngIf="detail.events.length > 0" class="flex flex-col gap-2">
+                <li *ngFor="let event of detail.events; trackBy: trackByEventId">
+                  <a [routerLink]="['/page', state.groupId, 'events', event.id]"
+                     data-testid="calendar-detail-event"
+                     class="flex flex-col gap-0.5 rounded-lg border border-border-primary bg-white p-2 text-primary hover:bg-primary-50">
+                    <span class="flex items-center gap-2">
+                      <span class="min-w-0 flex-1 truncate font-semibold">{{ event.title }}</span>
+                      <span *ngIf="event.tentative" data-testid="calendar-detail-tentative"
+                            class="shrink-0 rounded-full border border-dashed border-primary-300 px-2 py-0.5 text-xxs font-semibold uppercase tracking-wide text-primary">
+                        Tentative
+                      </span>
+                    </span>
+                    <span *ngIf="event.timeLabel" data-testid="calendar-detail-event-time"
+                          class="text-xs text-gray-500">{{ event.timeLabel }}</span>
+                  </a>
+                </li>
+              </ul>
+            </div>
+
+            <div data-testid="calendar-detail-availability" class="flex flex-col gap-2">
+              <h3 class="text-sm font-semibold text-gray-600">Availability</h3>
+              <p *ngIf="detail.availability.total === 0" data-testid="calendar-detail-no-availability"
+                 class="text-sm text-gray-500">
+                No member availability for this day.
+              </p>
+              <div *ngFor="let group of availabilityGroups(detail); trackBy: trackByGroupStatus"
+                   data-testid="calendar-detail-group"
+                   [attr.data-status]="group.status"
+                   class="flex flex-col gap-1">
+                <span class="text-xs font-semibold uppercase tracking-wide text-gray-500">{{ group.label }} ({{ group.members.length }})</span>
+                <ul class="flex flex-col gap-1">
+                  <li *ngFor="let member of group.members; trackBy: trackByMember"
+                      data-testid="calendar-detail-member"
+                      class="flex flex-col gap-0.5 rounded-lg border border-border-primary p-2 text-sm">
+                    <span data-testid="calendar-detail-member-name" class="font-semibold">{{ member.displayName }}</span>
+                    <ul *ngIf="member.windows.length > 0" class="flex flex-col gap-0.5">
+                      <li *ngFor="let window of member.windows; trackBy: trackByWindow"
+                          data-testid="calendar-detail-window"
+                          class="text-xs text-gray-600">{{ windowLabel(window) }}</li>
+                    </ul>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </ng-container>
+        </section>
       </div>
     </ng-container>
   </ng-container>
