@@ -2,6 +2,10 @@ export type EventStatus = 'PROPOSED' | 'CONFIRMED' | 'CANCELLED';
 
 export type ResolutionMode = 'AUTOMATIC' | 'MANUAL';
 
+export type ConsensusRule = 'MOST_VOTES' | 'ALL_YES';
+
+export type TieBreak = 'EARLIEST' | 'LATEST';
+
 export type ResolutionMethod = 'SINGLE_DATE' | 'CONSENSUS' | 'CUTOFF' | 'NO_VOTES' | 'NO_CONSENSUS' | 'MANUAL';
 
 export type RsvpStatus = 'GOING' | 'MAYBE' | 'NOT_GOING';
@@ -12,6 +16,9 @@ export interface VotingConfig {
   responseOptionIds?: number[];
   resolutionMode: ResolutionMode;
   membersCanAddDates: boolean;
+  consensusRule: ConsensusRule;
+  earlyEndEnabled: boolean;
+  tieBreak: TieBreak;
 }
 
 export interface EventDateVote {
@@ -52,6 +59,7 @@ export interface EventSummary {
   confirmedDateId: number | null;
   confirmedAt: string | null;
   resolutionMethod: ResolutionMethod | null;
+  leadingDateId: number | null;
   cancelledAt: string | null;
   cancelledBy: string | null;
   archived: boolean;

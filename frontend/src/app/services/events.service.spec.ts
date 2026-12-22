@@ -54,6 +54,7 @@ describe('EventsService', () => {
     confirmedDateId: null,
     confirmedAt: null,
     resolutionMethod: null,
+    leadingDateId: null,
     cancelledAt: null,
     cancelledBy: null,
     archived: false,
@@ -148,7 +149,10 @@ describe('EventsService', () => {
         votingCutoff: '2026-12-20T18:00:00Z',
         responseOptions: ['Yes', 'Maybe', 'No'],
         resolutionMode: 'MANUAL',
-        membersCanAddDates: false
+        membersCanAddDates: false,
+        consensusRule: 'ALL_YES',
+        earlyEndEnabled: false,
+        tieBreak: 'LATEST'
       }
     }).subscribe();
 
@@ -161,7 +165,10 @@ describe('EventsService', () => {
         votingCutoff: '2026-12-20T18:00:00Z',
         responseOptions: ['Yes', 'Maybe', 'No'],
         resolutionMode: 'MANUAL',
-        membersCanAddDates: false
+        membersCanAddDates: false,
+        consensusRule: 'ALL_YES',
+        earlyEndEnabled: false,
+        tieBreak: 'LATEST'
       }
     });
     request.flush(event);
@@ -263,7 +270,10 @@ describe('EventsService', () => {
         votingCutoff: '2027-12-20T18:00:00Z',
         responseOptions: ['In', 'Out'],
         resolutionMode: 'MANUAL',
-        membersCanAddDates: false
+        membersCanAddDates: false,
+        consensusRule: 'ALL_YES',
+        earlyEndEnabled: false,
+        tieBreak: 'LATEST'
       },
       acknowledgeVoteReset: true
     };

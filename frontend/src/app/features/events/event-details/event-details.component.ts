@@ -156,6 +156,13 @@ export class EventDetailsComponent {
     }
   }
 
+  public isLeadingDate(event: EventSummary, date: EventDate): boolean {
+    return event.status === 'PROPOSED'
+      && event.votingConfig !== null
+      && event.votingConfig.resolutionMode === 'MANUAL'
+      && event.leadingDateId === date.id;
+  }
+
   public statusClass(status: EventStatus): string {
     if (status === 'CANCELLED') {
       return 'rounded-full bg-gray-100 px-3 py-1 text-xxs font-bold uppercase tracking-wider text-gray-600';

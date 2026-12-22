@@ -38,6 +38,7 @@ describe('EventCreateComponent', () => {
     confirmedDateId: null,
     confirmedAt: null,
     resolutionMethod: null,
+    leadingDateId: null,
     cancelledAt: null,
     cancelledBy: null,
     archived: false,
@@ -173,6 +174,9 @@ describe('EventCreateComponent', () => {
       {testId: 'event-create-voting-cutoff-info', fieldName: 'Voting cutoff date'},
       {testId: 'event-create-voting-options-info', fieldName: 'Response options'},
       {testId: 'event-create-voting-resolution-info', fieldName: 'Resolution'},
+      {testId: 'event-create-voting-resolution-consensus-info', fieldName: 'Consensus rule'},
+      {testId: 'event-create-voting-resolution-early-end-info', fieldName: 'Early end'},
+      {testId: 'event-create-voting-resolution-tie-break-info', fieldName: 'Tie-break'},
       {testId: 'event-create-voting-members-can-add-info', fieldName: 'Members can add dates'}
     ];
 
@@ -572,7 +576,62 @@ describe('EventCreateComponent', () => {
     expect(byTestId('event-create-voting-enabled')).toBeNull();
   });
 
-  it('shows voting settings with defaults when two or more dates are selected', () => {
+  it('shows default resolution settings selected in the advanced section', () => {
+    configure();
+    pickDates(dateInDays(5), dateInDays(6));
+    click('event-create-voting-advanced-rules-toggle');
+
+    const advanced = byTestId('event-create-voting-advanced-rules');
+    expect(advanced?.textContent).toContain('Advanced resolution rules');
+    expect((byTestId('event-create-voting-resolution-consensus-most-votes') as HTMLInputElement).checked)
+      .toBeTrue();
+    expect((byTestId('event-create-voting-resolution-consensus-all-yes') as HTMLInputElement).checked)
+      .toBeFalse();
+    expect((byTestId('event-create-voting-resolution-early-end') as HTMLInputElement).checked)
+      .toBeTrue();
+    expect((byTestId('event-create-voting-resolution-tie-break-earliest') as HTMLInputElement).checked)
+      .toBeTrue();
+    expect((byTestId('event-create-voting-resolution-tie-break-latest') as HTMLInputElement).checked)
+      .toBeFalse();
+  });
+
+  it('submits chosen consensus rule, early end and tie-break', () => {
+    configure();
+    eventsService.create.and.returnValue(of(event({id: 42})));
+    const cutoffInput = futureCutoffDate();
+
+    typeInto('event-create-title', 'Games night');
+    pickDates(dateInDays(5), dateInDays(6));
+    typeInto('event-create-voting-cutoff', cutoffInput);
+    click('event-create-voting-advanced-rules-toggle');
+    click('event-create-voting-resolution-consensus-all-yes');
+    setChecked('event-create-voting-resolution-early-end', false);
+    click('event-create-voting-resolution-tie-break-latest');
+    submit();
+
+    const request = eventsService.create.calls.mostRecent().args[1] as CreateEventRequest;
+    expect(request.votingConfig?.consensusRule).toBe('ALL_YES');
+    expect(request.votingConfig?.earlyEndEnabled).toBeFalse();
+    expect(request.votingConfig?.tieBreak).toBe('LATEST');
+  });
+
+  it('disables the early-end toggle with a hint in manual mode', () => {
+    configure();
+    pickDates(dateInDays(5), dateInDays(6));
+    click('event-create-voting-resolution-manual');
+
+    expect((byTestId('event-create-voting-resolution-early-end') as HTMLInputElement).disabled)
+      .toBeTrue();
+    expect(byTestId('event-create-voting-resolution-early-end-hint')?.textContent)
+      .toContain('Early end only applies to automatic resolution.');
+
+    click('event-create-voting-resolution-automatic');
+    expect((byTestId('event-create-voting-resolution-early-end') as HTMLInputElement).disabled)
+      .toBeFalse();
+    expect(byTestId('event-create-voting-resolution-early-end-hint')).toBeNull();
+  });
+
+  it('shows the voting settings with defaults when two or more dates are selected', () => {
     configure();
     const first = dateInDays(6);
     const second = dateInDays(5);
@@ -706,7 +765,10 @@ describe('EventCreateComponent', () => {
         votingCutoff: endOfDayIso(cutoffInput),
         responseOptions: ['Yes', 'No'],
         resolutionMode: 'AUTOMATIC',
-        membersCanAddDates: true
+        membersCanAddDates: true,
+        consensusRule: 'MOST_VOTES',
+        earlyEndEnabled: true,
+        tieBreak: 'EARLIEST'
       }
     });
   });
