@@ -1,7 +1,7 @@
 import {Component} from '@angular/core';
 import {AbstractControl, FormArray, FormBuilder, FormControl, FormGroup, ValidationErrors, ValidatorFn, Validators} from '@angular/forms';
 import {Router} from '@angular/router';
-import {Observable, of} from 'rxjs';
+import {combineLatest, Observable, of} from 'rxjs';
 import {catchError, debounceTime, distinctUntilChanged, map, startWith, switchMap} from 'rxjs/operators';
 import {AuthService} from '../../../services/auth.service';
 import {AvailabilityService} from '../../../services/availability.service';
@@ -163,7 +163,8 @@ export class EventCreateComponent {
     const claims = this.authService.claims();
     this.groupId = claims && typeof claims.groupId === 'number' ? claims.groupId : null;
     this.memberZone$ = this.memberSessionService.activeMember$.pipe(
-      map(member => member?.timeZone ?? browserTimeZone())
+      map(member => member?.timeZone ?? browserTimeZone()),
+      distinctUntilChanged()
     );
 
     this.form = this.formBuilder.group({
@@ -193,12 +194,15 @@ export class EventCreateComponent {
     this.votingConfigGroup.disable();
     this.resolutionModeControl.valueChanges.subscribe(() => this.syncEarlyEndDisabled());
 
-    this.availabilityState$ = this.datesArray.valueChanges.pipe(
+    const candidateDates$ = this.datesArray.valueChanges.pipe(
       startWith(this.datesArray.value),
       map(() => this.availabilityDates()),
       distinctUntilChanged((previous, current) => previous.join('|') === current.join('|')),
-      debounceTime(AVAILABILITY_DEBOUNCE_MS),
-      switchMap((dates: string[]) => this.requestAvailability(dates))
+      debounceTime(AVAILABILITY_DEBOUNCE_MS)
+    );
+    this.availabilityState$ = combineLatest([candidateDates$, this.memberZone$]).pipe(
+      switchMap(([dates, viewerZone]: [string[], string]) =>
+        this.requestAvailability(dates, viewerZone))
     );
   }
 
@@ -595,7 +599,7 @@ export class EventCreateComponent {
     ));
   }
 
-  private requestAvailability(dates: string[]): Observable<CreateAvailabilityState> {
+  private requestAvailability(dates: string[], viewerZone: string): Observable<CreateAvailabilityState> {
     if (dates.length === 0) {
       return of({dates: [], summary: null, loading: false, failed: false});
     }
@@ -609,7 +613,7 @@ export class EventCreateComponent {
     const from = sorted[0];
     const to = sorted[sorted.length - 1];
 
-    return this.availabilityService.summary(groupName, from, to).pipe(
+    return this.availabilityService.summary(groupName, from, to, viewerZone).pipe(
       map((summary: AvailabilitySummary) => ({dates, summary, loading: false, failed: false})),
       startWith({dates, summary: null, loading: true, failed: false}),
       catchError(() => of({dates, summary: null, loading: false, failed: true}))

@@ -12,6 +12,9 @@ export interface AvailabilityEntry {
   dayOfWeek: number | null;
   startTime: string | null;
   endTime: string | null;
+  endDate: string | null;
+  endDayOfWeek: number | null;
+  timeZone: string | null;
 }
 
 export interface SaveAvailability {

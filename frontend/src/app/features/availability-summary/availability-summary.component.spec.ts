@@ -1,9 +1,11 @@
 import {ComponentFixture, TestBed} from '@angular/core/testing';
 import {CommonModule} from '@angular/common';
-import {of, Subject, throwError} from 'rxjs';
+import {BehaviorSubject, of, Subject, throwError} from 'rxjs';
 import {AvailabilitySummaryComponent} from './availability-summary.component';
 import {AvailabilityService} from '../../services/availability.service';
 import {AuthService} from '../../services/auth.service';
+import {MemberSessionService} from '../../services/member-session.service';
+import {ActiveMember} from '../../models/groups/group.models';
 import {
   AvailabilityDayStatus,
   AvailabilitySummary,
@@ -23,6 +25,19 @@ describe('AvailabilitySummaryComponent', () => {
 
   let fixture: ComponentFixture<AvailabilitySummaryComponent>;
   let availabilityService: jasmine.SpyObj<AvailabilityService>;
+  let activeMemberSubject: BehaviorSubject<ActiveMember | null>;
+
+  const TEST_MEMBER: ActiveMember = {
+    id: 1, groupId: 7, displayName: 'Alice', timeZone: 'UTC'
+  };
+
+  function sessionStub(zone: string): MemberSessionService {
+    const member = {...TEST_MEMBER, timeZone: zone};
+    return {
+      activeMember$: of(member),
+      currentMember: () => member
+    } as unknown as MemberSessionService;
+  }
 
   beforeEach(() => {
     jasmine.clock().install();
@@ -33,11 +48,20 @@ describe('AvailabilitySummaryComponent', () => {
     jasmine.clock().uninstall();
   });
 
-  function configure(claims: {groupName?: string} | null = {groupName: 'MyGroup'}): void {
+  function configure(
+    claims: {groupName?: string} | null = {groupName: 'MyGroup'},
+    memberZone = 'UTC',
+    summaryFor?: (from: Date | string, to: Date | string, viewerZone: string) => AvailabilitySummary
+  ): void {
+    activeMemberSubject = new BehaviorSubject<ActiveMember | null>({
+      ...TEST_MEMBER, timeZone: memberZone
+    });
     availabilityService = jasmine.createSpyObj<AvailabilityService>('AvailabilityService', ['summary']);
     availabilityService.summary.and.callFake(
-      (_groupName: string, from: Date | string, to: Date | string) =>
-        of(buildSummary(from as Date, to as Date)));
+      (_groupName: string, from: Date | string, to: Date | string, viewerZone?: string) =>
+        of(summaryFor
+          ? summaryFor(from, to, viewerZone ?? memberZone)
+          : buildSummary(from as Date, to as Date)));
 
     TestBed.configureTestingModule({
       declarations: [AvailabilitySummaryComponent],
@@ -47,6 +71,13 @@ describe('AvailabilitySummaryComponent', () => {
         {
           provide: AuthService,
           useValue: {claims: () => claims} as unknown as AuthService
+        },
+        {
+          provide: MemberSessionService,
+          useValue: {
+            activeMember$: activeMemberSubject.asObservable(),
+            currentMember: () => activeMemberSubject.value
+          } as unknown as MemberSessionService
         }
       ]
     });
@@ -191,7 +222,8 @@ describe('AvailabilitySummaryComponent', () => {
       imports: [CommonModule],
       providers: [
         {provide: AvailabilityService, useValue: availabilityService},
-        {provide: AuthService, useValue: {claims: () => ({groupName: 'MyGroup'})} as unknown as AuthService}
+        {provide: AuthService, useValue: {claims: () => ({groupName: 'MyGroup'})} as unknown as AuthService},
+        {provide: MemberSessionService, useValue: sessionStub('UTC')}
       ]
     });
     fixture = TestBed.createComponent(AvailabilitySummaryComponent);
@@ -217,7 +249,8 @@ describe('AvailabilitySummaryComponent', () => {
       imports: [CommonModule],
       providers: [
         {provide: AvailabilityService, useValue: availabilityService},
-        {provide: AuthService, useValue: {claims: () => ({groupName: 'MyGroup'})} as unknown as AuthService}
+        {provide: AuthService, useValue: {claims: () => ({groupName: 'MyGroup'})} as unknown as AuthService},
+        {provide: MemberSessionService, useValue: sessionStub('UTC')}
       ]
     });
     fixture = TestBed.createComponent(AvailabilitySummaryComponent);
@@ -250,7 +283,8 @@ describe('AvailabilitySummaryComponent', () => {
       imports: [CommonModule],
       providers: [
         {provide: AvailabilityService, useValue: availabilityService},
-        {provide: AuthService, useValue: {claims: () => ({groupName: 'MyGroup'})} as unknown as AuthService}
+        {provide: AuthService, useValue: {claims: () => ({groupName: 'MyGroup'})} as unknown as AuthService},
+        {provide: MemberSessionService, useValue: sessionStub('UTC')}
       ]
     });
     fixture = TestBed.createComponent(AvailabilitySummaryComponent);
@@ -353,6 +387,74 @@ describe('AvailabilitySummaryComponent', () => {
     expect(cell(1, '2026-03-12').getAttribute('title'))
       .toBe('Alice, Thu 12 Mar: Partly · Busy 9:00 AM–12:00 PM');
   });
+
+  it('requests the summary with the viewer zone and shows the zone note', () => {
+    configure({groupName: 'MyGroup'}, 'Asia/Tokyo');
+
+    expect(availabilityService.summary).toHaveBeenCalledWith(
+      'MyGroup', jasmine.any(Date), jasmine.any(Date), 'Asia/Tokyo');
+    expect(byTestId('summary-zone-note')?.textContent).toContain('Times shown in Asia/Tokyo');
+  });
+
+  it('renders a converted window returned by the service', () => {
+    configure({groupName: 'MyGroup'}, 'Asia/Tokyo', summaryWithWindow('14:00:00', '17:00:00'));
+
+    expect(cell(1, '2026-03-12').getAttribute('title')).toContain('Busy 2:00 PM–5:00 PM');
+
+    tap(1, '2026-03-12');
+
+    expect(byTestId('summary-detail-window')?.textContent).toContain('Busy 2:00 PM–5:00 PM');
+  });
+
+  it('renders a window ending at midnight as midnight', () => {
+    configure({groupName: 'MyGroup'}, 'UTC', summaryWithWindow('23:00:00', '23:59:59'));
+
+    expect(cell(1, '2026-03-12').getAttribute('title')).toContain('midnight');
+
+    tap(1, '2026-03-12');
+
+    expect(byTestId('summary-detail-window')?.textContent).toContain('Busy 11:00 PM–midnight');
+  });
+
+  it('keeps the cell and open detail panel consistent when the viewer zone changes', () => {
+    configure({groupName: 'MyGroup'}, 'UTC', (from, to, zone) => {
+      const summary = buildSummary(from as Date, to as Date);
+      const day = summary.members[0].days.find(candidate => candidate.date === '2026-03-12');
+      if (day && zone === 'Asia/Tokyo') {
+        day.status = 'BUSY';
+        day.windows = [{startTime: '14:00:00', endTime: '17:00:00', status: 'BUSY'}];
+      }
+      return summary;
+    });
+
+    tap(1, '2026-03-12');
+    expect(cell(1, '2026-03-12').getAttribute('aria-label')).toContain('partly');
+    expect(byTestId('summary-detail-window')?.textContent).toContain('Busy 9:00 AM–12:00 PM');
+
+    activeMemberSubject.next({...TEST_MEMBER, timeZone: 'Asia/Tokyo'});
+    fixture.detectChanges();
+
+    expect(availabilityService.summary.calls.mostRecent().args[3]).toBe('Asia/Tokyo');
+    expect(cell(1, '2026-03-12').getAttribute('aria-label')).toContain('busy');
+    expect(byTestId('summary-detail-status')?.textContent).toContain('Busy');
+    expect(byTestId('summary-detail-window')?.textContent).toContain('Busy 2:00 PM–5:00 PM');
+  });
+
+  function summaryWithWindow(
+    startTime: string,
+    endTime: string,
+    status: 'BUSY' | 'FREE' = 'BUSY'
+  ): (from: Date | string, to: Date | string, viewerZone: string) => AvailabilitySummary {
+    return (from, to) => {
+      const summary = buildSummary(from as Date, to as Date);
+      const day = summary.members[0].days.find(candidate => candidate.date === '2026-03-12');
+      if (day) {
+        day.status = 'PARTIAL';
+        day.windows = [{startTime, endTime, status}];
+      }
+      return summary;
+    };
+  }
 
   function buildSummary(from: Date, to: Date): AvailabilitySummary {
     return {

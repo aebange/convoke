@@ -131,6 +131,8 @@ describe('formatClockTime', () => {
     expect(formatClockTime('00:00')).toBe('12:00 AM');
     expect(formatClockTime('12:00')).toBe('12:00 PM');
     expect(formatClockTime('09:05')).toBe('9:05 AM');
+    expect(formatClockTime('23:59:59')).toBe('midnight');
+    expect(formatClockTime('23:59:00')).toBe('11:59 PM');
   });
 
   it('leaves blank or unrecognized values readable', () => {

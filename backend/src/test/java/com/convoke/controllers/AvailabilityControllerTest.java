@@ -37,6 +37,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -95,7 +96,7 @@ class AvailabilityControllerTest {
     @Test
     void getNeedsNoActingMemberHeader() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        when(availabilityService.list(eq(7), any(LocalDate.class), any(LocalDate.class)))
+        when(availabilityService.list(eq(7), any(LocalDate.class), any(LocalDate.class), isNull()))
                 .thenReturn(List.of());
 
         mockMvc.perform(get("/api/groups/MyGroup/availability")
@@ -107,7 +108,7 @@ class AvailabilityControllerTest {
 
         ArgumentCaptor<LocalDate> fromCaptor = ArgumentCaptor.forClass(LocalDate.class);
         ArgumentCaptor<LocalDate> toCaptor = ArgumentCaptor.forClass(LocalDate.class);
-        verify(availabilityService).list(eq(7), fromCaptor.capture(), toCaptor.capture());
+        verify(availabilityService).list(eq(7), fromCaptor.capture(), toCaptor.capture(), isNull());
         assertThat(fromCaptor.getValue()).isEqualTo(LocalDate.now());
         assertThat(toCaptor.getValue()).isEqualTo(fromCaptor.getValue().plusDays(90));
     }
@@ -251,7 +252,7 @@ class AvailabilityControllerTest {
         member.setDays(List.of(day));
 
         summary.setMembers(List.of(member));
-        when(availabilityService.summary("MyGroup", 7, from, to)).thenReturn(summary);
+        when(availabilityService.summary("MyGroup", 7, from, to, null)).thenReturn(summary);
 
         mockMvc.perform(get("/api/groups/MyGroup/availability/summary")
                         .param("from", from.toString())
@@ -266,13 +267,13 @@ class AvailabilityControllerTest {
                 .andExpect(jsonPath("$.members[0].days[0].windows[0].endTime").value("12:00:00"))
                 .andExpect(jsonPath("$.members[0].days[0].windows[0].status").value("BUSY"));
 
-        verify(availabilityService).summary("MyGroup", 7, from, to);
+        verify(availabilityService).summary("MyGroup", 7, from, to, null);
     }
 
     @Test
     void summaryAppliesDefaultRangeWhenDatesAreOmitted() throws Exception {
         String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
-        when(availabilityService.summary(eq("MyGroup"), eq(7), any(LocalDate.class), any(LocalDate.class)))
+        when(availabilityService.summary(eq("MyGroup"), eq(7), any(LocalDate.class), any(LocalDate.class), isNull()))
                 .thenReturn(new GetAvailabilitySummaryDTO());
 
         mockMvc.perform(get("/api/groups/MyGroup/availability/summary")
@@ -281,7 +282,7 @@ class AvailabilityControllerTest {
 
         ArgumentCaptor<LocalDate> fromCaptor = ArgumentCaptor.forClass(LocalDate.class);
         ArgumentCaptor<LocalDate> toCaptor = ArgumentCaptor.forClass(LocalDate.class);
-        verify(availabilityService).summary(eq("MyGroup"), eq(7), fromCaptor.capture(), toCaptor.capture());
+        verify(availabilityService).summary(eq("MyGroup"), eq(7), fromCaptor.capture(), toCaptor.capture(), isNull());
         assertThat(fromCaptor.getValue()).isEqualTo(LocalDate.now());
         assertThat(toCaptor.getValue()).isEqualTo(fromCaptor.getValue().plusDays(90));
     }
@@ -308,6 +309,65 @@ class AvailabilityControllerTest {
                         .param("to", "2027-01-10")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(availabilityService);
+    }
+
+    @Test
+    void listPassesValidatedViewerTimeZoneToService() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        when(availabilityService.list(eq(7), any(LocalDate.class), any(LocalDate.class), eq("Asia/Tokyo")))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get("/api/groups/MyGroup/availability")
+                        .param("viewerTimeZone", "Asia/Tokyo")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+
+        verify(availabilityService).list(eq(7), any(LocalDate.class), any(LocalDate.class), eq("Asia/Tokyo"));
+    }
+
+    @Test
+    void listRejectsInvalidViewerTimeZoneWithBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(get("/api/groups/MyGroup/availability")
+                        .param("viewerTimeZone", "Not/AZone")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Invalid timezone"));
+
+        verifyNoInteractions(availabilityService);
+    }
+
+    @Test
+    void summaryPassesValidatedViewerTimeZoneToService() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+        LocalDate from = LocalDate.of(2026, 3, 2);
+        LocalDate to = LocalDate.of(2026, 3, 8);
+        when(availabilityService.summary("MyGroup", 7, from, to, "Europe/London"))
+                .thenReturn(new GetAvailabilitySummaryDTO());
+
+        mockMvc.perform(get("/api/groups/MyGroup/availability/summary")
+                        .param("from", from.toString())
+                        .param("to", to.toString())
+                        .param("viewerTimeZone", "Europe/London")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+
+        verify(availabilityService).summary("MyGroup", 7, from, to, "Europe/London");
+    }
+
+    @Test
+    void summaryRejectsInvalidViewerTimeZoneWithBadRequest() throws Exception {
+        String token = jwtService.issue(7, "MyGroup", SESSION_VERSION);
+
+        mockMvc.perform(get("/api/groups/MyGroup/availability/summary")
+                        .param("viewerTimeZone", "Not/AZone")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string("Invalid timezone"));
 
         verifyNoInteractions(availabilityService);
     }

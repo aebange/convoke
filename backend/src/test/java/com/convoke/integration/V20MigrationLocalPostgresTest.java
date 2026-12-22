@@ -58,6 +58,7 @@ class V20MigrationLocalPostgresTest {
             Flyway flyway = Flyway.configure()
                     .dataSource(url, user, password)
                     .schemas(schema)
+                    .target("20")
                     .load();
             flyway.migrate();
 

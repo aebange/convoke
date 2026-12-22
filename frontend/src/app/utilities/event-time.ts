@@ -238,14 +238,18 @@ export function formatClockTime(value: string | null | undefined): string {
     return '';
   }
   const trimmed = value.trim();
-  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(trimmed);
+  const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
   if (!match) {
     return trimmed;
   }
   const hour = Number(match[1]);
   const minute = Number(match[2]);
-  if (hour > 23 || minute > 59) {
+  const second = match[3] !== undefined ? Number(match[3]) : 0;
+  if (hour > 23 || minute > 59 || second > 59) {
     return trimmed;
+  }
+  if (hour === 23 && minute === 59 && second === 59) {
+    return 'midnight';
   }
   return formatClockHourMinute(hour, minute);
 }

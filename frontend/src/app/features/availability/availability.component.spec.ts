@@ -20,6 +20,7 @@ describe('AvailabilityComponent', () => {
   let availabilityService: jasmine.SpyObj<AvailabilityService>;
   let groupService: jasmine.SpyObj<GroupService>;
   let dialog: jasmine.SpyObj<MatDialog>;
+  let activeMemberSubject: BehaviorSubject<ActiveMember | null>;
 
   const member = (id: number, displayName: string): GroupMember => ({
     id,
@@ -29,11 +30,11 @@ describe('AvailabilityComponent', () => {
     createdAt: '2026-01-01T00:00:00'
   });
 
-  const activeMember = (id: number, displayName: string): ActiveMember => ({
+  const activeMember = (id: number, displayName: string, timeZone = 'UTC'): ActiveMember => ({
     id,
     groupId: 1,
     displayName,
-    timeZone: 'UTC'
+    timeZone
   });
 
   const entry = (overrides: Partial<AvailabilityEntry> = {}): AvailabilityEntry => ({
@@ -46,6 +47,9 @@ describe('AvailabilityComponent', () => {
     dayOfWeek: null,
     startTime: null,
     endTime: null,
+    endDate: null,
+    endDayOfWeek: null,
+    timeZone: null,
     ...overrides
   });
 
@@ -81,10 +85,10 @@ describe('AvailabilityComponent', () => {
       members
     } as GroupDetail));
 
-    const activeMember$ = new BehaviorSubject<ActiveMember | null>(config.active);
+    activeMemberSubject = new BehaviorSubject<ActiveMember | null>(config.active);
     const memberSession = {
-      activeMember$: activeMember$.asObservable(),
-      currentMember: () => activeMember$.value
+      activeMember$: activeMemberSubject.asObservable(),
+      currentMember: () => activeMemberSubject.value
     } as unknown as MemberSessionService;
 
     dialog = jasmine.createSpyObj<MatDialog>('MatDialog', ['open']);
@@ -553,5 +557,169 @@ describe('AvailabilityComponent', () => {
     });
 
     expect(byTestId('availability-error')).not.toBeNull();
+  });
+
+  it('shows the viewer zone and keeps it when another member is selected', () => {
+    configure({
+      members: [member(1, 'Alice'), member(2, 'Bob')],
+      active: activeMember(1, 'Alice', 'Asia/Tokyo'),
+      entries: of([])
+    });
+
+    expect(byTestId('availability-zone-note')?.textContent).toContain('Times shown in Asia/Tokyo');
+    expect(availabilityService.list).toHaveBeenCalledWith(
+      'MyGroup', jasmine.any(Date), jasmine.any(Date), 'Asia/Tokyo');
+
+    selectMember(2);
+
+    expect(byTestId('availability-zone-note')?.textContent).toContain('Times shown in Asia/Tokyo');
+    expect(availabilityService.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders a block returned in the viewer zone as 12-hour start and end times', () => {
+    configure({
+      members: [member(1, 'Alice')],
+      active: activeMember(1, 'Alice', 'Europe/London'),
+      entries: of([
+        entry({
+          id: 2, memberId: 1, displayName: 'Alice', kind: 'BLOCK', date: '2026-12-25',
+          startTime: '14:00:00', endTime: '15:30:00', timeZone: 'Europe/London'
+        })
+      ])
+    });
+
+    const block = byTestId('availability-block-entry')?.textContent ?? '';
+    expect(block).toContain('2:00 PM');
+    expect(block).toContain('3:30 PM');
+  });
+
+  it('renders both dates for a block crossing midnight in the viewer zone', () => {
+    configure({
+      members: [member(1, 'Alice')],
+      active: activeMember(1, 'Alice', 'Asia/Tokyo'),
+      entries: of([
+        entry({
+          id: 2, memberId: 1, displayName: 'Alice', kind: 'BLOCK', date: '2026-12-28',
+          startTime: '23:00:00', endTime: '01:00:00', endDate: '2026-12-29', timeZone: 'Asia/Tokyo'
+        })
+      ])
+    });
+
+    const block = byTestId('availability-block-entry')?.textContent ?? '';
+    expect(block).toContain('Mon 11:00 PM – Tue 1:00 AM');
+    expect(block).toContain('2026-12-28');
+    expect(block).toContain('2026-12-29');
+  });
+
+  it('renders a weekly entry with its shifted weekday and times', () => {
+    configure({
+      members: [member(1, 'Alice')],
+      active: activeMember(1, 'Alice', 'Asia/Tokyo'),
+      entries: of([
+        entry({
+          id: 3, memberId: 1, displayName: 'Alice', kind: 'WEEKLY', date: null,
+          dayOfWeek: 2, startTime: '08:00:00', endTime: '09:00:00', timeZone: 'Asia/Tokyo'
+        })
+      ])
+    });
+
+    const weekly = byTestId('availability-weekly-entry')?.textContent ?? '';
+    expect(weekly).toContain('Tuesday');
+    expect(weekly).toContain('8:00 AM');
+    expect(weekly).toContain('9:00 AM');
+  });
+
+  it('renders the end weekday for a weekly entry spanning midnight', () => {
+    configure({
+      members: [member(1, 'Alice')],
+      active: activeMember(1, 'Alice', 'Asia/Tokyo'),
+      entries: of([
+        entry({
+          id: 3, memberId: 1, displayName: 'Alice', kind: 'WEEKLY', date: null,
+          dayOfWeek: 2, startTime: '23:00:00', endTime: '01:00:00',
+          endDayOfWeek: 3, timeZone: 'Asia/Tokyo'
+        })
+      ])
+    });
+
+    const weekly = byTestId('availability-weekly-entry')?.textContent ?? '';
+    expect(weekly).toContain('Tuesday');
+    expect(weekly).toContain('Wednesday');
+    expect(weekly).toContain('11:00 PM');
+    expect(weekly).toContain('1:00 AM');
+  });
+
+  it('re-requests and re-renders when the active member zone changes', () => {
+    configure({
+      members: [member(1, 'Alice')],
+      active: activeMember(1, 'Alice', 'UTC'),
+      entries: [
+        of([entry({
+          id: 2, memberId: 1, displayName: 'Alice', kind: 'BLOCK', date: '2026-12-25',
+          startTime: '09:00:00', endTime: '10:00:00', timeZone: 'UTC'
+        })]),
+        of([entry({
+          id: 2, memberId: 1, displayName: 'Alice', kind: 'BLOCK', date: '2026-12-25',
+          startTime: '15:00:00', endTime: '16:00:00', timeZone: 'Asia/Tokyo'
+        })])
+      ]
+    });
+
+    expect(byTestId('availability-block-entry')?.textContent).toContain('9:00 AM');
+    expect(availabilityService.list.calls.mostRecent().args[3]).toBe('UTC');
+
+    activeMemberSubject.next(activeMember(1, 'Alice', 'Asia/Tokyo'));
+    fixture.detectChanges();
+
+    expect(availabilityService.list).toHaveBeenCalledTimes(2);
+    expect(availabilityService.list.calls.mostRecent().args[3]).toBe('Asia/Tokyo');
+    expect(byTestId('availability-block-entry')?.textContent).toContain('3:00 PM');
+    expect(byTestId('availability-zone-note')?.textContent).toContain('Times shown in Asia/Tokyo');
+  });
+
+  it('keeps a DAY entry on the same date for any viewer zone', () => {
+    configure({
+      members: [member(1, 'Alice')],
+      active: activeMember(1, 'Alice', 'Asia/Tokyo'),
+      entries: [
+        of([entry({id: 1, memberId: 1, displayName: 'Alice', kind: 'DAY', date: '2026-12-24'})]),
+        of([entry({id: 1, memberId: 1, displayName: 'Alice', kind: 'DAY', date: '2026-12-24'})])
+      ]
+    });
+
+    expect(byTestId('availability-day-entry')?.textContent).toContain('2026-12-24');
+
+    activeMemberSubject.next(activeMember(1, 'Alice', 'America/New_York'));
+    fixture.detectChanges();
+
+    expect(byTestId('availability-day-entry')?.textContent).toContain('2026-12-24');
+    expect(availabilityService.list.calls.mostRecent().args[3]).toBe('America/New_York');
+  });
+
+  it('posts typed block times unchanged and confirms the acting member when editing another member', () => {
+    configure({
+      members: [member(1, 'Alice'), member(2, 'Bob')],
+      active: activeMember(1, 'Alice', 'Asia/Tokyo'),
+      entries: of([]),
+      confirm: true
+    });
+
+    selectMember(2);
+    setInput('block-date', '2026-12-24');
+    setInput('block-start', '09:00');
+    setInput('block-end', '10:30');
+    (byTestId('block-add') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(dialog.open).toHaveBeenCalledTimes(1);
+    const options = dialog.open.calls.mostRecent().args[1] as MatDialogConfig<ConfirmAvailabilityDialogData>;
+    expect(options.data).toEqual({actingName: 'Alice', targetName: 'Bob'});
+    expect(availabilityService.create).toHaveBeenCalledWith('MyGroup', 2, {
+      kind: 'BLOCK',
+      status: 'FREE',
+      date: '2026-12-24',
+      startTime: '09:00',
+      endTime: '10:30'
+    });
   });
 });

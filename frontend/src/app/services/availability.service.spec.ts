@@ -82,6 +82,32 @@ describe('AvailabilityService', () => {
     request.flush({from: '2026-03-10', to: '2026-03-23', members: []});
   });
 
+  it('sends the viewer timezone when listing availability', () => {
+    service.list('My Group', new Date(2026, 2, 10), new Date(2026, 2, 23), 'Asia/Tokyo').subscribe();
+
+    const request = httpMock.expectOne(candidate =>
+      candidate.url === `${groupBase('My Group')}/availability`
+      && candidate.params.get('from') === '2026-03-10'
+      && candidate.params.get('to') === '2026-03-23'
+      && candidate.params.get('viewerTimeZone') === 'Asia/Tokyo');
+
+    expect(request.request.method).toBe('GET');
+    request.flush([]);
+  });
+
+  it('sends the viewer timezone when requesting the summary', () => {
+    service.summary('My Group', new Date(2026, 2, 10), new Date(2026, 2, 23), 'Europe/London').subscribe();
+
+    const request = httpMock.expectOne(candidate =>
+      candidate.url === `${groupBase('My Group')}/availability/summary`
+      && candidate.params.get('from') === '2026-03-10'
+      && candidate.params.get('to') === '2026-03-23'
+      && candidate.params.get('viewerTimeZone') === 'Europe/London');
+
+    expect(request.request.method).toBe('GET');
+    request.flush({from: '2026-03-10', to: '2026-03-23', members: []});
+  });
+
   it('does not send date parameters when no range is given', () => {
     service.list('MyGroup').subscribe();
 

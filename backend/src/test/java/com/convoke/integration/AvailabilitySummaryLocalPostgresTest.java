@@ -175,6 +175,133 @@ class AvailabilitySummaryLocalPostgresTest {
         assertThat(body).doesNotContain(tokenA);
     }
 
+
+    @Test
+    void summaryConvertsForEachViewerZoneAndKeepsAuthorsOwnTimes() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+        LocalDate monday = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate sunday = monday.plusDays(6);
+
+        setMemberTimeZone(alice.id(), "America/Phoenix");
+        setMemberTimeZone(bob.id(), "Asia/Tokyo");
+
+        createEntry(group, alice, alice,
+                "{\"kind\":\"BLOCK\",\"status\":\"BUSY\",\"date\":\"" + monday
+                        + "\",\"startTime\":\"07:00\",\"endTime\":\"08:30\"}");
+        createEntry(group, alice, alice,
+                "{\"kind\":\"WEEKLY\",\"status\":\"BUSY\",\"dayOfWeek\":4,"
+                        + "\"startTime\":\"16:00\",\"endTime\":\"17:00\"}");
+
+        mockMvc.perform(get("/api/groups/{name}/availability/summary", group.groupName())
+                        .param("from", monday.toString())
+                        .param("to", sunday.toString())
+                        .param("viewerTimeZone", "Asia/Tokyo")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.members[0].displayName").value(alice.name()))
+                .andExpect(jsonPath("$.members[0].days[0].status").value("PARTIAL"))
+                .andExpect(jsonPath("$.members[0].days[0].windows", hasSize(1)))
+                .andExpect(jsonPath("$.members[0].days[0].windows[0].startTime").value("23:00:00"))
+                .andExpect(jsonPath("$.members[0].days[0].windows[0].endTime").value("23:59:59"))
+                .andExpect(jsonPath("$.members[0].days[1].status").value("PARTIAL"))
+                .andExpect(jsonPath("$.members[0].days[1].windows", hasSize(1)))
+                .andExpect(jsonPath("$.members[0].days[1].windows[0].startTime").value("00:00:00"))
+                .andExpect(jsonPath("$.members[0].days[1].windows[0].endTime").value("00:30:00"))
+                .andExpect(jsonPath("$.members[0].days[2].status").value("NONE"))
+                .andExpect(jsonPath("$.members[0].days[3].status").value("NONE"))
+                .andExpect(jsonPath("$.members[0].days[4].status").value("PARTIAL"))
+                .andExpect(jsonPath("$.members[0].days[4].windows", hasSize(1)))
+                .andExpect(jsonPath("$.members[0].days[4].windows[0].startTime").value("08:00:00"))
+                .andExpect(jsonPath("$.members[0].days[4].windows[0].endTime").value("09:00:00"))
+                .andExpect(jsonPath("$.members[0].days[5].status").value("NONE"))
+                .andExpect(jsonPath("$.members[0].days[6].status").value("NONE"))
+                .andExpect(jsonPath("$.members[1].days[0].status").value("NONE"));
+
+        mockMvc.perform(get("/api/groups/{name}/availability/summary", group.groupName())
+                        .param("from", monday.toString())
+                        .param("to", sunday.toString())
+                        .param("viewerTimeZone", "America/Phoenix")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.members[0].days[0].status").value("PARTIAL"))
+                .andExpect(jsonPath("$.members[0].days[0].windows[0].startTime").value("07:00:00"))
+                .andExpect(jsonPath("$.members[0].days[0].windows[0].endTime").value("08:30:00"))
+                .andExpect(jsonPath("$.members[0].days[1].status").value("NONE"))
+                .andExpect(jsonPath("$.members[0].days[3].status").value("PARTIAL"))
+                .andExpect(jsonPath("$.members[0].days[3].windows[0].startTime").value("16:00:00"))
+                .andExpect(jsonPath("$.members[0].days[3].windows[0].endTime").value("17:00:00"))
+                .andExpect(jsonPath("$.members[0].days[4].status").value("NONE"));
+    }
+
+    @Test
+    void summaryFiltersAfterConversionAtRangeEdges() throws Exception {
+        GroupFixture group = createGroup("Alice", "Bob");
+        Member alice = group.members().get(0);
+        Member bob = group.members().get(1);
+        String token = tokenFor(group.groupId(), group.groupName());
+        LocalDate monday = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate sunday = monday.plusDays(6);
+        LocalDate previousSunday = monday.minusDays(1);
+        LocalDate nextMonday = monday.plusDays(7);
+
+        setMemberTimeZone(alice.id(), "America/Phoenix");
+        setMemberTimeZone(bob.id(), "Asia/Tokyo");
+
+        createEntry(group, alice, alice,
+                "{\"kind\":\"BLOCK\",\"status\":\"BUSY\",\"date\":\"" + previousSunday
+                        + "\",\"startTime\":\"09:00\",\"endTime\":\"10:00\"}");
+        createEntry(group, bob, bob,
+                "{\"kind\":\"BLOCK\",\"status\":\"BUSY\",\"date\":\"" + nextMonday
+                        + "\",\"startTime\":\"01:00\",\"endTime\":\"02:00\"}");
+
+        mockMvc.perform(get("/api/groups/{name}/availability/summary", group.groupName())
+                        .param("from", monday.toString())
+                        .param("to", sunday.toString())
+                        .param("viewerTimeZone", "Asia/Tokyo")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.members[0].days[0].status").value("PARTIAL"))
+                .andExpect(jsonPath("$.members[0].days[0].windows[0].startTime").value("01:00:00"))
+                .andExpect(jsonPath("$.members[0].days[0].windows[0].endTime").value("02:00:00"))
+                .andExpect(jsonPath("$.members[1].days[0].status").value("NONE"));
+
+        mockMvc.perform(get("/api/groups/{name}/availability/summary", group.groupName())
+                        .param("from", monday.toString())
+                        .param("to", sunday.toString())
+                        .param("viewerTimeZone", "America/Phoenix")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.members[0].days[0].status").value("NONE"))
+                .andExpect(jsonPath("$.members[1].days[6].status").value("PARTIAL"))
+                .andExpect(jsonPath("$.members[1].days[6].windows[0].startTime").value("09:00:00"))
+                .andExpect(jsonPath("$.members[1].days[6].windows[0].endTime").value("10:00:00"));
+    }
+
+    @Test
+    void summaryRejectsInvalidViewerTimeZone() throws Exception {
+        GroupFixture group = createGroup("Alice");
+        String token = tokenFor(group.groupId(), group.groupName());
+        LocalDate from = LocalDate.now().plusDays(1);
+
+        mockMvc.perform(get("/api/groups/{name}/availability/summary", group.groupName())
+                        .param("from", from.toString())
+                        .param("to", from.plusDays(1).toString())
+                        .param("viewerTimeZone", "Not/AZone")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+    }
+
+    private void setMemberTimeZone(int memberId, String timeZone) {
+        namedParameterJdbcTemplate.update(
+                "UPDATE members SET time_zone = :timeZone WHERE id = :memberId",
+                new MapSqlParameterSource()
+                        .addValue("timeZone", timeZone)
+                        .addValue("memberId", memberId));
+    }
+
     private void createEntry(GroupFixture group, Member target, Member actor, String body) throws Exception {
         mockMvc.perform(post("/api/groups/{name}/members/{memberId}/availability",
                         group.groupName(), target.id())

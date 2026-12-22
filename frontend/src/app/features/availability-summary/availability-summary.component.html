@@ -38,6 +38,11 @@
                 class="rounded-lg border border-border-primary px-3 py-1 text-sm font-semibold"
                 (click)="today(state)">Today</button>
       </div>
+
+      <span *ngIf="!state.loading && !state.failed && state.summary"
+            data-testid="summary-zone-note" class="text-sm text-gray-500">
+        Times shown in {{ state.viewerZone }}.
+      </span>
     </section>
 
     <div *ngIf="state.loading" data-testid="summary-loading"

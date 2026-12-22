@@ -2,7 +2,7 @@ import {Component} from '@angular/core';
 import {HttpErrorResponse} from '@angular/common/http';
 import {ActivatedRoute, ParamMap} from '@angular/router';
 import {Observable, combineLatest, of, Subject, merge} from 'rxjs';
-import {catchError, map, shareReplay, startWith, switchMap, take} from 'rxjs/operators';
+import {catchError, distinctUntilChanged, map, shareReplay, startWith, switchMap, take} from 'rxjs/operators';
 import {AuthService} from '../../../services/auth.service';
 import {AvailabilityService} from '../../../services/availability.service';
 import {EventsService} from '../../../services/events.service';
@@ -90,23 +90,30 @@ export class EventDetailsComponent {
     this.groupId = claims && typeof claims.groupId === 'number' ? claims.groupId : null;
     this.activeMemberId = this.memberSessionService.currentMember()?.id ?? null;
 
+    const viewerZone$ = this.memberSessionService.activeMember$.pipe(
+      map(member => member?.timeZone ?? browserTimeZone()),
+      distinctUntilChanged()
+    );
     const eventState$ = this.route.paramMap.pipe(
       switchMap((params: ParamMap) => {
         const eventId = params.get('eventId');
-        return merge(of({showLoading: true}), this.reloadRequests$).pipe(
-          switchMap((request: {showLoading: boolean}) =>
-            this.requestEvent(eventId, request.showLoading))
+        return combineLatest([
+          merge(of({showLoading: true}), this.reloadRequests$),
+          viewerZone$
+        ]).pipe(
+          switchMap(([request, viewerZone]: [{showLoading: boolean}, string]) =>
+            this.requestEvent(eventId, request.showLoading, viewerZone))
         );
       }),
       shareReplay({bufferSize: 1, refCount: true})
     );
     this.state$ = combineLatest([
       eventState$,
-      this.memberSessionService.activeMember$
+      viewerZone$
     ]).pipe(
-      map(([state, member]) => ({
+      map(([state, viewerZone]) => ({
         ...state,
-        viewerZone: member?.timeZone ?? browserTimeZone()
+        viewerZone
       }))
     );
 
@@ -547,7 +554,9 @@ export class EventDetailsComponent {
     return fallback;
   }
 
-  private requestEvent(rawEventId: string | null, showLoading: boolean): Observable<EventLoadState> {
+  private requestEvent(rawEventId: string | null,
+                       showLoading: boolean,
+                       viewerZone: string): Observable<EventLoadState> {
     const groupName = this.authService.claims()?.groupName;
     const eventId = rawEventId !== null ? Number(rawEventId) : NaN;
 
@@ -560,7 +569,7 @@ export class EventDetailsComponent {
     }
 
     const loaded$ = this.eventsService.get(groupName, eventId).pipe(
-      switchMap((event: EventSummary) => this.loadAvailability(event).pipe(
+      switchMap((event: EventSummary) => this.loadAvailability(event, viewerZone).pipe(
         map((availability: AvailabilitySummary | null) => ({
           event,
           availability,
@@ -583,14 +592,15 @@ export class EventDetailsComponent {
       : loaded$;
   }
 
-  private loadAvailability(event: EventSummary): Observable<AvailabilitySummary | null> {
+  private loadAvailability(event: EventSummary, viewerZone: string): Observable<AvailabilitySummary | null> {
     const groupName = this.authService.claims()?.groupName;
     const dates = event.dates.map(date => date.date);
     if (!groupName || dates.length === 0) {
       return of(null);
     }
     const sorted = dates.slice().sort();
-    return this.availabilityService.summary(groupName, sorted[0], sorted[sorted.length - 1])
+    return this.availabilityService.summary(
+      groupName, sorted[0], sorted[sorted.length - 1], viewerZone)
       .pipe(catchError(() => of(null)));
   }
 }

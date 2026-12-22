@@ -13,6 +13,9 @@ public class GetAvailabilityDTO {
     private Integer dayOfWeek;
     private LocalTime startTime;
     private LocalTime endTime;
+    private LocalDate endDate;
+    private Integer endDayOfWeek;
+    private String timeZone;
 
     public int getId() { return id; }
     public void setId(int id) { this.id = id; }
@@ -40,4 +43,13 @@ public class GetAvailabilityDTO {
 
     public LocalTime getEndTime() { return endTime; }
     public void setEndTime(LocalTime endTime) { this.endTime = endTime; }
+
+    public LocalDate getEndDate() { return endDate; }
+    public void setEndDate(LocalDate endDate) { this.endDate = endDate; }
+
+    public Integer getEndDayOfWeek() { return endDayOfWeek; }
+    public void setEndDayOfWeek(Integer endDayOfWeek) { this.endDayOfWeek = endDayOfWeek; }
+
+    public String getTimeZone() { return timeZone; }
+    public void setTimeZone(String timeZone) { this.timeZone = timeZone; }
 }

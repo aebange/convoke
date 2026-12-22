@@ -51,6 +51,10 @@
             <p data-testid="availability-override-note" class="text-sm text-gray-500">
               A date-specific entry overrides the weekly pattern for that date.
             </p>
+
+            <p data-testid="availability-zone-note" class="text-sm text-gray-500">
+              Times shown in {{ state.viewerZone }}.
+            </p>
           </section>
 
           <section data-testid="availability-calendar"
@@ -203,7 +207,7 @@
                 <ul class="flex flex-col gap-1">
                   <li *ngFor="let entry of member.blocks; trackBy: trackByEntryId"
                       data-testid="availability-block-entry" class="flex flex-wrap items-baseline gap-2 text-sm">
-                    <span data-testid="availability-date" class="font-semibold">{{ entry.date }}</span>
+                    <span data-testid="availability-date" class="font-semibold">{{ entry.date }}<ng-container *ngIf="entry.endDate"> – {{ entry.endDate }}</ng-container></span>
                     <span data-testid="availability-time">{{ timeRange(entry) }}</span>
                     <span data-testid="availability-status">{{ statusLabel(entry.status) }}</span>
                   </li>

@@ -16,13 +16,19 @@ export class AvailabilityService {
   public constructor(private http: HttpClient) {
   }
 
-  public list(groupName: string, from?: Date | string, to?: Date | string): Observable<AvailabilityEntry[]> {
+  public list(groupName: string,
+              from?: Date | string,
+              to?: Date | string,
+              viewerTimeZone?: string): Observable<AvailabilityEntry[]> {
     let params = new HttpParams();
     if (from !== undefined) {
       params = params.set('from', formatLocalDate(from));
     }
     if (to !== undefined) {
       params = params.set('to', formatLocalDate(to));
+    }
+    if (viewerTimeZone !== undefined) {
+      params = params.set('viewerTimeZone', viewerTimeZone);
     }
 
     return this.http.get<AvailabilityEntry[]>(
@@ -31,10 +37,16 @@ export class AvailabilityService {
     );
   }
 
-  public summary(groupName: string, from: Date | string, to: Date | string): Observable<AvailabilitySummary> {
-    const params = new HttpParams()
+  public summary(groupName: string,
+                 from: Date | string,
+                 to: Date | string,
+                 viewerTimeZone?: string): Observable<AvailabilitySummary> {
+    let params = new HttpParams()
       .set('from', formatLocalDate(from))
       .set('to', formatLocalDate(to));
+    if (viewerTimeZone !== undefined) {
+      params = params.set('viewerTimeZone', viewerTimeZone);
+    }
 
     return this.http.get<AvailabilitySummary>(
       `${environment.baseUrl}/api/groups/${encodeURIComponent(groupName)}/availability/summary`,

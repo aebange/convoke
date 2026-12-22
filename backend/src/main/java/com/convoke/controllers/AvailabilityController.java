@@ -7,6 +7,7 @@ import com.convoke.models.members.ActingMember;
 import com.convoke.security.ActingMemberParam;
 import com.convoke.security.GroupPrincipal;
 import com.convoke.services.AvailabilityService;
+import com.convoke.utilities.TimeZones;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -39,10 +40,13 @@ public class AvailabilityController {
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(value = "to", required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(value = "viewerTimeZone", required = false) String viewerTimeZone,
             @AuthenticationPrincipal GroupPrincipal principal) {
-        availabilityService.assertGroupAccess(name, principal.getId());
+        String validatedTimeZone = viewerTimeZone != null ? TimeZones.validate(viewerTimeZone) : null;
         AvailabilityService.DateRange range = AvailabilityService.resolveRange(from, to);
-        return ResponseEntity.ok(availabilityService.list(principal.getId(), range.from(), range.to()));
+        availabilityService.assertGroupAccess(name, principal.getId());
+        return ResponseEntity.ok(
+                availabilityService.list(principal.getId(), range.from(), range.to(), validatedTimeZone));
     }
 
     @ResponseBody
@@ -53,10 +57,12 @@ public class AvailabilityController {
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(value = "to", required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(value = "viewerTimeZone", required = false) String viewerTimeZone,
             @AuthenticationPrincipal GroupPrincipal principal) {
+        String validatedTimeZone = viewerTimeZone != null ? TimeZones.validate(viewerTimeZone) : null;
         AvailabilityService.DateRange range = AvailabilityService.resolveRange(from, to);
         return ResponseEntity.ok(
-                availabilityService.summary(name, principal.getId(), range.from(), range.to()));
+                availabilityService.summary(name, principal.getId(), range.from(), range.to(), validatedTimeZone));
     }
 
     @ResponseBody
