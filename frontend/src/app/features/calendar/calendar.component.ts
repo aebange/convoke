@@ -27,6 +27,15 @@ import {formatClockTime} from '../../utilities/event-time';
 import {browserTimeZone} from '../../utilities/timezones';
 
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAY_HEADERS: ReadonlyArray<{short: string, full: string}> = [
+  {short: 'Su', full: 'Sun'},
+  {short: 'Mo', full: 'Mon'},
+  {short: 'Tu', full: 'Tue'},
+  {short: 'We', full: 'Wed'},
+  {short: 'Th', full: 'Thu'},
+  {short: 'Fr', full: 'Fri'},
+  {short: 'Sa', full: 'Sat'}
+];
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const FULL_MONTH_LABELS = ['January', 'February', 'March', 'April', 'May', 'June',
@@ -71,6 +80,14 @@ export interface CalendarAvailabilityGroup {
   members: DayAvailabilityMember[];
 }
 
+export type CalendarDotKind = 'confirmed' | 'tentative' | 'more';
+
+export interface CalendarDot {
+  kind: CalendarDotKind;
+}
+
+export type AvailabilityLevel = 'high' | 'medium' | 'low' | 'none';
+
 @Component({
   selector: 'app-calendar',
   templateUrl: './calendar.component.html',
@@ -80,7 +97,7 @@ export class CalendarComponent {
 
   public readonly state$: Observable<CalendarState>;
   public readonly detail$: Observable<CalendarDetail | null>;
-  public readonly weekdayLabels = WEEKDAY_LABELS;
+  public readonly weekdayHeaders = WEEKDAY_HEADERS;
 
   private readonly visibleMonth$ = new BehaviorSubject<CalendarVisibleMonth>(
     visibleMonthFor(new Date()));
@@ -176,26 +193,50 @@ export class CalendarComponent {
     return Math.max(0, cell.events.length - 2);
   }
 
-  public availabilityLabel(availability: DayAvailability): string {
-    const base = `${availability.free} free`;
-    return availability.partial > 0 ? `${base} · ${availability.partial} partly` : base;
+  public eventDots(cell: CalendarCellView): CalendarDot[] {
+    const count = cell.events.length;
+    if (count === 0) {
+      return [];
+    }
+    const eventDotCount = count > 3 ? 2 : Math.min(count, 3);
+    const dots: CalendarDot[] = [];
+    for (let index = 0; index < eventDotCount; index++) {
+      dots.push({kind: cell.events[index].tentative ? 'tentative' : 'confirmed'});
+    }
+    if (count > 3) {
+      dots.push({kind: 'more'});
+    }
+    return dots;
+  }
+
+  public availabilityLevel(cell: CalendarCellView): AvailabilityLevel {
+    return this.levelFor(cell.availability);
+  }
+
+  public availabilityBarClass(cell: CalendarCellView): string {
+    switch (this.availabilityLevel(cell)) {
+      case 'high':
+        return 'bg-secondary-500';
+      case 'medium':
+        return 'bg-secondary-300';
+      case 'low':
+        return 'bg-amber-400';
+      default:
+        return 'bg-gray-300';
+    }
   }
 
   public availabilityClass(availability: DayAvailability): string {
-    if (availability.total === 0) {
-      return 'bg-gray-50 text-gray-400';
+    switch (this.levelFor(availability)) {
+      case 'high':
+        return 'bg-secondary-100 text-secondary-800';
+      case 'medium':
+        return 'bg-secondary-50 text-secondary-700';
+      case 'low':
+        return 'bg-amber-50 text-amber-800';
+      default:
+        return 'bg-gray-50 text-gray-500';
     }
-    if (availability.free === 0 && availability.partial === 0) {
-      return 'bg-gray-100 text-gray-600';
-    }
-    const ratio = availability.free / availability.total;
-    if (ratio >= 0.75) {
-      return 'bg-secondary-100 text-secondary-800';
-    }
-    if (ratio >= 0.5) {
-      return 'bg-secondary-50 text-secondary-700';
-    }
-    return 'bg-amber-50 text-amber-800';
   }
 
   public availabilityGroups(detail: CalendarDetail): CalendarAvailabilityGroup[] {
@@ -222,8 +263,16 @@ export class CalendarComponent {
       : `${eventCount} event${eventCount === 1 ? '' : 's'}`;
     const availabilityPart = cell.availability.total === 0
       ? 'no availability info'
-      : this.availabilityLabel(cell.availability);
-    return `${this.dateLabel(cell.date)}, ${eventPart}, ${availabilityPart}`;
+      : `${cell.availability.free} of ${cell.availability.total} free`;
+    const parts = [this.dateLabel(cell.date), eventPart, availabilityPart];
+    if (cell.isToday) {
+      parts.push('today');
+    }
+    return parts.join(', ');
+  }
+
+  public trackByDot(index: number, dot: CalendarDot): string {
+    return `${index}-${dot.kind}`;
   }
 
   public trackByDate(_index: number, cell: CalendarCellView): string {
@@ -244,6 +293,23 @@ export class CalendarComponent {
 
   public trackByWindow(index: number, window: SummaryWindow): string {
     return `${index}-${window.startTime}-${window.endTime}-${window.status}`;
+  }
+
+  private levelFor(availability: DayAvailability): AvailabilityLevel {
+    if (availability.total === 0) {
+      return 'none';
+    }
+    if (availability.free === 0 && availability.partial === 0 && availability.busy === 0) {
+      return 'none';
+    }
+    const ratio = availability.free / availability.total;
+    if (ratio >= 0.75) {
+      return 'high';
+    }
+    if (ratio >= 0.5) {
+      return 'medium';
+    }
+    return 'low';
   }
 
   private setVisibleMonth(month: CalendarVisibleMonth): void {

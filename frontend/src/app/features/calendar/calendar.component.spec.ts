@@ -286,7 +286,7 @@ describe('CalendarComponent', () => {
     expect(availability).not.toBeNull();
     expect(availability?.textContent).toContain('1 free');
     expect(availability?.textContent).toContain('1 partly');
-    expect(target.getAttribute('aria-label')).toBe('Mar 12, 1 event, 1 free · 1 partly');
+    expect(target.getAttribute('aria-label')).toBe('Mar 12, 1 event, 1 of 2 free');
   });
 
   it('shows a proposed event as a tentative chip on each candidate date (AC1)', () => {
@@ -396,7 +396,7 @@ describe('CalendarComponent', () => {
     expect(lastSummaryRequest()).toEqual({
       groupName: 'MyGroup', from: '2026-03-29', to: '2026-05-02', viewerZone: 'UTC'
     });
-    expect(cell('2026-04-01').getAttribute('aria-label')).toBe('Apr 1, no events, 1 free');
+    expect(cell('2026-04-01').getAttribute('aria-label')).toBe('Apr 1, no events, 1 of 2 free');
 
     clickTestId('calendar-previous');
 
@@ -463,7 +463,7 @@ describe('CalendarComponent', () => {
 
     expect(byTestId('calendar-loading')).toBeNull();
     expect(byTestId('calendar-month')?.textContent?.trim()).toBe('June 2026');
-    expect(cell('2026-06-10').getAttribute('aria-label')).toBe('Jun 10, no events, 1 free');
+    expect(cell('2026-06-10').getAttribute('aria-label')).toBe('Jun 10, no events, 1 of 2 free');
     expect(fixture.nativeElement.querySelector('[data-testid="calendar-day-2026-03-12"]')).toBeNull();
   });
 
@@ -520,11 +520,153 @@ describe('CalendarComponent', () => {
     configure();
 
     const today = cell('2026-03-10');
-    expect(today.className).toContain('bg-primary-50');
-    expect(today.textContent).toContain('Today');
+    expect(today.className).toContain('calendar-cell-today');
+    expect(today.getAttribute('aria-label')).toContain('today');
+    expect(cell('2026-03-11').getAttribute('aria-label')).not.toContain('today');
 
     expect(cell('2026-03-09').className).toContain('opacity-70');
     expect(cell('2026-03-11').className).not.toContain('opacity-70');
+  });
+
+  it('renders event dots of each kind and the availability marker in the same cell (AC1)', () => {
+    const confirmed = makeEvent({
+      id: 70,
+      title: 'Confirmed thing',
+      status: 'CONFIRMED',
+      allDay: true,
+      dates: [{id: 1, date: '2026-03-12', addedByName: 'Alice', votes: []}],
+      confirmedDateId: 1
+    });
+    const proposed = makeEvent({
+      id: 71,
+      title: 'Proposed thing',
+      status: 'PROPOSED',
+      allDay: true,
+      dates: [{id: 2, date: '2026-03-12', addedByName: 'Alice', votes: []}]
+    });
+    configure(of([confirmed, proposed]), (from, to) => of(buildSummary(from, to, [
+      {memberId: 1, displayName: 'Alice', defaultStatus: 'FREE'},
+      {memberId: 2, displayName: 'Bob', defaultStatus: 'NONE'},
+      {memberId: 3, displayName: 'Cara', defaultStatus: 'NONE'}
+    ])));
+
+    const target = cell('2026-03-12');
+    expect(target.querySelectorAll('[data-testid="calendar-dot-confirmed"]').length).toBe(1);
+    expect(target.querySelectorAll('[data-testid="calendar-dot-tentative"]').length).toBe(1);
+    const bar = target.querySelector('[data-testid="calendar-availability-bar"]') as HTMLElement | null;
+    expect(bar).not.toBeNull();
+    expect(bar?.getAttribute('data-level')).toBe('low');
+    expect(target.getAttribute('aria-label')).toBe('Mar 12, 2 events, 1 of 3 free');
+  });
+
+  it('renders tentative and confirmed dots with distinct DOM markers', () => {
+    const confirmed = makeEvent({
+      id: 72,
+      title: 'Confirmed thing',
+      status: 'CONFIRMED',
+      allDay: true,
+      dates: [{id: 1, date: '2026-03-12', addedByName: 'Alice', votes: []}],
+      confirmedDateId: 1
+    });
+    const proposed = makeEvent({
+      id: 73,
+      title: 'Proposed thing',
+      status: 'PROPOSED',
+      allDay: true,
+      dates: [{id: 2, date: '2026-03-12', addedByName: 'Alice', votes: []}]
+    });
+    configure(of([confirmed, proposed]));
+
+    const confirmedDot = cell('2026-03-12').querySelector(
+      '[data-testid="calendar-dot-confirmed"]') as HTMLElement | null;
+    const tentativeDot = cell('2026-03-12').querySelector(
+      '[data-testid="calendar-dot-tentative"]') as HTMLElement | null;
+    expect(confirmedDot).not.toBeNull();
+    expect(tentativeDot).not.toBeNull();
+    expect(confirmedDot?.getAttribute('data-dot-kind')).toBe('confirmed');
+    expect(confirmedDot?.className).toContain('bg-primary');
+    expect(tentativeDot?.getAttribute('data-dot-kind')).toBe('tentative');
+    expect(tentativeDot?.className).toContain('border-2');
+    expect(tentativeDot?.className).not.toBe(confirmedDot?.className);
+  });
+
+  it('shows two event dots and a plus overflow marker when a day has more than three events', () => {
+    const events = [1, 2, 3, 4].map(number => makeEvent({
+      id: 80 + number,
+      title: `Event ${number}`,
+      status: 'CONFIRMED',
+      allDay: true,
+      dates: [{id: 20 + number, date: '2026-03-12', addedByName: 'Alice', votes: []}],
+      confirmedDateId: 20 + number
+    }));
+    configure(of(events));
+
+    const dots = cell('2026-03-12').querySelectorAll(
+      '[data-testid="calendar-dots"] [data-testid^="calendar-dot-"]');
+    expect(dots.length).toBe(3);
+    expect((dots[0] as HTMLElement).getAttribute('data-testid')).toBe('calendar-dot-confirmed');
+    expect((dots[1] as HTMLElement).getAttribute('data-testid')).toBe('calendar-dot-confirmed');
+    expect((dots[2] as HTMLElement).getAttribute('data-testid')).toBe('calendar-dot-more');
+    expect((dots[2] as HTMLElement).textContent).toContain('+');
+  });
+
+  it('renders no dots and a neutral marker for a day with no data', () => {
+    configure(of([]), (from, to) => of(buildSummary(from, to, [])));
+
+    const target = cell('2026-03-12');
+    expect(target.querySelectorAll('[data-testid^="calendar-dot-"]').length).toBe(0);
+    const bar = target.querySelector('[data-testid="calendar-availability-bar"]') as HTMLElement | null;
+    expect(bar).not.toBeNull();
+    expect(bar?.getAttribute('data-level')).toBe('none');
+    expect(bar?.className).toContain('bg-gray-300');
+    expect(target.getAttribute('aria-label')).toBe('Mar 12, no events, no availability info');
+  });
+
+  it('scales the availability marker colour by free ratio', () => {
+    configure(of([]), (from, to) => of(buildSummary(from, to, [
+      {
+        memberId: 1,
+        displayName: 'Alice',
+        days: {
+          '2026-03-12': {status: 'FREE'},
+          '2026-03-13': {status: 'FREE'},
+          '2026-03-15': {status: 'FREE'}
+        },
+        defaultStatus: 'NONE'
+      },
+      {memberId: 2, displayName: 'Bob', days: {'2026-03-12': {status: 'FREE'}, '2026-03-15': {status: 'FREE'}}, defaultStatus: 'NONE'},
+      {memberId: 3, displayName: 'Cara', days: {'2026-03-12': {status: 'FREE'}}, defaultStatus: 'NONE'},
+      {memberId: 4, displayName: 'Dan', defaultStatus: 'NONE'}
+    ])));
+
+    const high = cell('2026-03-12').querySelector(
+      '[data-testid="calendar-availability-bar"]') as HTMLElement;
+    const low = cell('2026-03-13').querySelector(
+      '[data-testid="calendar-availability-bar"]') as HTMLElement;
+    const none = cell('2026-03-14').querySelector(
+      '[data-testid="calendar-availability-bar"]') as HTMLElement;
+    const medium = cell('2026-03-15').querySelector(
+      '[data-testid="calendar-availability-bar"]') as HTMLElement;
+    expect(high.getAttribute('data-level')).toBe('high');
+    expect(high.className).toContain('bg-secondary-500');
+    expect(low.getAttribute('data-level')).toBe('low');
+    expect(low.className).toContain('bg-amber-400');
+    expect(none.getAttribute('data-level')).toBe('none');
+    expect(none.className).toContain('bg-gray-300');
+    expect(medium.getAttribute('data-level')).toBe('medium');
+    expect(medium.className).toContain('bg-secondary-300');
+  });
+
+  it('renders the mobile legend below the grid', () => {
+    configure();
+
+    const legend = byTestId('calendar-legend');
+    expect(legend).not.toBeNull();
+    expect(legend?.textContent).toContain('Confirmed');
+    expect(legend?.textContent).toContain('Tentative');
+    expect(legend?.textContent).toContain('Availability');
+    expect(byTestId('calendar-legend-confirmed')).not.toBeNull();
+    expect(byTestId('calendar-legend-tentative')).not.toBeNull();
   });
 
   it('opens a detail panel with the day events and availability together (AC1)', () => {
