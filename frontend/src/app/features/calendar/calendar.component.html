@@ -1,10 +1,19 @@
 <div data-testid="calendar-page" class="calendar-page relative flex flex-col w-full h-full p-3 sm:p-5 gap-4 sm:gap-5 overflow-y-auto">
-  <div class="flex flex-col gap-1">
-    <span class="text-2xl sm:text-3xl font-semibold text-primary tracking-tight">Calendar</span>
-    <span class="text-primary text-sm tracking-wider">Events and everyone's availability in one place.</span>
-  </div>
-
   <ng-container *ngIf="state$ | async as state">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="flex flex-col gap-1">
+        <span class="text-2xl sm:text-3xl font-semibold text-primary tracking-tight">Calendar</span>
+        <span class="text-primary text-sm tracking-wider">Events and everyone's availability in one place.</span>
+      </div>
+      <a *ngIf="state.groupId !== null"
+         [routerLink]="['/page', state.groupId, 'events']"
+         data-testid="calendar-back-link"
+         class="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-border-primary bg-white px-3 py-2 text-sm font-semibold text-primary">
+        <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+        <span>Back to Events</span>
+      </a>
+    </div>
+
     <section data-testid="calendar-controls"
              class="flex flex-col gap-3 rounded-lg border border-border-primary bg-white p-4 text-primary">
       <div class="flex flex-wrap items-center gap-2">

@@ -44,15 +44,6 @@ describe('PcSidenavComponent', () => {
     localStorage.clear();
   });
 
-  it('links to the current group calendar', () => {
-    const link = fixture.nativeElement.querySelector(
-      '[data-testid="desktop-calendar-link"]') as HTMLAnchorElement;
-
-    expect(link).not.toBeNull();
-    expect(link.getAttribute('href')).toBe('/page/42/calendar');
-    expect(link.textContent).toContain('Calendar');
-  });
-
   it('links to the current group history', () => {
     const link = fixture.nativeElement.querySelector('[data-testid="desktop-history-link"]') as HTMLAnchorElement;
 
@@ -68,6 +59,7 @@ describe('PcSidenavComponent', () => {
     expect(link.getAttribute('href')).toBe('/page/42/profile');
     expect(link.textContent).toContain('Profile');
     expect(fixture.nativeElement.querySelector('[data-testid="desktop-availability-link"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-testid="desktop-calendar-link"]')).toBeNull();
   });
 
   it('links to the current group admin page', () => {

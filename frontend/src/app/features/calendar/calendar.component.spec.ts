@@ -506,6 +506,16 @@ describe('CalendarComponent', () => {
     expect(availabilityService.summary).not.toHaveBeenCalled();
   });
 
+  it('renders a back link to the events page', () => {
+    configure();
+
+    const link = byTestId('calendar-back-link') as HTMLAnchorElement | null;
+    expect(link).not.toBeNull();
+    expect(link?.tagName).toBe('A');
+    expect(link?.getAttribute('href')).toBe('/page/7/events');
+    expect(link?.textContent).toContain('Back to Events');
+  });
+
   it('marks today and mutes past days', () => {
     configure();
 
