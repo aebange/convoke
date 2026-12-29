@@ -59,6 +59,7 @@ describe('PcSidenavComponent', () => {
     expect(link.getAttribute('href')).toBe('/page/42/profile');
     expect(link.textContent).toContain('Profile');
     expect(fixture.nativeElement.querySelector('[data-testid="desktop-availability-link"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-testid="desktop-calendar-link"]')).toBeNull();
   });
 
   it('links to the current group admin page', () => {

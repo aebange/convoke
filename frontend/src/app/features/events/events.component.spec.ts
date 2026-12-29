@@ -306,6 +306,46 @@ describe('EventsComponent', () => {
     expect(byTestId('create-event-link')?.getAttribute('href')).toBe('/page/7/events/new');
   });
 
+  it('renders a Calendar link to the group calendar route (AC1 reachability)', () => {
+    configure(of([event()]));
+
+    const link = byTestId('events-calendar-link') as HTMLAnchorElement | null;
+    expect(link).not.toBeNull();
+    expect(link?.tagName).toBe('A');
+    expect(link?.getAttribute('href')).toBe('/page/7/calendar');
+    expect(link?.textContent).toContain('Calendar');
+    expect(byTestId('create-event-link')).not.toBeNull();
+  });
+
+  it('hides the Calendar link while the group id is unknown', () => {
+    configure(of([]), {groupName: 'MyGroup'});
+
+    expect(byTestId('events-error')).not.toBeNull();
+    expect(byTestId('events-calendar-link')).toBeNull();
+  });
+
+  it('keeps the Calendar link available in loading and empty states', () => {
+    const subject = new Subject<EventSummary[]>();
+    configure(subject.asObservable());
+
+    expect(byTestId('events-loading')).not.toBeNull();
+    expect(byTestId('events-calendar-link')?.getAttribute('href')).toBe('/page/7/calendar');
+
+    subject.next([]);
+    subject.complete();
+    fixture.detectChanges();
+
+    expect(byTestId('events-empty')).not.toBeNull();
+    expect(byTestId('events-calendar-link')?.getAttribute('href')).toBe('/page/7/calendar');
+  });
+
+  it('keeps the Calendar link available in the error state', () => {
+    configure(throwError(() => new Error('boom')));
+
+    expect(byTestId('events-error')).not.toBeNull();
+    expect(byTestId('events-calendar-link')?.getAttribute('href')).toBe('/page/7/calendar');
+  });
+
   it('renders a cancelled event with a muted cancelled pill and no schedule text', () => {
     configure(of([
       event({

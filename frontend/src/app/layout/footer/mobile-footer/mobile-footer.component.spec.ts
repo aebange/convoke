@@ -37,6 +37,13 @@ describe('MobileFooterComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Profile');
   });
 
+  it('renders exactly the five original items and none links to calendar', () => {
+    expect(component.navItems.map(item => item.route))
+      .toEqual(['events', 'members', 'votes', 'history', 'profile']);
+    expect(fixture.nativeElement.querySelector('[data-testid="mobile-calendar-link"]')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('Calendar');
+  });
+
   it('stops observing router events after destruction', () => {
     const routeBeforeDestroy = component.activeRoute;
 
